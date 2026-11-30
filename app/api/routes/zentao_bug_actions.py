@@ -46,6 +46,7 @@ from app.models.user_zentao_binding import UserZentaoBinding
 from app.services.audit_service import audit
 from app.services.zentao_auth_service import get_valid_token, invalidate_token
 from app.services.zentao_build_names import clean_build_name, resolve_build_labels
+from app.services.zentao_bug_form import BugFormAccessError, read_bug_create_form, sanitize_steps_html
 from app.services.zentao_client_service import ZentaoClient, ZentaoAPIError
 from app.services.zentao_normalizer import normalize_bug_detail
 from app.utils.time_utils import local_now
@@ -92,10 +93,69 @@ class CreateBugPayload(BaseModel):
     bug_type: str = "codeerror"
     module_id: Optional[str] = None
     story_id: Optional[str] = None
+    # IPD 5.6 建单页的其余字段（v2 POST /bugs 实测全部生效）
+    task_id: Optional[str] = None
+    case_id: Optional[str] = None
+    plan_id: Optional[str] = None
+    os: list[str] = []
+    browser: list[str] = []
+    mailto: list[str] = []
+    keywords: str = ""
+    injection: str = ""
+    identify: str = ""
+    color: str = ""
     # Local tracking context
     major_version_id: Optional[int] = None
     requirement_id: Optional[int] = None
     found_minor_version_id: Optional[int] = None
+
+
+_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_CODE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
+
+
+def _positive_id(value) -> Optional[int]:
+    try:
+        number = int(str(value or "").strip())
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _codes(values) -> str:
+    return ",".join(dict.fromkeys(str(v).strip() for v in (values or []) if _CODE_RE.match(str(v).strip())))
+
+
+def _create_body_extras(payload: "CreateBugPayload") -> dict:
+    """CreateBugPayload → v2 POST /bugs 的可选字段（只发有值的）。"""
+    body: dict = {}
+    for key, value in (("project", payload.project_id), ("execution", payload.execution_id),
+                       ("module", payload.module_id), ("story", payload.story_id), ("task", payload.task_id),
+                       ("case", payload.case_id), ("plan", payload.plan_id)):
+        number = _positive_id(value)
+        if number:
+            body[key] = number
+    if payload.steps:
+        steps = sanitize_steps_html(_format_steps_html(payload.steps))
+        if steps:
+            body["steps"] = steps
+    if payload.assigned_to:
+        body["assignedTo"] = payload.assigned_to.strip()
+    builds = [str(b).strip() for b in payload.opened_build if str(b).strip()]
+    if builds:
+        body["openedBuild"] = list(dict.fromkeys(builds))
+    for key, values in (("os", payload.os), ("browser", payload.browser), ("mailto", payload.mailto)):
+        text = _codes(values)
+        if text:
+            body[key] = text
+    for key, value in (("injection", payload.injection), ("identify", payload.identify)):
+        if value and _CODE_RE.match(value.strip()):
+            body[key] = value.strip()
+    if payload.keywords.strip():
+        body["keywords"] = payload.keywords.strip()[:255]
+    if payload.color and _COLOR_RE.match(payload.color.strip()):
+        body["color"] = payload.color.strip()
+    return body
 
 
 def _create_access_message(probe: dict | None, *, binding: UserZentaoBinding | None = None, product_id: int | None = None) -> str:
@@ -197,14 +257,142 @@ def _probe_create_access_with_retry(
 # ---------------------------------------------------------------------------
 
 
+_EXEC_PRODUCT_CACHE: dict[int, tuple[int, int]] = {}
+
+
+def _local_product_for(db: Session, major_id, execution: int, project: int) -> int:
+    """从已同步的 Bug 反查产品：同大版本 → 同执行 → 同项目，取出现最多的产品。"""
+    from sqlalchemy import func
+
+    for column, value in ((BugTracking.major_version_id, major_id),
+                          (BugTracking.zentao_execution_id, str(execution) if execution else None),
+                          (BugTracking.zentao_project_id, str(project) if project else None)):
+        if not value:
+            continue
+        row = (db.query(BugTracking.zentao_product_id, func.count(BugTracking.id))
+               .filter(column == value, BugTracking.zentao_product_id.isnot(None))
+               .group_by(BugTracking.zentao_product_id)
+               .order_by(func.count(BugTracking.id).desc()).first())
+        if row and str(row[0]).isdigit():
+            return int(row[0])
+    return 0
+
+
+def _infer_create_context(db: Session, client: ZentaoClient, major_version_id, product_id, project_id, execution_id):
+    """大版本 → (产品, 项目, 执行)。优先本地数据，缺产品时才问禅道执行详情。"""
+    product = int(product_id) if product_id else 0
+    project = int(project_id) if project_id else 0
+    execution = int(execution_id) if execution_id else 0
+    major = None
+    if major_version_id:
+        major = db.query(Version).filter(Version.id == major_version_id,
+                                         Version.version_type == VersionType.MAJOR).first()
+    if major and not product_id:
+        # 用户没主动选产品时，执行 / 项目按大版本的映射带出
+        execution = execution or int(major.zentao_execution_id or 0)
+        project = project or int(major.zentao_project_id or 0)
+    if not product:
+        product = _local_product_for(db, major.id if major else None, execution, project)
+    if not product and execution:
+        cached = _EXEC_PRODUCT_CACHE.get(execution)
+        if cached:
+            product, project = cached[0], project or cached[1]
+    if not product and execution:
+        # 本地无数据时才问禅道（IPD 5.6 的 v2 执行详情缺产品，会回落网页，较慢），结果进程内缓存
+        try:
+            ctx = client.get_execution_context(execution) or {}
+            product = int((ctx.get("product_ids") or [0])[0] or 0)
+            project = project or int(ctx.get("project_id") or 0)
+            if product:
+                _EXEC_PRODUCT_CACHE[execution] = (product, project)
+        except Exception:  # noqa: BLE001
+            logger.info("create-meta: execution context unavailable for %s", execution)
+    return major, product, project, execution
+
+
+def _suggest_opened_build(db: Session, form: dict, minor_version_id: Optional[int]) -> list[str]:
+    """把工作台当前选中的小版本映射成表单里的影响版本。"""
+    if not minor_version_id:
+        return []
+    minor = db.get(Version, int(minor_version_id))
+    if not minor:
+        return []
+    items = ((form.get("fields") or {}).get("openedBuild") or {}).get("items") or []
+    values = {str(i.get("value")) for i in items}
+    if minor.zentao_build_id and str(minor.zentao_build_id) in values:
+        return [str(minor.zentao_build_id)]
+    wanted = clean_build_name(minor.version_no or "")
+    for item in items:
+        if wanted and clean_build_name(item.get("text") or "") == wanted:
+            return [str(item.get("value"))]
+    return []
+
+
 @router.get("/bugs/create-meta")
 def get_create_bug_meta(
     major_version_id: Optional[int] = None,
     product_id: Optional[int] = None,
     project_id: Optional[int] = None,
     execution_id: Optional[int] = None,
+    minor_version_id: Optional[int] = None,
+    fresh: bool = False,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
+):
+    """提 Bug 表单元数据：以禅道 IPD 5.6 建单页为准（字段、必填、选项一致）。
+
+    读不到网页表单（无可解密的绑定密码等）时回落到旧的页面 JSON 元数据。
+    """
+    client = _get_client(current_user.id, db)
+    if client is None or getattr(client, "web_login", None) is None:
+        return _legacy_create_meta(major_version_id, product_id, project_id, execution_id, current_user, db,
+                                   client=client)
+
+    major, product, project, execution = _infer_create_context(
+        db, client, major_version_id, product_id, project_id, execution_id)
+    product = product or 15  # 与旧逻辑一致：测量大师为默认产品
+    try:
+        form = read_bug_create_form(client.web_login, product, project, execution, fresh=fresh)
+    except BugFormAccessError as exc:
+        reason = "access_denied" if exc.reason == "access_denied" else "login_required"
+        return {
+            "binding_status": "ok", "meta_scope": "form", "product_ids": [product],
+            "selected_product_id": product, "selected_project_id": project or None,
+            "selected_execution_id": execution or None, "form": None,
+            "create_access": {"ok": False, "reason": reason,
+                              "message": _create_access_message({"reason": reason}, product_id=product)},
+        }
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("create-meta: form read failed, falling back to page JSON: %s", exc)
+        return _legacy_create_meta(major_version_id, product_id, project_id, execution_id, current_user, db,
+                                   client=client)
+
+    fields = form.get("fields") or {}
+    selected_project = int((fields.get("project") or {}).get("default") or project or 0) or None
+    selected_execution = int((fields.get("execution") or {}).get("default") or execution or 0) or None
+    return {
+        "binding_status": "ok",
+        "meta_scope": "form",
+        "product_ids": [product],
+        "selected_product_id": product,
+        "selected_project_id": selected_project,
+        "selected_execution_id": selected_execution,
+        "execution_id": selected_execution,
+        "major_version_id": major.id if major else None,
+        "form": form,
+        "suggested": {"openedBuild": _suggest_opened_build(db, form, minor_version_id)},
+        "create_access": {"ok": True, "reason": "ok", "message": ""},
+    }
+
+
+def _legacy_create_meta(
+    major_version_id: Optional[int],
+    product_id: Optional[int],
+    project_id: Optional[int],
+    execution_id: Optional[int],
+    current_user,
+    db: Session,
+    client: ZentaoClient | None = None,
 ):
     """
     Return metadata needed for the Create Bug form, including:
@@ -212,7 +400,7 @@ def get_create_bug_meta(
     - available executions for the mapped project
     - users / builds / modules / stories / bug types for the selected execution
     """
-    client = _get_client(current_user.id, db)
+    client = client or _get_client(current_user.id, db)
     if client is None:
         return {
             "product_ids": [],
@@ -430,20 +618,7 @@ def create_zentao_bug(
         "pri": payload.pri,
         "type": payload.bug_type,
     }
-    if payload.project_id:
-        body["project"] = payload.project_id
-    if payload.execution_id:
-        body["execution"] = payload.execution_id
-    if payload.steps:
-        body["steps"] = _format_steps_html(payload.steps)
-    if payload.assigned_to:
-        body["assignedTo"] = payload.assigned_to
-    if payload.opened_build:
-        body["openedBuild"] = payload.opened_build
-    if payload.module_id:
-        body["module"] = payload.module_id
-    if payload.story_id:
-        body["story"] = payload.story_id
+    body.update(_create_body_extras(payload))
 
     try:
         result = client.create_bug(payload.product_id, body)
@@ -497,6 +672,18 @@ def create_zentao_bug(
     # Get the Zentao base URL from the user's binding
     base_url = (binding.base_url or "").rstrip("/") if binding else ""
 
+    # 发现版本优先按影响版本对应的本地小版本，取不到再用工作台当前选中的
+    found_minor_id = payload.found_minor_version_id
+    build_ids = [int(b) for b in payload.opened_build if str(b).isdigit()]
+    if build_ids:
+        minor_q = db.query(Version.id).filter(Version.version_type == VersionType.MINOR,
+                                              Version.zentao_build_id.in_(build_ids))
+        if payload.major_version_id:
+            minor_q = minor_q.filter(Version.parent_id == payload.major_version_id)
+        matched = minor_q.order_by(Version.id.desc()).first()
+        if matched:
+            found_minor_id = matched[0]
+
     # Write back to local BugTracking
     bug_id_str = f"b#{zentao_bug_id}"
     local_row = BugTracking(
@@ -504,7 +691,7 @@ def create_zentao_bug(
         requirement_id=payload.requirement_id,
         source_type=BugSourceType.MANUAL,
         bug_id=bug_id_str,
-        found_minor_version_id=payload.found_minor_version_id,
+        found_minor_version_id=found_minor_id,
         created_by_id=current_user.id,
         zentao_bug_id=zentao_bug_id,
         zentao_bug_title=payload.title,
@@ -540,9 +727,152 @@ def create_zentao_bug(
         "message": result.get('compat_warning') or "禅道Bug创建成功",
         "warning": result.get('compat_warning'),
         "zentao_bug_id": zentao_bug_id,
+        "zentao_bug_url": local_row.zentao_bug_url,
         "local_id": local_row.id if local_row.id else None,
         "bug_id": bug_id_str,
     }
+
+
+_ATTACH_MAX_BYTES = 100 * 1024 * 1024
+_ATTACH_MAX_COUNT = 20
+
+
+@router.post("/bugs/{zt_id}/files")
+async def upload_bug_attachments(
+    zt_id: int,
+    files: list[UploadFile] = File(...),
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """新建 Bug 后补传附件：逐个走 v2 POST /files（objectType=bug）。
+
+    Bug 已经创建，单个附件失败只报告该附件，不回滚、不重试已成功的。
+    """
+    from app.services.zentao_bug_form import DEFAULT_DANGER_TYPES
+
+    if zt_id <= 0:
+        raise HTTPException(status_code=400, detail="Bug 编号无效")
+    if not files:
+        raise HTTPException(status_code=400, detail="未选择附件")
+    if len(files) > _ATTACH_MAX_COUNT:
+        raise HTTPException(status_code=400, detail=f"一次最多上传 {_ATTACH_MAX_COUNT} 个附件")
+    client = _get_client(current_user.id, db)
+    if client is None:
+        raise HTTPException(status_code=400, detail="当前用户未配置可用的禅道绑定")
+    danger = {f".{ext}" for ext in DEFAULT_DANGER_TYPES.split(",") if ext}
+    results = []
+    for upload in files:
+        name = Path(upload.filename or "file").name[:200] or "file"
+        if Path(name).suffix.lower() in danger:
+            results.append({"name": name, "ok": False, "error": "禅道不允许上传该类型文件"})
+            continue
+        data = await upload.read()
+        if not data:
+            results.append({"name": name, "ok": False, "error": "文件为空"})
+            continue
+        if len(data) > _ATTACH_MAX_BYTES:
+            results.append({"name": name, "ok": False, "error": "超过 100MB"})
+            continue
+        content_type = upload.content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"
+        try:
+            try:
+                info = client.upload_file(data, name, content_type, object_type="bug", object_id=zt_id)
+            except ZentaoAPIError as exc:
+                if exc.status_code != 401:
+                    raise
+                invalidate_token(current_user.id, db)
+                client = _get_client(current_user.id, db)
+                if client is None:
+                    raise HTTPException(status_code=400, detail="禅道 token 刷新失败")
+                info = client.upload_file(data, name, content_type, object_type="bug", object_id=zt_id)
+            results.append({"name": name, "ok": True, "file_id": info.get("id"), "size": len(data)})
+        except ZentaoAPIError as exc:
+            results.append({"name": name, "ok": False, "error": exc.message,
+                            "outcome_unknown": bool(getattr(exc, "outcome_unknown", False))})
+    ok = sum(1 for r in results if r["ok"])
+    audit(db, action="zentao_bug.upload_attachments", target_type="bug", actor_id=current_user.id,
+          target_id=str(zt_id), detail=f"ok={ok}, total={len(results)}")
+    return {"uploaded": ok, "total": len(results), "results": results}
+
+
+def _title_bigrams(text: str) -> set[str]:
+    text = re.sub(r"[\s\W_]+", "", str(text or "").lower())
+    return {text[i:i + 2] for i in range(len(text) - 1)} if len(text) > 1 else {text} if text else set()
+
+
+@router.get("/bugs/similar")
+def find_similar_bugs(
+    title: str,
+    major_version_id: Optional[int] = None,
+    product_id: Optional[int] = None,
+    limit: int = 6,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """提单查重：在本地已同步的 Bug 里找标题相近的（不访问禅道）。"""
+    from difflib import SequenceMatcher
+
+    target = str(title or "").strip()
+    if len(re.sub(r"\s+", "", target)) < 4:
+        return {"items": []}
+    query = db.query(BugTracking.id, BugTracking.zentao_bug_id, BugTracking.zentao_bug_title,
+                     BugTracking.zentao_live_status, BugTracking.zentao_assigned_to_name,
+                     BugTracking.zentao_bug_url, BugTracking.major_version_id).filter(
+        BugTracking.zentao_bug_id.isnot(None), BugTracking.zentao_bug_title.isnot(None))
+    if major_version_id:
+        query = query.filter(BugTracking.major_version_id == major_version_id)
+    elif product_id:
+        query = query.filter(BugTracking.zentao_product_id == str(product_id))
+    else:
+        return {"items": []}
+    target_grams = _title_bigrams(target)
+    target_norm = re.sub(r"\s+", "", target.lower())
+    scored = []
+    seen: set[str] = set()
+    for row in query.order_by(BugTracking.id.desc()).limit(4000):
+        zt = str(row.zentao_bug_id or "")
+        if not zt or zt in seen:
+            continue
+        seen.add(zt)
+        grams = _title_bigrams(row.zentao_bug_title)
+        if not grams or not (grams & target_grams):
+            continue
+        jaccard = len(grams & target_grams) / len(grams | target_grams)
+        ratio = SequenceMatcher(None, target_norm, re.sub(r"\s+", "", str(row.zentao_bug_title).lower())).ratio()
+        score = max(jaccard, ratio)
+        if score >= 0.45:
+            scored.append((score, row))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return {"items": [{
+        "zentao_bug_id": row.zentao_bug_id, "title": row.zentao_bug_title, "score": round(score, 2),
+        "status": row.zentao_live_status or "", "assigned_to": row.zentao_assigned_to_name or "",
+        "url": row.zentao_bug_url or "",
+    } for score, row in scored[:max(1, min(int(limit), 20))]]}
+
+
+@router.get("/bugs/create-cases")
+def search_bug_source_cases(
+    product_id: int,
+    q: str = "",
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """「来源用例」搜索：查本地用例镜像（禅道表单同样是按关键字远程搜索）。"""
+    from app.models.zentao_testcase_mirror import ZentaoTestCaseMirror
+
+    query = db.query(ZentaoTestCaseMirror.zentao_case_numeric_id, ZentaoTestCaseMirror.title,
+                     ZentaoTestCaseMirror.zentao_module_name).filter(
+        ZentaoTestCaseMirror.zentao_product_id == int(product_id))
+    if hasattr(ZentaoTestCaseMirror, "deleted"):
+        query = query.filter(ZentaoTestCaseMirror.deleted.is_(False))
+    keyword = str(q or "").strip()
+    if keyword:
+        if keyword.isdigit():
+            query = query.filter(ZentaoTestCaseMirror.zentao_case_numeric_id == int(keyword))
+        else:
+            query = query.filter(ZentaoTestCaseMirror.title.ilike(f"%{keyword}%"))
+    rows = query.order_by(ZentaoTestCaseMirror.zentao_case_numeric_id.desc()).limit(50).all()
+    return {"items": [{"value": str(r[0]), "text": f"{r[0]}:{r[1] or ''}", "hint": r[2] or ""} for r in rows]}
 
 
 @router.get("/bugs/{zt_id}/preview")

@@ -5,13 +5,13 @@
   <title>测量软件测试平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
-  <link rel="stylesheet" href="/static/css/weave.css?v=20261127-rx-2">
+  <link rel="stylesheet" href="/static/css/weave.css?v=20261130-zb-1">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261127-rx-2"></script>
+  <script type="module" src="/static/js/app.js?v=20261130-zb-1"></script>
   <script src="/static/js/weave-motion.js?v=20261127-rpt-1" defer></script>
   <script src="/static/js/shell.js?v=20261127-rpt-1" defer></script>
   <script>
@@ -1125,7 +1125,7 @@
         <div class="fb-actions">
           <button class="secondary" onclick="syncOverallTestRecentFromZentao()">增量同步</button>
           <button class="secondary" onclick="syncOverallTestFromZentao({ force: true })">强制同步禅道并刷新</button>
-          <button class="secondary" onclick="openS5CreateZentaoBugModal()">➕ 新建禅道Bug</button>
+          <button class="s5-new-bug" onpointerenter="window.prefetchS5CreateZentaoBug?.()" onfocus="window.prefetchS5CreateZentaoBug?.()" onclick="openS5CreateZentaoBugModal()"><svg class="ui-ic" aria-hidden="true"><use href="#i-plus"/></svg>新建禅道 Bug</button>
         </div>
       </div>
       <div class="fb-row">
@@ -1990,104 +1990,8 @@
     </div>
   </div>
 
-  <!-- Overall Test Create Zentao Bug Modal -->
-  <div id="s5CreateZentaoBugModal" class="hidden" onclick="closeS5CreateZentaoBugModal()" style="position:fixed; inset:0; background:rgba(15,23,42,.42); z-index:10000; display:none; align-items:center; justify-content:center;">
-    <div onclick="event.stopPropagation()" style="width:min(900px, 96vw); max-height:92vh; overflow:auto; background:#fff; border-radius:14px; box-shadow:0 16px 40px rgba(0,0,0,.22); padding:24px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px;">
-        <h3 style="margin:0; color:#0f172a; font-size:16px;">📝 新建禅道 Bug</h3>
-        <button class="secondary" onclick="closeS5CreateZentaoBugModal()" style="padding:4px 10px; font-size:13px;">✕ 关闭</button>
-      </div>
-      <div id="s5CreateBugMetaHint" style="font-size:12px; color:#64748b; margin-bottom:14px;"></div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:14px;">
-        <div>
-          <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:5px;">Bug 标题 <span style="color:#ef4444">*</span></label>
-          <input id="s5CreateBugTitle" placeholder="Bug 标题（必填）" style="width:100%; box-sizing:border-box; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-        </div>
-        <div>
-          <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:5px;">指派给</label>
-          <div id="s5CreateBugUserContainer" style="min-height:36px;"><div style="color:#94a3b8; font-size:13px; padding:8px 0;">加载候选人中...</div></div>
-        </div>
-        <div>
-          <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:5px;">所属产品</label>
-          <select id="s5CreateBugProduct" onchange="onS5CreateBugProductChange()" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-            <option value="">-- 请选择产品 --</option>
-          </select>
-        </div>
-        <div>
-          <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:5px;">所属项目</label>
-          <select id="s5CreateBugProject" onchange="onS5CreateBugProjectChange()" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-            <option value="">-- 请选择项目 --</option>
-          </select>
-        </div>
-        <div>
-          <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:5px;">所属执行</label>
-          <select id="s5CreateBugExecution" onchange="onS5CreateBugExecutionChange()" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-            <option value="">-- 请选择执行 --</option>
-          </select>
-        </div>
-        <div>
-          <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:5px;">所属模块</label>
-          <select id="s5CreateBugModule" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-            <option value="">-- 请选择模块 --</option>
-          </select>
-        </div>
-        <div>
-          <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:5px;">影响版本 *</label>
-          <select id="s5CreateBugBuild" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-            <option value="">-- 请选择版本 --</option>
-          </select>
-        </div>
-        <div>
-          <label for="s5CreateBugDeadline" style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:5px;">截止日期 *</label>
-          <input type="date" id="s5CreateBugDeadline" required style="width:100%; box-sizing:border-box; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-        </div>
-        <div>
-          <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:5px;">严重程度</label>
-          <select id="s5CreateBugSeverity" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-            <option value="1">1 - 致命</option>
-            <option value="2">2 - 严重</option>
-            <option value="3" selected>3 - 一般</option>
-            <option value="4">4 - 建议</option>
-          </select>
-        </div>
-        <div>
-          <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:5px;">优先级</label>
-          <select id="s5CreateBugPri" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-            <option value="1">P1 - 紧急</option>
-            <option value="2">P2 - 高</option>
-            <option value="3" selected>P3 - 中</option>
-            <option value="4">P4 - 低</option>
-          </select>
-        </div>
-        <div>
-          <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:5px;">Bug 类型</label>
-          <select id="s5CreateBugType" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-            <option value="codeerror">codeerror</option>
-          </select>
-        </div>
-        <div>
-          <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:5px;">关联需求/故事</label>
-          <select id="s5CreateBugStory" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-            <option value="">-- 不关联故事 --</option>
-          </select>
-        </div>
-      </div>
-      <div id="s5CreateBugStepsWrap" style="margin-bottom:14px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
-          <label style="font-size:13px; font-weight:600; color:#334155;">复现步骤</label>
-          <button type="button" id="s5CreateBugStepsExpandBtn" class="secondary"
-                  onclick="toggleS5StepsFullscreen()"
-                  style="padding:2px 10px; font-size:12px;">⛶ 放大</button>
-        </div>
-        <div id="s5CreateBugSteps" contenteditable="true" data-placeholder="按模板填写，或直接粘贴图片（支持 Ctrl+V）" style="width:100%; box-sizing:border-box; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; min-height:260px; max-height:520px; overflow-y:auto; white-space:pre-wrap; outline:none; background:#fff; line-height:1.6;"></div>
-      </div>
-      <div id="s5CreateBugErrorMsg" style="color:#dc2626; font-size:13px; margin-bottom:10px; display:none;"></div>
-      <div style="display:flex; gap:10px; justify-content:flex-end;">
-        <button class="secondary" onclick="closeS5CreateZentaoBugModal()">取消</button>
-        <button id="s5CreateBugSubmitBtn" onclick="submitS5CreateZentaoBug()">🚀 提交到禅道</button>
-      </div>
-    </div>
-  </div>
+  <!-- 新建禅道 Bug 弹窗 v2（2026-11-30：结构由 js/components/bug-create-modal.js 生成；样式 weave.css R29 .zb-* / .ztp-* / .rte-*） -->
+  <div id="s5CreateZentaoBugModal" class="hidden zb-modal" style="display:none;"></div>
 
   <!-- Zentao Account Binding Modal -->
   <div id="zentaoBindingModal" class="hidden" style="position:fixed; inset:0; background:rgba(15,23,42,.42); z-index:10000; display:none; align-items:center; justify-content:center;">
