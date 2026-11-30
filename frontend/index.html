@@ -5,13 +5,13 @@
   <title>测量软件测试平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
-  <link rel="stylesheet" href="/static/css/weave.css?v=20261130-bv-1">
+  <link rel="stylesheet" href="/static/css/weave.css?v=20261130-bv-2">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261130-bv-1"></script>
+  <script type="module" src="/static/js/app.js?v=20261130-bv-2"></script>
   <script src="/static/js/weave-motion.js?v=20261127-rpt-1" defer></script>
   <script src="/static/js/shell.js?v=20261127-rpt-1" defer></script>
   <script>
@@ -2741,6 +2741,46 @@ async function loadVersions(){
   toggleCreateVersionParent();
   updateCreateReqControls()
 }
+// 版本有增删改（新构建自动归档小版本、数据管理增删改、禅道版本同步、构建切换归属）：后端推 versions_changed，
+// 这里静默重载版本列表，所有大 / 小版本下拉框立即出现新版本；用户当前的选择原样保留，不会被切走。
+const VERSION_MAJOR_SELECT_IDS=['mineMajorSelect','retestMajorSelect','s5MajorSelect','feedbackMajorSelect','createReqMajorSelect','ztVersionDiffMajorSelect','reviewMajorSelect','linkSourceMajorSelect','assignMajorSelect','reportMajorSelect','vbMajorSelect','importMajorSelect','createVersionParent'];
+const VERSION_MINOR_PAIRS=[['mineMajorSelect','mineMinorSelect'],['feedbackMajorSelect','feedbackMinorSelect'],['retestMajorSelect','retestMinorSelect'],['s5MajorSelect','s5MinorSelect']];
+let versionsLiveTimer=null;
+let versionsLivePayloads=[];
+function hasOptionValue(el,value){ return !!el && [...el.options].some(o=>o.value===value); }
+async function refreshVersionsLive(){
+  const payloads=versionsLivePayloads; versionsLivePayloads=[];
+  const ids=[...VERSION_MAJOR_SELECT_IDS,...VERSION_MINOR_PAIRS.map(p=>p[1])];
+  const snap={};
+  ids.forEach(id=>{ const el=document.getElementById(id); if(el) snap[id]=el.value; });
+  try { await loadVersions(); } catch(_) { return; }
+  VERSION_MAJOR_SELECT_IDS.forEach(id=>{ const el=document.getElementById(id); if(el && snap[id]!==undefined && hasOptionValue(el,snap[id])) el.value=snap[id]; });
+  VERSION_MINOR_PAIRS.forEach(([majorId,minorId])=>{
+    const minorEl=document.getElementById(minorId); if(!minorEl) return;
+    fillMinorSelectByMajor(majorId,minorId);   // 按保留下来的大版本重新填小版本
+    if(snap[minorId]!==undefined && hasOptionValue(minorEl,snap[minorId])) minorEl.value=snap[minorId];
+  });
+  toggleCreateVersionParent();
+  // 新构建归档的小版本属于我正在看的大版本时，轻提示一下（其他大版本的新包不打扰）
+  const watching=new Set(VERSION_MINOR_PAIRS.map(([m])=>String(document.getElementById(m)?.value||'')).filter(v=>v&&v!=='0'));
+  payloads.filter(p=>p&&p.reason==='build_archived'&&p.version_no&&watching.has(String(p.major_id||''))).forEach(p=>{
+    window.showMessage&&window.showMessage(`新小版本 ${p.version_no} 已到达，版本下拉框已更新`,'success');
+  });
+}
+function onVersionsChanged(payload){
+  const sid=getCurrentSoftwareId();
+  if(payload&&payload.software_id&&sid&&Number(payload.software_id)!==Number(sid)) return;
+  versionsLivePayloads.push(payload||{});
+  clearTimeout(versionsLiveTimer);
+  versionsLiveTimer=setTimeout(refreshVersionsLive,400);   // 一次出包可能连发几条，合并成一次重载
+}
+(function bindVersionsLive(){
+  const sse=window.OmniQASSE;
+  if(!sse||typeof sse.subscribe!=='function'){ setTimeout(bindVersionsLive,1500); return; }
+  sse.subscribe('versions_changed',({payload})=>onVersionsChanged(payload));
+})();
+window.OmniQAVersionsLive={ refresh:()=>onVersionsChanged({}) };
+
 function fillVersionSelects(){
   const majors=versions.filter(v=>v.version_type==='major');
   ['mineMajorSelect','retestMajorSelect','createReqMajorSelect','ztVersionDiffMajorSelect','reviewMajorSelect'].forEach(id=>fillSelect(id,majors));

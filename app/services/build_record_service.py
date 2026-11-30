@@ -83,11 +83,16 @@ class BuildRecordService:
 
         # 写回禅道后，立即从禅道回拉该执行的 build 列表，把本地小版本与禅道对齐
         # （补 zentao_build_id / 跟随重命名），保证小版本始终和禅道一致。失败不影响主流程。
+        reconciled = False
         try:
-            self._try_sync_minors_from_zentao(record)
+            reconciled = self._try_sync_minors_from_zentao(record)
             self.db.refresh(record)
         except Exception as exc:
             logger.warning("sync minors from zentao crashed | record_id=%s err=%s", record.id, exc)
+
+        # 新小版本 / 小版本改名：让工作台等页面的版本下拉框立即更新，不用手动刷新网页
+        if archive_status == "ok" or reconciled:
+            self._publish_versions_changed(record, "build_archived" if archive_status == "ok" else "zentao_reconcile")
 
         sse_publish(
             "build_record_created" if action == "created" else "build_record_updated",
@@ -172,7 +177,21 @@ class BuildRecordService:
             logger.exception("Auto-archive minor version failed | job=%s version_name=%s: %s", record.job_name, normalized, e)
             return 'error', None, f'归档异常：{e}'
 
-    def _try_sync_minors_from_zentao(self, record: BuildRecord) -> None:
+    def _publish_versions_changed(self, record: BuildRecord, reason: str) -> None:
+        from app.services.version_service import publish_versions_changed
+
+        minor = self.db.get(Version, record.auto_archive_minor_version_id) if record.auto_archive_minor_version_id else None
+        parent = self.db.get(Version, minor.parent_id) if minor and minor.parent_id else None
+        publish_versions_changed(
+            minor.software_id if minor else None,
+            reason,
+            minor_id=minor.id if minor else None,
+            version_no=minor.version_no if minor else None,
+            major_id=parent.id if parent else None,
+            major_version_no=parent.version_no if parent else None,
+        )
+
+    def _try_sync_minors_from_zentao(self, record: BuildRecord) -> bool:
         """
         收到构建并写回禅道后，从禅道回拉该执行下的 build 列表，把本地小版本与
         禅道对齐（补 zentao_build_id / 跟随禅道重命名）。
@@ -185,11 +204,11 @@ class BuildRecordService:
         from app.services.zentao_version_sync_service import ZentaoVersionSyncService
 
         if (record.build_status or "").upper() != "SUCCESS":
-            return
+            return False
 
         major_version_no = parse_job_name_to_major_version_no(record.job_name or "")
         if not major_version_no:
-            return
+            return False
 
         majors = (
             self.db.query(Version)
@@ -201,27 +220,30 @@ class BuildRecordService:
         )
         bound_majors = [m for m in majors if m.zentao_execution_id]
         if not bound_majors:
-            return
+            return False
 
         client = get_system_zentao_client(self.db)
         if not client:
             logger.info("sync minors from zentao skipped: no system zentao client | job=%s", record.job_name)
-            return
+            return False
 
         sync_service = ZentaoVersionSyncService(self.db)
+        changed = False
         for major in bound_majors:
             try:
-                sync_service.reconcile_execution_minors(
+                res = sync_service.reconcile_execution_minors(
                     client,
                     software_id=major.software_id,
                     parent_id=major.id,
                     zentao_execution_id=int(major.zentao_execution_id),
                 )
+                changed = changed or bool(res.created_minor or res.updated_minor)
             except Exception as exc:
                 logger.warning(
                     "reconcile minors failed | major=%s exec=%s err=%s",
                     major.version_no, major.zentao_execution_id, exc,
                 )
+        return changed
 
     def list_records(
         self,

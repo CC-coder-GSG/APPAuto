@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.services.permission_service import ensure_tab_access
+from app.services.version_service import publish_versions_changed
 from app.services.zentao_version_sync_service import ZentaoVersionSyncService
 
 router = APIRouter(prefix="/zentao", tags=["zentao_version"])
@@ -77,6 +78,8 @@ async def sync_versions(
         logger.exception('sync-versions failed software=%s project=%s', payload.software_id, payload.zentao_project_id)
         raise HTTPException(status_code=500, detail=f'版本同步失败（{type(exc).__name__}），本次未写入任何版本，请联系管理员查看服务日志') from exc
 
+    if result.created_major or result.updated_major or result.created_minor or result.updated_minor:
+        publish_versions_changed(payload.software_id, 'zentao_sync')
     return {
         'created_major': result.created_major,
         'updated_major': result.updated_major,

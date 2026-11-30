@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db
 from app.models import Version, VersionType
 from app.services.permission_service import ensure_admin
-from app.services.version_service import VersionService
+from app.services.version_service import VersionService, publish_versions_changed
 
 router = APIRouter()
 
@@ -85,6 +85,7 @@ def create_version(payload: VersionCreatePayload, _: object = Depends(get_curren
         db.rollback()
         raise HTTPException(status_code=400, detail=f'版本号冲突：{version_no} 已存在')
     db.refresh(version)
+    publish_versions_changed(version.software_id, 'manual', minor_id=version.id if version.version_type == VersionType.MINOR else None)
     return {
         'id': version.id,
         'version_no': version.version_no,
@@ -153,6 +154,7 @@ def update_version(version_id: int, payload: VersionCreatePayload, current_user=
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=400, detail=f'版本号冲突：{version_no} 已存在')
+    publish_versions_changed(v.software_id, 'manual')
     return {'message': '版本更新成功'}
 
 
@@ -162,6 +164,8 @@ def delete_version(version_id: int, current_user=Depends(get_current_user), db: 
     v = db.query(Version).filter(Version.id == version_id).first()
     if not v:
         raise HTTPException(status_code=404, detail='Version not found')
+    software_id = v.software_id
     db.delete(v)
     db.commit()
+    publish_versions_changed(software_id, 'manual')
     return {'message': 'Version deleted'}

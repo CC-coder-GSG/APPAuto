@@ -17,6 +17,7 @@ from app.services.activity_service import ActivityService
 from app.services.build_record_service import BuildRecordService
 from app.services.permission_service import ensure_admin, ensure_tab_access, get_allowed_tabs
 from app.services.push_service import PushService
+from app.services.version_service import publish_versions_changed
 from app.services.zentao_version_diff_service import (
     apply_version_diff,
     build_record_reassign_major,
@@ -443,6 +444,8 @@ def admin_build_record_reassign_major(
         # 把 errors 拼成 HTTP 400 提示给前端
         msg = "；".join(result.get("errors") or []) or "切换归属失败"
         raise HTTPException(status_code=400, detail=msg)
+    minor = db.get(Version, result.get("local_minor_id")) if result.get("local_minor_id") else None
+    publish_versions_changed(minor.software_id if minor else None, "reassign", minor_id=result.get("local_minor_id"))
     return result
 
 
@@ -471,4 +474,7 @@ def admin_versions_apply_diff(
 ):
     ensure_tab_access(current_user, "data")
     ensure_admin(current_user)
-    return apply_version_diff(db, major_version_id, payload.actions or [])
+    result = apply_version_diff(db, major_version_id, payload.actions or [])
+    major = db.get(Version, major_version_id)
+    publish_versions_changed(major.software_id if major else None, "apply_diff")
+    return result

@@ -920,3 +920,48 @@ def test_get_major_log_aggregates_change_logs_in_created_order(db_session):
     assert "## 4.0.3.11.260316_alpha.1(40311001)\n修复 A" in result["major_log"]
     assert "## 4.0.3.11.260316_alpha.2(40311002)\n修复 B" in result["major_log"]
     assert "alpha.3" not in result["major_log"]
+
+
+def test_new_minor_from_build_report_notifies_open_pages(db_session, monkeypatch):
+    """新构建自动归档出小版本 → 推 versions_changed，工作台版本下拉框不用刷新网页就能看到。"""
+    import app.services.sse_service as sse
+    from app.models import Version
+    from app.models.enums import VersionType
+
+    events = []
+    monkeypatch.setattr(sse, "sse_publish", lambda event, payload, channels=None: events.append((event, payload)))
+    major = Version(version_no="V4.0.5.0", version_type=VersionType.MAJOR, software_id=3)
+    db_session.add(major)
+    db_session.commit()
+
+    BuildRecordService(db_session).upsert_report(
+        job_name="s4050", build_number="47", build_status="SUCCESS",
+        version_name="4.0.5.0.261201(40500041)(64-bit)")
+    changed = [p for e, p in events if e == "versions_changed"]
+    assert len(changed) == 1
+    assert changed[0]["reason"] == "build_archived" and changed[0]["software_id"] == 3
+    assert changed[0]["version_no"] == "4.0.5.0.261201(40500041)" and changed[0]["major_id"] == major.id
+
+    events.clear()  # 同一个包重复上报：小版本已存在，不再打扰
+    BuildRecordService(db_session).upsert_report(
+        job_name="s4050", build_number="47", build_status="SUCCESS",
+        version_name="4.0.5.0.261201(40500041)(64-bit)")
+    assert not [e for e, _ in events if e == "versions_changed"]
+
+
+def test_manual_version_changes_notify_open_pages(db_session, monkeypatch):
+    import app.services.sse_service as sse
+    from app.api.routes import versions as routes
+    from app.models import User
+    from app.models.enums import UserRole
+
+    events = []
+    monkeypatch.setattr(sse, "sse_publish", lambda event, payload, channels=None: events.append((event, payload)))
+    admin = User(username="boss", password_hash="x", role=UserRole.ADMIN)
+    db_session.add(admin)
+    db_session.commit()
+    created = routes.create_version(routes.VersionCreatePayload(version_no="V9.9", version_type="major", software_id=5),
+                                    admin, db_session)
+    routes.delete_version(created["id"], admin, db_session)
+    assert [(e, p["reason"], p["software_id"]) for e, p in events] == [
+        ("versions_changed", "manual", 5), ("versions_changed", "manual", 5)]
