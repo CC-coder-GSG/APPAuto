@@ -5,13 +5,13 @@
   <title>测量软件测试平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
-  <link rel="stylesheet" href="/static/css/weave.css?v=20261130-bv-2">
+  <link rel="stylesheet" href="/static/css/weave.css?v=20261130-bv-4">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261130-bv-3"></script>
+  <script type="module" src="/static/js/app.js?v=20261130-bv-4"></script>
   <script src="/static/js/weave-motion.js?v=20261127-rpt-1" defer></script>
   <script src="/static/js/shell.js?v=20261127-rpt-1" defer></script>
   <script>
@@ -3130,7 +3130,7 @@ async function pushTest(){return window.OmniQAMineTab.pushTest()}
 async function ensureFeedbackTab(){
   if(window.OmniQAFeedbackTab) return window.OmniQAFeedbackTab;
   try{
-    await import('/static/js/tabs/feedback.js?v=20261130-bv-1');
+    await import('/static/js/tabs/feedback.js?v=20261130-bv-4');
   }catch(_e){}
   if(!window.OmniQAFeedbackTab){
     showMessage('反馈模块未加载，请按 Ctrl+F5 强制刷新页面后重试', 'error');

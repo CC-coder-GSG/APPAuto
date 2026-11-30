@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { escapeHtml as esc } from '../utils.js?v=20261126-hc-1';
-import { openDrawer, closeDrawer } from '../components/side-drawer.js?v=20261126-zai-1';
+import { openDrawer, closeDrawer } from '../components/side-drawer.js?v=20261130-bv-4';
 
 // Bugly 问题中心（2026-11-26 并入主应用页签，原 /bugly 独立页面下线；样式 weave.css R23 .bgl-*）
 // 访问控制只看数据中心勾选的「Bugly 问题中心」页面权限：有权限即可查看、编辑、导入，不再有应用 / 问题级授权、

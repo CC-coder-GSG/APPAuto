@@ -1,7 +1,7 @@
 ﻿import { api } from '../api.js';
 import { withPrefix, renderBugLink, escapeHtml } from '../utils.js';
 import { confirmDialog } from '../components/dialog.js?v=20261130-bv-1';
-import { openDrawer, getDrawer, closeDrawer } from '../components/side-drawer.js?v=20261126-zai-1';
+import { openDrawer, getDrawer, closeDrawer } from '../components/side-drawer.js?v=20261130-bv-4';
 
 const PURPOSE_ZH = { requirement: '需求测试', feature: '功能测试' };
 const RESULT_ZH = { passed: '测试通过', failed: '测试未通过' };

@@ -27,9 +27,12 @@ function bindKeys() {
   if (keyBound) return;
   keyBound = true;
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
     const viewer = document.getElementById('entityImageViewer');
     if (viewer && !viewer.hidden) return;
+    // 抽屉里打开的禅道预览弹窗盖在抽屉之上：Esc 只关预览，不连带关抽屉
+    const preview = document.getElementById('entityPreviewModal');
+    if (preview && !preview.hidden) return;
     if (document.querySelector('#omniqaSelectMenu:not([hidden]), #omniqaCalendar:not([hidden])')) return;
     const d = topmostOpen();
     if (!d) return;

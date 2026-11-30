@@ -5,7 +5,7 @@
 // 入口：测试工作台「待验证清单」、构建记录、企业微信消息链接 #build-verify=<小版本 id>、SSE 提醒。
 import { api } from '../api.js';
 import { escapeHtml } from '../utils.js';
-import { openDrawer, getDrawer } from './side-drawer.js?v=20261126-zai-1';
+import { openDrawer, getDrawer } from './side-drawer.js?v=20261130-bv-4';
 import { formDialog, confirmDialog } from './dialog.js?v=20261130-bv-1';
 import { openBugCreateModal } from './bug-create-modal.js?v=20261130-bv-1';
 
@@ -79,6 +79,15 @@ function refChip(it) {
   return it.zentao_url
     ? `<a class="bv-ref" href="${escapeHtml(it.zentao_url)}" target="_blank" rel="noopener noreferrer" title="在禅道中打开">${escapeHtml(label)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a>`
     : `<span class="bv-ref">${escapeHtml(label)}</span>`;
+}
+
+// 不离开平台预览 Bug / 任务内容（复用统一预览弹窗 OmniQAPreview，层级在抽屉之上）
+const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+function peekBtn(it) {
+  if (!it.ref_id || (it.kind !== 'bug' && it.kind !== 'task')) return '';
+  if ((it.flags || []).includes('invalid_ref')) return '';
+  const what = it.kind === 'task' ? '任务' : 'Bug';
+  return `<button type="button" class="bv-peek" data-bv-peek="${it.kind}" data-ref="${Number(it.ref_id)}" title="预览${what}内容，不跳转禅道">${EYE}预览</button>`;
 }
 
 function whoHtml(it) {
@@ -160,7 +169,7 @@ function itemHtml(it, d, byId, merged) {
     <div class="bv-item bv-item--${escapeHtml(it.status)}" data-item="${it.id}">
       <div class="bv-state">${pill(it.status)}</div>
       <div class="bv-main">
-        <div class="bv-line">${refChip(it)}<span class="bv-text">${escapeHtml(title)}</span></div>
+        <div class="bv-line">${refChip(it)}${peekBtn(it)}<span class="bv-text">${escapeHtml(title)}</span></div>
         ${sub}
         ${flagChips(it, byId)}
         ${devHtml(it)}
@@ -322,6 +331,13 @@ async function onClick(ev) {
   if (f) { S.filter = f.dataset.filter; render(); return; }
   const bugLink = ev.target.closest('[data-bv-bug]');
   if (bugLink) { window.OmniQAPreview?.openBug?.(Number(bugLink.dataset.bvBug)); return; }
+  const peek = ev.target.closest('[data-bv-peek]');
+  if (peek) {
+    const id = Number(peek.dataset.ref);
+    if (peek.dataset.bvPeek === 'task') window.OmniQAPreview?.openTask?.(id);
+    else window.OmniQAPreview?.openBug?.(id);
+    return;
+  }
   const el = ev.target.closest('[data-act]');
   if (!el || el.disabled) return;
   const act = el.dataset.act;

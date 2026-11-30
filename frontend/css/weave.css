@@ -9668,3 +9668,12 @@ section.card button.brc-verify.is-done { color: #15803d !important; border-color
 .bv-devs-k { font-size: 11.5px; color: var(--w-ink-faint); margin-right: 2px; }
 .bv-dev { display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 7px; border-radius: 6px; background: rgba(124, 58, 237, 0.08); color: #6d28d9; font-size: 12px; font-weight: 600; cursor: help; }
 .bv-dev em { font-style: normal; font-weight: 400; font-size: 11px; color: rgba(109, 40, 217, 0.7); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+
+/* R30 补充：清单条目「预览」按钮（不跳转禅道看 Bug / 任务内容） */
+.bv-peek {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px !important; min-height: 0 !important;
+  border: 1px solid var(--w-line, #e7e5e4) !important; border-radius: 6px !important; background: transparent !important;
+  color: var(--w-ink-soft, #57534e) !important; font-size: 12px !important; font-weight: 600; line-height: 1.5; cursor: pointer; box-shadow: none !important;
+}
+.bv-peek svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; }
+.bv-peek:hover { color: #1d4ed8 !important; border-color: rgba(37, 99, 235, 0.35) !important; background: rgba(37, 99, 235, 0.06) !important; }
