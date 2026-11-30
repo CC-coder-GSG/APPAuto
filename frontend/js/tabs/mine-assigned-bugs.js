@@ -1,7 +1,7 @@
 // 「我的工作台 → 指派给我的Bug」面板的行操作（闭环/编辑/删除/指派/重新激活）。
 // 原 BUG特派中心 已下线，这里只保留工作台面板仍在使用的部分。
 import { api } from '../api.js';
-import { confirmDialog, promptDialog } from '../components/dialog.js?v=20261126-zai-1';
+import { confirmDialog, promptDialog } from '../components/dialog.js?v=20261130-bv-1';
 import { state } from '../state.js';
 import { withPrefix } from '../utils.js';
 

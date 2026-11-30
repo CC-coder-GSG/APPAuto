@@ -40,5 +40,14 @@ class BuildRecord(Base):
     zentao_push_message: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     zentao_pushed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
+    # Jenkins 附加信息（notify_wecom.py 新版上报；旧版不带时为空）
+    svn_revision: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    build_started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+    # 待验证清单生成状态：ok | empty | no_minor | not_success | error
+    verify_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    verify_message: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    verify_generated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
 
 __all__ = ["BuildRecord"]

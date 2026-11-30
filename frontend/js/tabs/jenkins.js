@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { confirmDialog } from '../components/dialog.js?v=20261126-zai-1';
+import { confirmDialog } from '../components/dialog.js?v=20261130-bv-1';
 
 // Jenkins 标签：尽量复刻原生 Jenkins 的体验。
 // - 视图切换 + Job 列表（状态色、最近构建）

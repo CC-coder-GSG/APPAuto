@@ -192,7 +192,7 @@ function mountTextField(container, { label, value = '', placeholder = '', prefix
   };
 }
 
-// 多字段表单（密码修改、新建主题等）：fields = [{ name, label, type: text|password|textarea, value,
+// 多字段表单（密码修改、新建主题等）：fields = [{ name, label, type: text|password|textarea|select（options: [{value,label}]）, value,
 // placeholder, hint, prefix, required = true, maxlength, rows, validate(v, values) }]
 // 只渲染一项时与单行输入同款；read() 全部通过返回 { name: value }，否则在首个出错项行内报错。
 function mountFields(container, fields) {
@@ -200,7 +200,9 @@ function mountFields(container, fields) {
     const id = `taskOpField${i}`;
     const req = f.required !== false;
     const max = f.maxlength ? ` maxlength="${Number(f.maxlength)}"` : '';
-    const control = f.type === 'textarea'
+    const control = f.type === 'select'
+      ? `<div class="tod-text tod-select"><select id="${id}">${(f.options || []).map((o) => `<option value="${escapeHtml(o.value)}"${String(o.value) === String(f.value ?? '') ? ' selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}</select></div>`
+      : f.type === 'textarea'
       ? `<div class="tod-area"><textarea id="${id}" rows="${Number(f.rows) || 4}"${max} placeholder="${escapeHtml(f.placeholder || '')}">${escapeHtml(f.value ?? '')}</textarea></div>`
       : `<div class="tod-text">${f.prefix ? `<span class="tod-prefix">${escapeHtml(f.prefix)}</span>` : ''}<input id="${id}" type="${f.type === 'password' ? 'password' : 'text'}" autocomplete="${f.type === 'password' ? 'new-password' : 'off'}"${max} value="${escapeHtml(f.value ?? '')}" placeholder="${escapeHtml(f.placeholder || '')}"></div>`;
     return `<div class="tod-hours tod-field" data-field="${i}">
@@ -212,11 +214,11 @@ function mountFields(container, fields) {
   }).join('');
   const rows = fields.map((f, i) => {
     const box = container.querySelector(`[data-field="${i}"]`);
-    const input = box.querySelector('input, textarea');
+    const input = box.querySelector('input, textarea, select');
     const err = box.querySelector('.tod-err');
     const shell = box.querySelector('.tod-text, .tod-area');
     const showErr = (msg) => { err.textContent = msg; err.hidden = !msg; shell.classList.toggle('is-invalid', !!msg); };
-    input.addEventListener('input', () => showErr(''));
+    input.addEventListener(f.type === 'select' ? 'change' : 'input', () => showErr(''));
     return { f, input, showErr };
   });
   return {

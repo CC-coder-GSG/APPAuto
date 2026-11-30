@@ -9,7 +9,7 @@
  */
 
 import { api } from './api.js';
-import { confirmDialog, promptDialog } from './components/dialog.js?v=20261126-zai-1';
+import { confirmDialog, promptDialog } from './components/dialog.js?v=20261130-bv-1';
 
 // ─── State ───────────────────────────────────────────────────────────────────
 let _binding = null;   // current binding from server, or null

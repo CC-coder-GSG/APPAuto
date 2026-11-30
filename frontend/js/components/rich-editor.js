@@ -266,7 +266,7 @@ export function createRichEditor(host, opts = {}) {
     }
     if (cmd === 'link') {
       saveRange();
-      const { promptDialog } = await import('./dialog.js?v=20261126-zai-1');
+      const { promptDialog } = await import('./dialog.js?v=20261130-bv-1');
       const url = await promptDialog({ title: '插入链接', label: '链接地址', value: 'http://', required: true });
       if (!url || !/^(https?:\/\/|mailto:|\/)/i.test(url.trim())) return;
       const text = String(savedRange || '').trim();

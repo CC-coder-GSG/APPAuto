@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { confirmDialog } from '../components/dialog.js?v=20261126-zai-1';
+import { confirmDialog } from '../components/dialog.js?v=20261130-bv-1';
 
 const BASE = '/api/database-compare';
 const $ = (id) => document.getElementById(id);

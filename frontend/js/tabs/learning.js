@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { confirmDialog, formDialog } from '../components/dialog.js?v=20261126-zai-1';
+import { confirmDialog, formDialog } from '../components/dialog.js?v=20261130-bv-1';
 
 let learningSseBound = false;
 

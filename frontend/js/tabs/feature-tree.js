@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { confirmDialog, promptDialog } from '../components/dialog.js?v=20261126-zai-1';
+import { confirmDialog, promptDialog } from '../components/dialog.js?v=20261130-bv-1';
 
 /**
  * 软件功能树状图谱（Feature Tree）

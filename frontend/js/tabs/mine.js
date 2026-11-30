@@ -6,7 +6,7 @@ import { runZentaoOperation, operationPending, prepareOperationModal } from '../
 import { verifyBugResult } from '../components/bug-result-operation.js';
 import { showLoading, hideLoading, setLoadingText } from '../components/common.js';
 import { closeModal, openModal } from '../components/modal.js';
-import { askTaskHours, mountHoursField, confirmTaskDialog, promptTaskDialog } from '../components/task-dialog.js?v=20261126-zai-1';
+import { askTaskHours, mountHoursField, confirmTaskDialog, promptTaskDialog } from '../components/task-dialog.js?v=20261130-bv-1';
 import { renderCaseReviewControls } from '../components/case-review.js?v=20260714-1';
 import { renderBugVersion } from '../components/bug-version.js?v=20261022-found-version-1';
 import { escapeHtml, renderBugLink, renderCaseLink, renderPreviewBtn, renderTaskStoryChangeBadge, sourceTypeZh } from '../utils.js?v=20261126-hc-1';

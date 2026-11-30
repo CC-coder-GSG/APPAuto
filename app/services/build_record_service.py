@@ -31,6 +31,8 @@ class BuildRecordService:
         branch: str | None = None,
         build_url: str | None = None,
         change_log: str | None = None,
+        svn_revision: str | None = None,
+        build_started_at=None,
     ) -> tuple[BuildRecord, str]:
         build_number_text = str(build_number).strip()
         record = (
@@ -48,6 +50,11 @@ class BuildRecordService:
         record.branch = branch
         record.build_url = build_url
         record.change_log = change_log
+        # 附加字段只在上报带了时覆盖（旧版 Jenkins 脚本不带，重发也不清掉已有值）
+        if svn_revision:
+            record.svn_revision = svn_revision
+        if build_started_at:
+            record.build_started_at = build_started_at
 
         self.db.commit()
         self.db.refresh(record)
@@ -237,8 +244,17 @@ class BuildRecordService:
             .limit(max(1, min(limit, 200)))
             .all()
         )
+        items = [self.serialize(row) for row in rows]
+        try:
+            from app.services.build_verify_service import BuildVerifyService
+            summaries = BuildVerifyService(self.db).record_summaries([row.id for row in rows])
+        except Exception as exc:  # noqa: BLE001 — 徽标失败不影响构建记录列表
+            logger.warning("build verify summaries failed: %s", exc)
+            summaries = {}
+        for item in items:
+            item["verify"] = summaries.get(item["id"])
         return {
-            "items": [self.serialize(row) for row in rows],
+            "items": items,
             "total": total,
             "limit": max(1, min(limit, 200)),
             "offset": max(0, offset),
@@ -333,6 +349,11 @@ class BuildRecordService:
             "zentao_push_status": row.zentao_push_status,
             "zentao_push_message": row.zentao_push_message,
             "zentao_pushed_at": row.zentao_pushed_at.isoformat() if row.zentao_pushed_at else None,
+            "svn_revision": row.svn_revision,
+            "build_started_at": row.build_started_at.isoformat() if row.build_started_at else None,
+            "verify_status": row.verify_status,
+            "verify_message": row.verify_message,
+            "verify_generated_at": row.verify_generated_at.isoformat() if row.verify_generated_at else None,
             "created_at": row.created_at.isoformat() if row.created_at else None,
             "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         }

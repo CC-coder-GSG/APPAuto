@@ -4,8 +4,8 @@ import { api } from '../api.js';
 import { state } from '../state.js';
 import { withPrefix, sourceTypeZh, escapeHtml } from '../utils.js';
 import { showLoading, hideLoading, setLoadingText } from '../components/common.js';
-import { confirmTaskDialog } from '../components/task-dialog.js?v=20261126-zai-1';
-import { openBugCreateModal, closeBugCreateModal, submitBugCreate, prefetchBugCreateMeta } from '../components/bug-create-modal.js?v=20261130-zb-3';
+import { confirmTaskDialog } from '../components/task-dialog.js?v=20261130-bv-1';
+import { openBugCreateModal, closeBugCreateModal, submitBugCreate, prefetchBugCreateMeta } from '../components/bug-create-modal.js?v=20261130-bv-1';
 
 let overallTestSseBound = false;
 let overallTestUnreadClearTimer = null;
@@ -119,10 +119,14 @@ function collectS5FilterParams() {
   if (document.getElementById('s5FilterStatusClosed')?.checked) statuses.push('closed');
   if (document.getElementById('s5FilterStatusLocal')?.checked) statuses.push('local');
   const keyword = (document.getElementById('s5FilterKeyword')?.value || '').trim();
+  // 本包待验证：只看「当前验证子版本」待验证清单里的 Bug
+  const verifyMinorId = document.getElementById('s5FilterVerifyMinor')?.checked
+    ? Number(document.getElementById('s5MinorSelect')?.value || 0) : 0;
   const qs = [];
   if (statuses.length) qs.push(`statuses=${encodeURIComponent(statuses.join(','))}`);
   if (keyword) qs.push(`keyword=${encodeURIComponent(keyword)}`);
-  return { qs: qs.length ? '&' + qs.join('&') : '', hasFilters: statuses.length > 0 || !!keyword };
+  if (verifyMinorId) qs.push(`verify_minor_id=${verifyMinorId}`);
+  return { qs: qs.length ? '&' + qs.join('&') : '', hasFilters: statuses.length > 0 || !!keyword || !!verifyMinorId, verifyMinorId };
 }
 
 export function applyS5Filters() {
@@ -131,7 +135,7 @@ export function applyS5Filters() {
 }
 
 export function resetS5Filters() {
-  ['s5FilterStatusActive', 's5FilterStatusResolved', 's5FilterStatusClosed', 's5FilterStatusLocal'].forEach((id) => {
+  ['s5FilterStatusActive', 's5FilterStatusResolved', 's5FilterStatusClosed', 's5FilterStatusLocal', 's5FilterVerifyMinor'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.checked = false;
   });
@@ -173,6 +177,10 @@ async function _loadOverallTestImpl(options = {}) {
   }
 
   const filters = collectS5FilterParams();
+  if (document.getElementById('s5FilterVerifyMinor')?.checked && !filters.verifyMinorId) {
+    window.showMessage && window.showMessage('「本包待验证」需要先选择当前验证子版本', 'warning');
+  }
+  window.OmniQABuildVerify?.renderWorkbenchBanner?.(filters.verifyMinorId, document.getElementById('s5VerifyBanner'));
 
   // Load from local DB immediately; trigger background sync after render (Task 10/11)
   const url = majorId === 0

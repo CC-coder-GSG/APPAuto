@@ -68,16 +68,25 @@ def overall_test_overview(
         None,
         description="Fuzzy match against bug_id / zentao_bug_id (b# prefix stripped)",
     ),
+    verify_minor_id: Optional[int] = Query(
+        None,
+        description="只看该小版本待验证清单里的 Bug（新包待验证）",
+    ),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     service = OverallTestService(db)
+    verify_bug_ids = None
+    if verify_minor_id:
+        from app.services.build_verify_service import BuildVerifyService
+        verify_bug_ids = BuildVerifyService(db).bug_ids_for_minor(verify_minor_id)
     return service.overview(
         major_version_id,
         current_user,
         software_id=software_id,
         statuses=statuses,
         keyword=keyword,
+        verify_bug_ids=verify_bug_ids,
     )
 
 

@@ -2,7 +2,7 @@
 // 数据：统计表(board) → 版本(version) + 自定义列(column) + 条目(item) → 记录(item×version) → 附件(CAD/截图)。
 // 依赖全局：api()、token、window.OmniQAUtils、window.OmniQAPreview、window.showMessage。
 
-import { confirmDialog, promptDialog } from '../components/dialog.js?v=20261126-zai-1';
+import { confirmDialog, promptDialog } from '../components/dialog.js?v=20261130-bv-1';
 
 const U = () => window.OmniQAUtils || {};
 const esc = (s) => (U().escapeHtml ? U().escapeHtml(String(s ?? '')) : String(s ?? ''));

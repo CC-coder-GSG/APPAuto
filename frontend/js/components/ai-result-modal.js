@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { mapZentaoStatus } from '../zentao-status-map.js';
-import { openCaseEditor } from './ai-case-editor.js?v=20261126-zai-1';
+import { openCaseEditor } from './ai-case-editor.js?v=20261130-bv-1';
 
 // AI 用例结果弹窗 v2（2026-11-26，weave.css R20 .aiv-*；外壳复用 R16 .atl-*）
 // 结构：头部（需求标题 + 状态）→ 概览条（用例 / 风险 / 待确认 + 归属字段）→ 概要 → 用例卡片（可折叠，

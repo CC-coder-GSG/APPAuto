@@ -1,4 +1,4 @@
-import { confirmDialog } from './dialog.js?v=20261126-zai-1';
+import { confirmDialog } from './dialog.js?v=20261130-bv-1';
 
 export function mountAutomationCredentials(host, { request, selectedRepository, notify }) {
   host.innerHTML = `<div style="padding:12px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:12px">

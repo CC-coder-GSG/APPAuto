@@ -230,6 +230,52 @@ function changeLogPreview(text) {
   return lines.slice(0, 2).join('　');
 }
 
+// 待验证清单徽标：点开对应小版本的清单（多个大版本共用一个 Job 时取第一个，抽屉里可再切）
+function verifyBadge(row) {
+  const v = row.verify;
+  if (!v || !v.total || !v.minor_ids?.length) return '';
+  const done = v.pending === 0;
+  return `<button type="button" class="secondary brc-verify${done ? ' is-done' : ''}" onclick="event.stopPropagation(); window.OmniQABuildVerify?.open(${Number(v.minor_ids[0])})" title="待验证清单：待验证 ${Number(v.pending)} / 共 ${Number(v.total)}">${done ? '已验证完' : `待验证 ${Number(v.pending)}`}</button>`;
+}
+
+const VERIFY_STATUS_TEXT = {
+  ok: '已生成', empty: '本包没有可验证条目', no_minor: '没有对应小版本', not_success: '非成功构建，不生成', error: '生成失败',
+};
+
+function verifySection(row) {
+  if ((row.build_status || '').toUpperCase() !== 'SUCCESS') return '';
+  const v = row.verify;
+  const status = row.verify_status;
+  const label = status ? (VERIFY_STATUS_TEXT[status] || status) : '尚未生成';
+  const tone = status === 'ok' ? 'green' : status === 'error' ? 'red' : status ? 'amber' : 'gray';
+  const opens = (v?.minor_ids || []).map((id, i) => `<button type="button" class="secondary sd-tool" onclick="window.OmniQABuildVerify?.open(${Number(id)})">打开清单${v.minor_ids.length > 1 ? ` ${i + 1}` : ''}</button>`).join('');
+  const extra = [row.svn_revision ? `SVN r${escapeHtml(row.svn_revision)}` : '', row.build_started_at ? `出包开始 ${escapeHtml(formatDateTime(row.build_started_at))}` : ''].filter(Boolean).join(' · ');
+  return `<section class="sd-sec">
+        <h4 class="sd-sec-title"><svg class="ui-ic" aria-hidden="true"><use href="#i-check"/></svg>待验证清单${v ? `<span class="sd-count">${Number(v.pending)}/${Number(v.total)}</span>` : ''}</h4>
+        <div class="brc-auto brc-auto--${tone}">
+          <span class="brc-auto-ic">${svg(FLAG_ICON[tone])}</span>
+          <div><b>${escapeHtml(label)}</b>${row.verify_message ? `<span>${escapeHtml(row.verify_message)}</span>` : ''}${extra ? `<span>${extra}</span>` : ''}</div>
+        </div>
+        <div class="brc-verify-acts">${opens}<button type="button" class="secondary sd-tool" data-verify-gen="${Number(row.id)}" onclick="generateBuildVerify(${Number(row.id)}, this)">${status ? '重新生成' : '生成清单'}</button></div>
+      </section>`;
+}
+
+export async function generateBuildVerify(recordId, btn) {
+  if (btn) btn.disabled = true;
+  window.showLoading?.('正在读取禅道构建与更新日志，生成待验证清单…');
+  try {
+    const res = await (await api(`/build-verify/records/${Number(recordId)}/generate`, { method: 'POST' })).json();
+    window.showMessage?.(`待验证清单：${res.message || res.status}`, res.status === 'ok' ? 'success' : 'warning');
+    await loadBuildRecordsBoard();
+    if (getDrawer('build-detail')) openBuildRecordLogModal(recordId, { keepScroll: true });
+  } catch (err) {
+    window.showMessage?.(err.message || String(err), 'error');
+  } finally {
+    window.hideLoading?.();
+    if (btn) btn.disabled = false;
+  }
+}
+
 function buildCardHtml(row) {
   const meta = statusMeta(row.build_status);
   const preview = changeLogPreview(row.change_log);
@@ -257,7 +303,7 @@ function buildCardHtml(row) {
       </div>
       <div class="brc-flags">${flagChip('archive', row.auto_archive_status, row.auto_archive_message)}${flagChip('zentao', row.zentao_push_status, row.zentao_push_message)}</div>
       <div class="brc-time" title="${escapeHtml(formatDateTime(row.created_at))}"><b>${escapeHtml(timeHM(row.created_at))}</b><span>${escapeHtml(relTime(row.created_at))}</span></div>
-      <div class="brc-actions">${retry}${jenkins}</div>
+      <div class="brc-actions">${verifyBadge(row)}${retry}${jenkins}</div>
     </div>
   `;
 }
@@ -577,6 +623,8 @@ export function openBuildRecordLogModal(recordId, { keepScroll = false } = {}) {
         <div class="brc-autos">${statusCard('archive', row)}${statusCard('zentao', row)}</div>
       </section>
 
+      ${verifySection(row)}
+
       ${row.build_url ? `<section class="sd-sec">
         <h4 class="sd-sec-title"><svg class="ui-ic" aria-hidden="true"><use href="#i-jenkins"/></svg>Jenkins 链接</h4>
         <a class="brc-url" href="${escapeHtml(row.build_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(row.build_url)}</a>
@@ -785,6 +833,7 @@ window.openBuildRecordReassignModal = openBuildRecordReassignModal;
 window.closeBuildRecordReassignModal = closeBuildRecordReassignModal;
 window.submitBuildRecordReassign = submitBuildRecordReassign;
 window.retryZentaoPush = retryZentaoPush;
+window.generateBuildVerify = generateBuildVerify;
 
 function bindBuildRecordSSE() {
   if (buildSseBound) return;

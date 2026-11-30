@@ -6,7 +6,7 @@
 // - Exposes window.OmniQAStoryAI.startBatchWatch(batchInfo) for the zentao-ai tab to register a new pending batch.
 
 import { api } from './api.js';
-import { formDialog } from './components/dialog.js?v=20261126-zai-1';
+import { formDialog } from './components/dialog.js?v=20261130-bv-1';
 
 const STORAGE_KEY = 'omniqa_pending_ai_batches_v1';
 const CACHE_LATEST_KEY = 'omniqa_ai_latest_cache_v1';

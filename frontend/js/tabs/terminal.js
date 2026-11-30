@@ -2,7 +2,7 @@
 // 设备网格 + 状态徽标 + 获取/释放操作权 + 内嵌 ws-scrcpy 画面。
 // 锁与状态由后端 /api/terminals 控制面权威维护；画面经 ws-scrcpy 播放器 iframe 呈现。
 import { api } from '../api.js';
-import { confirmDialog } from '../components/dialog.js?v=20261126-zai-1';
+import { confirmDialog } from '../components/dialog.js?v=20261130-bv-1';
 
 const STATUS_META = {
   offline: { text: '离线', color: '#94a3b8', bg: '#f1f5f9' },

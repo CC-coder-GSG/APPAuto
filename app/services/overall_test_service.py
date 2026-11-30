@@ -144,6 +144,7 @@ class OverallTestService:
         software_id: int | None = None,
         statuses: str | list[str] | None = None,
         keyword: str | None = None,
+        verify_bug_ids: set[str] | None = None,
     ) -> dict:
         """
         Build the overall-test overview.
@@ -233,6 +234,9 @@ class OverallTestService:
             bugs = [b for b in bugs if not bool(b.zentao_deleted) and _bug_effective_status(b) in status_filter]
         if norm_keyword:
             bugs = [b for b in bugs if not bool(b.zentao_deleted) and _bug_matches_keyword(b, norm_keyword)]
+        # 新包待验证：只留该小版本清单里的 Bug
+        if verify_bug_ids is not None:
+            bugs = [b for b in bugs if str(b.zentao_bug_id or "") in verify_bug_ids]
 
         bug_pool = []
         for bug in bugs:
@@ -322,6 +326,7 @@ class OverallTestService:
             "filters": {
                 "statuses": status_filter,
                 "keyword": norm_keyword,
+                "verify_minor": verify_bug_ids is not None,
             },
         }
 

@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
@@ -267,6 +267,7 @@ async def admin_push_activity_summary(
 @router.post("/api/admin/build-report")
 def admin_build_report(
     payload: JenkinsBuildReportPayload,
+    background_tasks: BackgroundTasks,
     x_build_token: str | None = Header(default=None, alias="X-Build-Token"),
     db: Session = Depends(get_db),
 ):
@@ -291,7 +292,13 @@ def admin_build_report(
             branch=payload.branch,
             build_url=payload.build_url,
             change_log=payload.change_log,
+            svn_revision=payload.svn_revision,
+            build_started_at=payload.build_started_at,
         )
+        if record.build_status == "SUCCESS":
+            # 待验证清单在响应返回之后生成：要读禅道构建关联的 Bug，不能让 Jenkins 的 10 秒超时更紧
+            from app.services.build_verify_service import run_build_verify_in_background
+            background_tasks.add_task(run_build_verify_in_background, record.id)
         logger.info(
             "Received Jenkins build report | job=%s build=%s status=%s version=%s action=%s branch=%s url=%s change_log_len=%s change_log_preview=%s",
             payload.job_name,

@@ -1,6 +1,6 @@
 ﻿import { api } from '../api.js';
 import { state } from '../state.js';
-import { confirmDialog, promptDialog, formDialog } from '../components/dialog.js?v=20261126-zai-1';
+import { confirmDialog, promptDialog, formDialog } from '../components/dialog.js?v=20261130-bv-1';
 import { withPrefix, renderBugLink, renderCaseLink } from '../utils.js';
 const TAB_PERMISSION_OPTIONS = [
   { key: 'bugly', label: 'Bugly 问题中心' },

@@ -5,13 +5,13 @@
   <title>测量软件测试平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
-  <link rel="stylesheet" href="/static/css/weave.css?v=20261130-zb-3">
+  <link rel="stylesheet" href="/static/css/weave.css?v=20261130-bv-1">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261130-zb-3"></script>
+  <script type="module" src="/static/js/app.js?v=20261130-bv-1"></script>
   <script src="/static/js/weave-motion.js?v=20261127-rpt-1" defer></script>
   <script src="/static/js/shell.js?v=20261127-rpt-1" defer></script>
   <script>
@@ -1134,6 +1134,7 @@
         <span class="fb-row-title"><svg class="ui-ic" aria-hidden="true"><use href="#i-build"/></svg>回归发包环境</span>
         <label class="fb-field"><span class="fb-k">当前验证子版本</span><select id="s5MinorSelect"></select></label>
         <button class="secondary" onclick="pushOverallTest()">📢 推送整体进度到企微</button>
+        <button class="bv-open-btn" onclick="window.OmniQABuildVerify?.openForWorkbench()" title="当前验证子版本的待验证清单：禅道构建关联的 Bug + 更新日志"><svg class="ui-ic" aria-hidden="true"><use href="#i-build"/></svg>待验证清单</button>
       </div>
     </div>
 
@@ -1153,6 +1154,8 @@
       <label class="fb-check"><input type="checkbox" id="s5FilterStatusClosed" onchange="applyS5Filters()">已关闭</label>
       <label class="fb-check"><input type="checkbox" id="s5FilterStatusLocal" onchange="applyS5Filters()">本地Bug</label>
       <span class="fb-sep" aria-hidden="true"></span>
+      <label class="fb-check" title="只看「当前验证子版本」待验证清单里的 Bug"><input type="checkbox" id="s5FilterVerifyMinor" onchange="applyS5Filters()">本包待验证</label>
+      <span class="fb-sep" aria-hidden="true"></span>
       <label class="fb-search"><svg class="ui-ic" aria-hidden="true"><use href="#i-search"/></svg><input id="s5FilterKeyword" type="text" placeholder="编号或 Bug 标题/指派人，如 b#290 或 黑屏，回车搜索" onkeydown="if(event.key==='Enter'){applyS5Filters();}"></label>
       <div class="fb-actions">
         <button class="secondary" onclick="applyS5Filters()">搜索</button>
@@ -1160,6 +1163,7 @@
       </div>
     </div>
 
+    <div id="s5VerifyBanner" class="bv-banner" hidden></div>
     <div id="s5TableContainer" class="fbk-panel s5-panel hidden">
       <div id="s5TableHead" class="s5-head" aria-hidden="true"><span>Bug</span><span>我的验证</span><span>操作</span></div>
       <div id="s5Table" class="s5-list" role="list"></div>
@@ -2132,7 +2136,7 @@
 
 </div>
 
-<script src="/static/learning.js?v=20261127-lrn-2"></script>
+<script src="/static/learning.js?v=20261130-bv-1"></script>
 <script>
 const token=localStorage.getItem('token'); if(!token) location.href='/login';
 const H={'Authorization':'Bearer '+token,'Content-Type':'application/json'};
@@ -3084,7 +3088,7 @@ async function pushTest(){return window.OmniQAMineTab.pushTest()}
 async function ensureFeedbackTab(){
   if(window.OmniQAFeedbackTab) return window.OmniQAFeedbackTab;
   try{
-    await import('/static/js/tabs/feedback.js?v=20261126-zai-1');
+    await import('/static/js/tabs/feedback.js?v=20261130-bv-1');
   }catch(_e){}
   if(!window.OmniQAFeedbackTab){
     showMessage('反馈模块未加载，请按 Ctrl+F5 强制刷新页面后重试', 'error');

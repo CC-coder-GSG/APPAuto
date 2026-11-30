@@ -1,5 +1,5 @@
 import { escapeHtml } from '../utils.js';
-import { openDialog } from './task-dialog.js?v=20261126-zai-1';
+import { openDialog } from './task-dialog.js?v=20261130-bv-1';
 
 // 全站通用对话框（2026-11-26）：替代浏览器原生 window.confirm / prompt / alert。
 // 外壳与任务操作对话框共用（#taskOpDialog，weave.css R16 .atl-* + R18 .tod-*），挂 body、z 13000，

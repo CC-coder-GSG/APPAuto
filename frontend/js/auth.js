@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { formDialog, promptDialog } from './components/dialog.js?v=20261126-zai-1';
+import { formDialog, promptDialog } from './components/dialog.js?v=20261130-bv-1';
 
 export function logout() {
   window.OmniQASSE?.stop();

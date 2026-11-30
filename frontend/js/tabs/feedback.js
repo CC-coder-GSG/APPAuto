@@ -1,6 +1,6 @@
 ﻿import { api } from '../api.js';
 import { state } from '../state.js';
-import { confirmDialog } from '../components/dialog.js?v=20261126-zai-1';
+import { confirmDialog } from '../components/dialog.js?v=20261130-bv-1';
 import { renderBugLink, escapeHtml } from '../utils.js';
 import { openDrawer, getDrawer, closeDrawer } from '../components/side-drawer.js?v=20261126-zai-1';
 import { wireImageViewer } from '../components/image-viewer.js';

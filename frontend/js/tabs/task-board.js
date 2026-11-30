@@ -1,6 +1,6 @@
 import { operateTask } from '../components/task-operation.js';
-import { confirmTaskAction } from '../components/task-dialog.js?v=20261126-zai-1';
-import { confirmDialog } from '../components/dialog.js?v=20261126-zai-1';
+import { confirmTaskAction } from '../components/task-dialog.js?v=20261130-bv-1';
+import { confirmDialog } from '../components/dialog.js?v=20261130-bv-1';
 import { api } from '../api.js';
 import { renderTaskStoryChangeBadge } from '../utils.js?v=20261126-hc-1';
 import { showLoading, hideLoading } from '../components/common.js';

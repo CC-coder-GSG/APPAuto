@@ -3,7 +3,7 @@ export { loadAssignProgress, toggleAssignProgressPendingOnly };
 import './assign-linked-tasks.js?v=20261126-hc-1';
 
 import { api } from '../api.js';
-import { confirmDialog } from '../components/dialog.js?v=20261126-zai-1';
+import { confirmDialog } from '../components/dialog.js?v=20261130-bv-1';
 import { state } from '../state.js';
 import { renderPreviewBtn, escapeHtml } from '../utils.js?v=20261126-hc-1';
 import { showLoading, hideLoading } from '../components/common.js';

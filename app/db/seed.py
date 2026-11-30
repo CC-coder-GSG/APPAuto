@@ -821,6 +821,11 @@ def ensure_build_record_schema_compat(db: Session) -> None:
         "zentao_push_status": "VARCHAR(30)",
         "zentao_push_message": "VARCHAR(500)",
         "zentao_pushed_at": "DATETIME",
+        "svn_revision": "VARCHAR(64)",
+        "build_started_at": "DATETIME",
+        "verify_status": "VARCHAR(20)",
+        "verify_message": "VARCHAR(500)",
+        "verify_generated_at": "DATETIME",
     }
     for col, sql_type in column_defs.items():
         if col not in cols:

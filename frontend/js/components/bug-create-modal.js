@@ -6,7 +6,7 @@
 import { api } from '../api.js';
 import { escapeHtml } from '../utils.js';
 import { createPicker } from './zt-picker.js?v=20261130-zb-1';
-import { createRichEditor } from './rich-editor.js?v=20261130-zb-2';
+import { createRichEditor } from './rich-editor.js?v=20261130-bv-1';
 
 const MODAL_ID = 's5CreateZentaoBugModal';
 const DRAFT_KEY = 'omniqa.bugCreate.draft.v1';
@@ -256,7 +256,8 @@ function build() {
 // ── 打开 / 关闭 ──────────────────────────────────────────────────────────────
 let escHandler = null;
 
-export async function openBugCreateModal({ majorId = 0, minorId = 0, onCreated = null } = {}) {
+// prefill：{ title, stepsHtml } —— 从待验证清单「未通过」带过来的标题与步骤（此时不提示恢复草稿）
+export async function openBugCreateModal({ majorId = 0, minorId = 0, onCreated = null, prefill = null } = {}) {
   const modal = build();
   if (!modal) return;
   S.majorId = Number(majorId) || 0;
@@ -284,8 +285,12 @@ export async function openBugCreateModal({ majorId = 0, minorId = 0, onCreated =
   const draft = readJSON(DRAFT_KEY, null);
   Object.entries(S.pickers).forEach(([n, p]) => { if (!['product', 'project', 'execution'].includes(n)) p.setValue(MULTI.has(n) ? [] : ''); });
   resetContent();
+  if (prefill) {
+    if (prefill.title) { $('#s5CreateBugTitle').value = String(prefill.title).slice(0, 255); updateTitleCount(); }
+    if (prefill.stepsHtml) S.editor.setHTML(prefill.stepsHtml);
+  }
   await loadMeta({});
-  if (draft && (draft.title || draft.stepsText)) showDraftBanner(draft);
+  if (!prefill && draft && (draft.title || draft.stepsText)) showDraftBanner(draft);
   setTimeout(() => $('#s5CreateBugTitle')?.focus(), 30);
 }
 

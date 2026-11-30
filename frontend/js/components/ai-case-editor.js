@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { confirmDialog, promptDialog } from './dialog.js?v=20261126-zai-1';
+import { confirmDialog, promptDialog } from './dialog.js?v=20261130-bv-1';
 
 // 整理 AI 用例并提交禅道 v2（2026-11-26，weave.css R20 .ace-*）
 // 布局：头部（上下文 + 三步进度）→ 左栏「AI 原始小用例」（搜索 / 勾选 / 分页，独立滚动）

@@ -31,6 +31,15 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(default_factory=lambda: int(os.getenv('APP_ACCESS_TOKEN_EXPIRE_MINUTES', os.getenv('ACCESS_TOKEN_EXPIRE_MINUTES', '720'))))
     wecom_webhook_url: str = Field(default_factory=lambda: os.getenv('APP_WECOM_WEBHOOK_URL', os.getenv('WECHAT_WEBHOOK_URL', '')))
     scheduler_timezone: str = Field(default_factory=lambda: os.getenv('APP_SCHEDULER_TIMEZONE', os.getenv('SCHEDULER_TIMEZONE', 'Asia/Shanghai')))
+    # 平台对外访问地址（企业微信消息里的「打开清单」链接用），为空则消息不带链接
+    public_base_url: str = Field(default_factory=lambda: os.getenv('APP_PUBLIC_BASE_URL', ''))
+
+    # 新包待验证清单：Jenkins 构建报告到达后自动生成
+    build_verify_enabled: bool = Field(default_factory=lambda: os.getenv('APP_BUILD_VERIFY_ENABLED', 'true').lower() in ('1', 'true', 'yes'))
+    build_verify_wecom_enabled: bool = Field(default_factory=lambda: os.getenv('APP_BUILD_VERIFY_WECOM_ENABLED', 'true').lower() in ('1', 'true', 'yes'))
+    # 无编号日志条目与已有条目的相似度：≥ merge 自动归并（可拆开），≥ hint 只提示可能重复
+    build_verify_merge_threshold: float = Field(default_factory=lambda: float(os.getenv('APP_BUILD_VERIFY_MERGE_THRESHOLD', '0.8')))
+    build_verify_hint_threshold: float = Field(default_factory=lambda: float(os.getenv('APP_BUILD_VERIFY_HINT_THRESHOLD', '0.6')))
 
     # Zentao API direct integration
     # Used to encrypt/decrypt per-user Zentao passwords stored in user_zentao_bindings.
