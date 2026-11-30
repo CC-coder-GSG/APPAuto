@@ -401,12 +401,38 @@ def request_page_via_web(login: ZentaoWebLogin, path: str, *, params=None, data=
 # (站点, 账号) 缓存已登录会话一小段时间：并发请求排队等同一次登录，之后并行取图。
 # 会话过期/被踢时取到的是登录页（HTML），丢弃缓存重新登录后重试一次。
 # 2026-11-30：任务动作 / 工时 / 需求变更 / 页面读写都改用这里的共享会话，不再每次「登录 2s + 登出 0.7s」。
-# 空闲 10 分钟或存活 30 分钟后换新；失效由响应钩子识别（_SessionExpired）。
-_FILE_SESSION_TTL = 600.0
-_SESSION_MAX_AGE = 1800.0
-_FILE_SESSIONS: dict[tuple[str, str], tuple[httpx.Client, float, float]] = {}
-_FILE_SESSION_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+# 空闲 30 分钟或存活 4 小时后换新（2026-11-30 由 10 分钟 / 30 分钟放宽）；
+# 禅道服务端先让会话过期时由响应钩子识别（_SessionExpired），还没被应答过的流程自动重登一次。
+# 缓存键带密码指纹：同一禅道账号换了密码（或别人用错误密码绑定同一账号）不会复用已登录的会话；
+# 改绑 / 解绑时 drop_web_sessions() 立即作废。
+_FILE_SESSION_TTL = 1800.0
+_SESSION_MAX_AGE = 4 * 3600.0
+_SessionKey = tuple[str, str, str]
+_FILE_SESSIONS: dict[_SessionKey, tuple[httpx.Client, float, float]] = {}
+_FILE_SESSION_LOCKS: dict[_SessionKey, threading.Lock] = {}
 _FILE_SESSION_LOCKS_GUARD = threading.Lock()
+
+
+def _session_key(login: ZentaoWebLogin) -> _SessionKey:
+    secret = hashlib.sha256((login.password or "").encode("utf-8")).hexdigest()[:16]
+    return (login.base_url.rstrip('/'), login.account, secret)
+
+
+def drop_web_sessions(base_url: str | None, account: str | None) -> int:
+    """作废某个禅道账号的全部共享会话（改绑 / 解绑后调用）。返回作废的个数。"""
+    if not base_url or not account:
+        return 0
+    try:
+        base = normalize_base_url(base_url).rstrip('/')
+    except Exception:  # noqa: BLE001 — 地址不合法就按原样比较
+        base = str(base_url).rstrip('/')
+    dropped = 0
+    for key in [k for k in list(_FILE_SESSIONS) if k[0] == base and k[1] == account]:
+        entry = _FILE_SESSIONS.pop(key, None)
+        if entry:
+            _retire_file_session(entry[0], base)
+            dropped += 1
+    return dropped
 
 
 def _retire_file_session(client: httpx.Client, base: str) -> None:
@@ -420,7 +446,7 @@ def _retire_file_session(client: httpx.Client, base: str) -> None:
 
 
 def _file_session(login: ZentaoWebLogin, *, stale: httpx.Client | None = None) -> httpx.Client:
-    key = (login.base_url.rstrip('/'), login.account)
+    key = _session_key(login)
     with _FILE_SESSION_LOCKS_GUARD:
         lock = _FILE_SESSION_LOCKS.setdefault(key, threading.Lock())
     with lock:

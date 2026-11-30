@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.models.user_zentao_binding import UserZentaoBinding
+from app.services.zentao_web_session import drop_web_sessions
 from app.services.zentao_auth_service import (
     decrypt_password,
     encrypt_password,
@@ -92,6 +93,7 @@ def upsert_my_binding(
     """Create or update the current user's Zentao account binding."""
     binding = db.query(UserZentaoBinding).filter(UserZentaoBinding.user_id == current_user.id).first()
     ciphertext = encrypt_password(payload.zentao_password)
+    previous = (binding.base_url, binding.zentao_account) if binding else None
 
     if binding:
         binding.base_url = payload.base_url.rstrip('/')
@@ -114,6 +116,10 @@ def upsert_my_binding(
 
     db.commit()
     db.refresh(binding)
+    # 共享的已登录网页会话最长保留 4 小时：改了账号 / 密码要立刻作废旧会话
+    if previous:
+        drop_web_sessions(*previous)
+    drop_web_sessions(binding.base_url, binding.zentao_account)
     return {"ok": True, "binding": _serialize_binding(binding)}
 
 
@@ -156,6 +162,8 @@ def delete_my_binding(current_user=Depends(get_current_user), db: Session = Depe
     binding = db.query(UserZentaoBinding).filter(UserZentaoBinding.user_id == current_user.id).first()
     if not binding:
         raise HTTPException(status_code=404, detail="当前用户未配置禅道绑定")
+    previous = (binding.base_url, binding.zentao_account)
     db.delete(binding)
     db.commit()
+    drop_web_sessions(*previous)
     return {"ok": True, "message": "禅道绑定已删除"}

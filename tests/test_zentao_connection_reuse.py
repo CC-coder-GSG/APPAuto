@@ -127,3 +127,57 @@ def test_v2_requests_go_through_the_shared_pool(monkeypatch):
     client = zcs.ZentaoClient("http://z.example/zentao", "tok", account="alice")
     assert client.get("bugs/5")["id"] == 5
     assert sent == [("GET", "http://z.example/zentao/api.php/v2/bugs/5")]
+
+
+def test_session_lifetime_is_30min_idle_and_4h_max():
+    assert web._FILE_SESSION_TTL == 1800 and web._SESSION_MAX_AGE == 4 * 3600
+
+
+def test_same_account_with_different_password_never_shares_a_session(monkeypatch):
+    opened = []
+
+    def handler(request):
+        return httpx.Response(200, json={"status": "success", "data": '{"ok":1}'})
+
+    monkeypatch.setattr(web, "_open_web_session", _session_client(handler, opened))
+    other = web.ZentaoWebLogin("http://z.example/zentao", "alice", "wrong-password")
+    web.request_page_via_web(LOGIN, "bug-view-1.json")
+    web.request_page_via_web(other, "bug-view-1.json")
+    web.request_page_via_web(LOGIN, "bug-view-2.json")
+    assert opened == ["alice", "alice"]  # 错误密码要自己登录（会失败），不能借用已登录的会话
+
+
+def test_rebinding_drops_cached_sessions(monkeypatch):
+    opened, retired = [], []
+
+    def handler(request):
+        return httpx.Response(200, json={"status": "success", "data": '{"ok":1}'})
+
+    monkeypatch.setattr(web, "_open_web_session", _session_client(handler, opened))
+    monkeypatch.setattr(web, "_retire_file_session", lambda client, base: retired.append(base))
+    web.request_page_via_web(LOGIN, "bug-view-1.json")
+    assert web.drop_web_sessions("http://z.example/zentao/", "bob") == 0
+    assert web.drop_web_sessions("http://z.example/zentao/", "alice") == 1
+    web.request_page_via_web(LOGIN, "bug-view-1.json")
+    assert opened == ["alice", "alice"] and retired == ["http://z.example/zentao"]
+
+
+def test_binding_routes_drop_sessions(db_session, monkeypatch):
+    import app.api.routes.zentao_binding as routes
+    from app.models import User
+
+    dropped = []
+    monkeypatch.setattr(routes, "drop_web_sessions", lambda base, account: dropped.append((base, account)))
+    monkeypatch.setattr(routes, "encrypt_password", lambda pwd: "cipher")
+    user = User(username="u1", password_hash="x")
+    db_session.add(user)
+    db_session.commit()
+    payload = routes.ZentaoBindingUpdatePayload(base_url="http://z.example/zentao", zentao_account="alice",
+                                                zentao_password="p1")
+    routes.upsert_my_binding(payload, current_user=user, db=db_session)
+    payload2 = routes.ZentaoBindingUpdatePayload(base_url="http://z.example/zentao", zentao_account="carol",
+                                                 zentao_password="p2")
+    routes.upsert_my_binding(payload2, current_user=user, db=db_session)
+    routes.delete_my_binding(current_user=user, db=db_session)
+    assert ("http://z.example/zentao", "alice") in dropped        # 改绑：旧账号的会话作废
+    assert dropped[-1] == ("http://z.example/zentao", "carol")    # 解绑：当前账号的会话作废
