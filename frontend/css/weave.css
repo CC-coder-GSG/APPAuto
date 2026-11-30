@@ -3687,7 +3687,8 @@ html.epv-locked.epv-gutter { scrollbar-gutter: stable; }
 }
 #tab-retest .rv-field select { height: 34px; min-height: 0 !important; min-width: 110px; }
 #tab-retest button.tw-refresh,
-#tab-retest button.rt-push {
+#tab-retest button.rt-push,
+#tab-retest button.qa-new-bug {
   display: inline-flex !important;
   align-items: center !important;
   gap: 6px !important;
@@ -9407,8 +9408,8 @@ html.zb-scroll-lock body { padding-right: var(--zb-scrollbar-gap, 0px) !importan
 .zb-modal button.zb-submit.is-busy { opacity: .75; cursor: progress; }
 
 /* 工作台筛选栏里的入口按钮 */
-#tab-overall-test button.s5-new-bug { display: inline-flex; align-items: center; gap: 6px; }
-#tab-overall-test button.s5-new-bug .ui-ic { width: 15px; height: 15px; }
+#tab-overall-test button.s5-new-bug, button.qa-new-bug { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+#tab-overall-test button.s5-new-bug .ui-ic, button.qa-new-bug .ui-ic { width: 15px; height: 15px; }
 
 @media (max-width: 900px) {
   .zb-modal .zb-body { grid-template-columns: minmax(0, 1fr); overflow: auto; }

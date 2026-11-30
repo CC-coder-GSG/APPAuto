@@ -873,3 +873,35 @@ function rememberPrefs(v) {
   all[key] = Object.fromEntries(REMEMBER.map((k) => [k, v[k]]));
   writeJSON(PREFS_KEY, all);
 }
+
+// ── 各工作台的「新建禅道 Bug」入口（2026-11-30）──────────────────────────────
+// 按工作台读取它自己的大版本 / 复测发包作为默认归属与影响版本，建单成功后刷新该工作台。
+// 需求 / 复测工作台在「查看全部待测（待复测）」模式下不带大版本，弹窗里自行选择产品与执行。
+const SCOPES = {
+  demand: {
+    major: 'mineMajorSelect', minor: 'mineMinorSelect', mode: 'mineDisplayMode',
+    reload: () => (window.OmniQAMineTab?.loadMyWorkbench || window.loadMyWorkbench)?.({ background: true }),
+  },
+  retest: {
+    major: 'retestMajorSelect', minor: 'retestMinorSelect', mode: 'retestDisplayMode',
+    reload: () => window.OmniQARetestTab?.loadRetest?.({ background: true }),
+  },
+};
+
+function scopeContext(name) {
+  const sc = SCOPES[name];
+  if (!sc) return { majorId: 0, minorId: 0 };
+  const byVersion = (document.getElementById(sc.mode)?.value || 'version') === 'version';
+  return {
+    majorId: byVersion ? Number(document.getElementById(sc.major)?.value || 0) : 0,
+    minorId: Number(document.getElementById(sc.minor)?.value || 0),
+  };
+}
+
+window.OmniQABugCreate = {
+  open(name) {
+    const sc = SCOPES[name];
+    return openBugCreateModal({ ...scopeContext(name), onCreated: () => { try { sc?.reload(); } catch { /* 刷新失败不影响建单结果 */ } } });
+  },
+  prefetch(name) { prefetchBugCreateMeta(scopeContext(name)); },
+};

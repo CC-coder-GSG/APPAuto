@@ -5,13 +5,13 @@
   <title>测量软件测试平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
-  <link rel="stylesheet" href="/static/css/weave.css?v=20261130-zb-2">
+  <link rel="stylesheet" href="/static/css/weave.css?v=20261130-zb-3">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261130-zb-2"></script>
+  <script type="module" src="/static/js/app.js?v=20261130-zb-3"></script>
   <script src="/static/js/weave-motion.js?v=20261127-rpt-1" defer></script>
   <script src="/static/js/shell.js?v=20261127-rpt-1" defer></script>
   <script>
@@ -736,6 +736,7 @@
       <div class="fb-actions">
         <button class="secondary" onclick="pushCase()">推送用例进度</button>
         <button class="secondary" onclick="pushTest()">推送测试进度</button>
+        <button type="button" class="qa-new-bug" onpointerenter="window.OmniQABugCreate?.prefetch('demand')" onfocus="window.OmniQABugCreate?.prefetch('demand')" onclick="window.OmniQABugCreate?.open('demand')" title="在禅道新建 Bug（默认带出当前大版本与复测发包）"><svg class="ui-ic" aria-hidden="true"><use href="#i-plus"/></svg>新建禅道 Bug</button>
         <button onclick="loadMyWorkbench()">刷新工作台</button>
         <button id="featureTreeTestBtn" class="ftree-entry-btn ftree-entry-btn--test hidden" onclick="window.OmniQAFeatureTreeTab?.openFromWorkbench()" title="进入全量测试功能树状图">🌳 全量测试树状图</button>
       </div>
@@ -1108,6 +1109,7 @@
       <div class="rt-toolbar-group rt-toolbar-release">
         <label class="rv-field" title="点「通过」时记录为在该小版本上复测">当前复测发包<select id="retestMinorSelect"></select></label>
         <button type="button" class="secondary rt-push" onclick="pushRetest()"><svg class="ui-ic"><use href="#i-external"/></svg>推送复测结果</button>
+        <button type="button" class="qa-new-bug" onpointerenter="window.OmniQABugCreate?.prefetch('retest')" onfocus="window.OmniQABugCreate?.prefetch('retest')" onclick="window.OmniQABugCreate?.open('retest')" title="在禅道新建 Bug（默认带出当前大版本与复测发包）"><svg class="ui-ic" aria-hidden="true"><use href="#i-plus"/></svg>新建禅道 Bug</button>
       </div>
     </div>
     <div id="retestStats" class="rt-stats"></div>
