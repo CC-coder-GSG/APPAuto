@@ -129,8 +129,8 @@ def test_v2_requests_go_through_the_shared_pool(monkeypatch):
     assert sent == [("GET", "http://z.example/zentao/api.php/v2/bugs/5")]
 
 
-def test_session_lifetime_is_30min_idle_and_4h_max():
-    assert web._FILE_SESSION_TTL == 1800 and web._SESSION_MAX_AGE == 4 * 3600
+def test_session_lifetime_is_60min_idle_and_4h_max():
+    assert web._FILE_SESSION_TTL == 3600 and web._SESSION_MAX_AGE == 4 * 3600
 
 
 def test_same_account_with_different_password_never_shares_a_session(monkeypatch):
