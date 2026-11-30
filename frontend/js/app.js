@@ -1,6 +1,6 @@
 import './realtime/sse.js?v=20261127-rpt-1';
 // 必须最先加载，确保 window.OmniQASSE 在各 tab 模块执行 bindXxxSSE() 前已就绪
-import './api.js?v=20260417-3';
+import './api.js?v=20261130-bv-3';
 import './auth.js?v=20261130-bv-1';
 import './zentao-binding.js?v=20261130-bv-1';
 import './zentao-hydrator.js?v=20261127-rpt-1';
@@ -15,7 +15,7 @@ import './components/ai-result-modal.js?v=20261130-bv-1';
 import './components/ai-config-modal.js?v=20260422-3';
 import './components/entity-preview-modal.js?v=20261126-hc-1';
 import './components/effort-modal.js?v=20261130-bv-1';
-import './components/build-verify-drawer.js?v=20261130-bv-2';
+import './components/build-verify-drawer.js?v=20261130-bv-3';
 import './ai-tasks.js?v=20261130-bv-1';
 import { resizeAllCharts } from './components/charts.js?v=20261127-rpt-2';
 import { runGuardrails } from './guardrails.js?v=20261127-rpt-1';

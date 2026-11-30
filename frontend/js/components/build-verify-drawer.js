@@ -438,9 +438,12 @@ async function load(minorId, { refresh = false, quiet = false, force = false } =
     const res = await api(`/build-verify/minors/${minorId}${refresh ? '?refresh=1' : ''}`);
     if (S.minorId !== minorId) return;
     S.data = await res.json();
+    if (sessionStorage.getItem('omniqa.pendingHash') === `#build-verify=${minorId}`) sessionStorage.removeItem('omniqa.pendingHash');
     render({ keepScroll: !first });
     if (!quiet && force) window.showMessage?.('已刷新', 'success');
   } catch (err) {
+    // 清单 / 小版本已不存在：丢掉暂存的链接，免得这个标签页每次刷新都再试
+    if (err?.status === 404 && sessionStorage.getItem('omniqa.pendingHash') === `#build-verify=${minorId}`) sessionStorage.removeItem('omniqa.pendingHash');
     window.showMessage?.(err.message || String(err), 'error');
     if (first) openDrawer({ key: KEY, size: 'lg', head: '<h3 class="sd-title">待验证清单</h3>', body: `<div class="bv-warn">${ic('i-alert')}<span>${escapeHtml(err.message || String(err))}</span></div>` });
   } finally {
@@ -509,10 +512,14 @@ bindSSE();
 
 // ── 企业微信消息链接：/#build-verify=<小版本 id> ─────────────────────
 function openFromHash() {
-  const m = /build-verify=(\d+)/.exec(location.hash || '');
-  if (!m || !localStorage.getItem('token')) return;
+  if (!localStorage.getItem('token')) return;
+  // 未登录时点的链接：跳登录页前暂存在本标签页（index.html / api.js），登录回来后在这里接上
+  // 暂存的链接在清单真正加载成功后才清除（load()）：登录已过期时这里先 401 跳登录页，回来还要接着打开
+  const pending = sessionStorage.getItem('omniqa.pendingHash') || '';
+  const m = /build-verify=(\d+)/.exec(location.hash || '') || /^#build-verify=(\d+)$/.exec(pending);
+  if (!m) return;
   const id = Number(m[1]);
-  history.replaceState(null, '', location.pathname + location.search);
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   setTimeout(() => openBuildVerify(id), 800);
 }
 window.addEventListener('hashchange', openFromHash);
