@@ -1432,6 +1432,7 @@ def close_zentao_bug(
 
     _update_local_live_status(db, str(zt_id), "closed")
     _apply_local_close_side_effects(db, str(zt_id), current_user, comment=payload.comment)
+    _notify_bug_status(db, zt_id, "closed", current_user)
     audit(db, action="zentao_bug.close", target_type="bug", actor_id=current_user.id,
           target_id=str(zt_id), detail=f"comment={payload.comment[:100]}")
     return {"message": "禅道 Bug 已关闭", "already_closed": already_closed}
@@ -1497,6 +1498,7 @@ def active_zentao_bug(
         assigned_account=(live.get("assigned_account") or payload.assigned_to or None),
         assigned_name=(live.get("assigned_name") or payload.assigned_to or None),
     )
+    _notify_bug_status(db, zt_id, live_status or "active", current_user)
     audit(db, action="zentao_bug.active", target_type="bug", actor_id=current_user.id,
           target_id=str(zt_id), detail=f"assignedTo={payload.assigned_to}, comment={payload.comment[:100]}")
     return {"message": "禅道 Bug 已重新激活", "live_status": live_status or "active"}
@@ -1669,6 +1671,22 @@ def _update_local_live_status(db: Session, zt_id_str: str, status: str) -> None:
         db.rollback()
 
 
+def _notify_bug_status(db: Session, zt_id: int, status: str, current_user) -> None:
+    """测试工作台与待验证清单同步：任一入口关闭 / 激活禅道 Bug 后，清单快照跟着变，两边打开着的页面实时刷新。"""
+    try:
+        from app.services.build_verify_service import BuildVerifyService
+        BuildVerifyService(db).on_bug_status_changed(int(zt_id), status)
+    except Exception as e:  # noqa: BLE001 — 同步失败不影响禅道操作本身
+        logger.warning("_notify_bug_status: %s", e)
+        db.rollback()
+    try:
+        from app.services.sse_service import sse_publish
+        sse_publish("overall_bug_status", {"zentao_bug_id": int(zt_id), "status": status,
+                                           "by": getattr(current_user, "id", None)}, channels=["global"])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("_notify_bug_status sse: %s", e)
+
+
 def _reset_local_closed(
     db: Session,
     zt_id_str: str,
@@ -1761,7 +1779,7 @@ def _apply_local_close_side_effects(db: Session, zt_id_str: str, current_user, *
                     existing.source = existing.source or "zentao_sync"
                     existing.resolution = existing.resolution or "fixed"
                     existing.updated_at = local_now()
-                if comment and not existing.comment:
+                if comment:
                     existing.comment = comment
             else:
                 db.add(BugStage5Record(

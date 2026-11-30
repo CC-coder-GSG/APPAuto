@@ -1512,6 +1512,15 @@ function bindOverallTestSSE() {
     if (el) window.OmniQASSE.pulseBoundaryGlow(el, 'teal');
   });
 
+  // 禅道 Bug 在别处（待验证清单 / 其他人）被关闭或激活：刷新工作台；自己的操作各自已刷新
+  window.OmniQASSE.subscribe('overall_bug_status', ({ payload }) => {
+    const me = Number(window.currentUser?.id || window.state?.currentUser?.id || 0);
+    if (me && Number(payload?.by) === me) return;
+    const ztId = String(payload?.zentao_bug_id || '');
+    if (!ztId || !(state.overallTestRows || []).some((b) => String(b.zentao_bug_id || '') === ztId)) return;
+    deferReloadOverallTest(800);
+  });
+
   overallTestSseBound = true;
 }
 bindOverallTestSSE();

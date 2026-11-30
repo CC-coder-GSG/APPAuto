@@ -5,7 +5,7 @@
 // 入口：测试工作台「待验证清单」、构建记录、企业微信消息链接 #build-verify=<小版本 id>、SSE 提醒。
 import { api } from '../api.js';
 import { escapeHtml } from '../utils.js';
-import { openDrawer, getDrawer } from './side-drawer.js?v=20261130-bv-4';
+import { openDrawer, getDrawer } from './side-drawer.js?v=20261130-bv-5';
 import { formDialog, confirmDialog } from './dialog.js?v=20261130-bv-1';
 import { openBugCreateModal } from './bug-create-modal.js?v=20261130-bv-1';
 
@@ -114,6 +114,7 @@ function metaHtml(it) {
     m.push(`禅道任务 ${escapeHtml(it.zt_status)}`);
   }
   if (it.verified_by && it.kind !== 'bug' && it.local_state !== 'pending') m.push(`${escapeHtml(it.verified_by.name)} ${fmt(it.verified_at)}`);
+  if (it.verified_by && it.kind === 'bug' && it.status === 'passed') m.push(`${escapeHtml(it.verified_by.name)} 闭环确认${it.verified_at ? ` ${fmt(it.verified_at)}` : ''}`);
   if (it.followup_bug_id) m.push(`已提 <a href="javascript:void(0)" data-bv-bug="${Number(it.followup_bug_id)}">Bug #${Number(it.followup_bug_id)}</a>`);
   return m.length ? `<div class="bv-meta">${m.join('<i>·</i>')}</div>` : '';
 }
@@ -151,8 +152,18 @@ function actionsHtml(it, d) {
       out.push(btn('comment', it.comment ? '改备注' : '备注'));
     }
     if (mine && it.local_state === 'pending') out.push(btn('release', '放弃'));
-  } else if (it.kind === 'bug' && !it.verifier) {
-    out.push(btn('claim', '领用'));
+  } else if (it.kind === 'bug' && it.ref_id && !(it.flags || []).includes('invalid_ref')) {
+    // Bug：验证通过 = 测试工作台闭环确认（关闭禅道 Bug）；未通过 / 取消验证 = 禅道重新激活
+    if (!it.verifier) out.push(btn('claim', '领用'));
+    if (mine || (d.is_admin && it.verifier)) {
+      if (it.status === 'pending') {
+        out.push(btn('bug-close', '验证通过', 'bv-act--ok'));
+        out.push(btn('bug-fail', '未通过', 'secondary bv-act--bad'));
+      } else if (it.status === 'passed') {
+        out.push(btn('bug-reopen', '取消验证'));
+      }
+      out.push(btn('comment', it.comment ? '改备注' : '备注'));
+    }
   }
   if (it.kind === 'note' && it.dup_hint_id) out.push(btn('merge', '确认重复'));
   if (d.is_admin) out.push(`<button type="button" class="secondary bv-act bv-assign" data-act="assign" data-id="${it.id}" title="指派验证人">${ic('i-user')}指派</button>`);
@@ -356,6 +367,9 @@ async function onClick(ev) {
     else if (act === 'undo') await post(`/build-verify/items/${id}/verify`, { state: 'pending' });
     else if (act === 'fail') await fail(it);
     else if (act === 'comment') await comment(it);
+    else if (act === 'bug-close') await closeBug(it);
+    else if (act === 'bug-fail') await reactivateBug(it, 'fail');
+    else if (act === 'bug-reopen') await reactivateBug(it, 'reopen');
     else if (act === 'merge') await post(`/build-verify/items/${id}/merge`, { target_id: it.dup_hint_id });
     else if (act === 'split') await post(`/build-verify/items/${id}/merge`, { target_id: null });
     else if (act === 'assign') await assign(it);
@@ -373,10 +387,67 @@ async function post(url, body) {
   return (await api(url, { method: 'POST', body: body || {} })).json();
 }
 
+const cancelled = () => Object.assign(new Error('cancel'), { cancelled: true });
+
 async function comment(it) {
-  const v = await formDialog({ title: '验证备注', sub: it.text || '', fields: [{ name: 'c', label: '备注', type: 'textarea', value: it.comment || '', rows: 3, maxlength: 2000, required: false }] });
-  if (v === null) throw Object.assign(new Error('cancel'), { cancelled: true });
-  await post(`/build-verify/items/${it.id}/verify`, { state: it.local_state, comment: v.c || '' });
+  const isBug = it.kind === 'bug';
+  const v = await formDialog({
+    title: isBug ? '验证备注 / 闭环说明' : '验证备注', sub: it.text || it.zt_title || '',
+    message: isBug ? '与测试工作台的「闭环说明」是同一份内容；已关闭的 Bug 只改平台记录，禅道里的关闭备注不会变。' : '',
+    fields: [{ name: 'c', label: '备注', type: 'textarea', value: it.comment || '', rows: 3, maxlength: 2000, required: false }],
+  });
+  if (v === null) throw cancelled();
+  await post(`/build-verify/items/${it.id}/comment`, { comment: v.c || '' });
+}
+
+// 测试工作台在当前页签时，清单里的操作完成后顺手刷新它（其它浏览器窗口靠 SSE overall_bug_status）
+function refreshWorkbench() {
+  if (window.isWorkbenchSubtabActive?.('overall-test')) window.loadOverallTest?.({ syncBeforeLoad: false, showSuccess: false })?.catch?.(() => {});
+}
+
+// Bug 验证通过 = 测试工作台「我的闭环确认」：关闭禅道 Bug，闭环说明写进禅道关闭备注，工作台记为我已闭环（验证子版本 = 本包）
+async function closeBug(it) {
+  const ver = S.data?.minor?.version_no || '';
+  const v = await formDialog({
+    icon: 'i-check', title: '验证通过并关闭禅道 Bug', sub: `${refLabel(it)} · ${it.zt_title || it.text || ''}`,
+    message: `会在禅道关闭这个 Bug，测试工作台同步记为「我的闭环确认」（验证子版本 ${ver}）。`,
+    okText: '验证通过并关闭',
+    fields: [{ name: 'c', label: '闭环说明', type: 'textarea', value: it.comment || (ver ? `${ver} 已确认修复` : '已确认修复'), rows: 3, maxlength: 2000, required: false, hint: '会写入禅道关闭备注' }],
+  });
+  if (v === null) throw cancelled();
+  window.showLoading?.(`正在关闭禅道 Bug ${refLabel(it)}…`);
+  try {
+    await post(`/build-verify/items/${it.id}/close`, { comment: v.c || '' });
+  } finally {
+    window.hideLoading?.();
+  }
+  window.showMessage?.(`${refLabel(it)} 已验证通过，禅道已关闭`, 'success');
+  refreshWorkbench();
+}
+
+// 未通过 / 取消验证 = 禅道重新激活：复用测试工作台的激活弹窗（要选指派人，默认解决人）
+async function reactivateBug(it, mode) {
+  // 各页签模块启动时依次加载；从企业微信链接直接打开清单时测试工作台可能还没加载完，先等一下
+  if (typeof window.OmniQAOverallTestTab?.openS5ReactivateModalAsync !== 'function') await window.OmniQABootReady;
+  const open = window.OmniQAOverallTestTab?.openS5ReactivateModalAsync;
+  if (typeof open !== 'function') throw new Error('重新激活组件加载失败，请刷新页面后重试');
+  if (mode === 'reopen') {
+    const ok = await confirmDialog({
+      icon: 'i-rotate', tone: 'red', title: '取消验证通过', sub: `${refLabel(it)} · ${it.zt_title || it.text || ''}`,
+      message: '取消后会在禅道重新激活这个 Bug，并取消测试工作台里所有人对它的闭环确认。下一步需要选择指派人（默认是解决人）。',
+      okText: '继续，重新激活', danger: true,
+    });
+    if (!ok) throw cancelled();
+  }
+  const waiting = open(Number(it.bug_tracking_id || 0), Number(it.ref_id));
+  // 激活备注预填原因，可改
+  const ta = document.getElementById('s5ReactivateComment');
+  const ver = S.data?.minor?.version_no || '';
+  if (ta && !ta.value) ta.value = mode === 'reopen' ? `${ver} 取消验证通过，重新激活` : `${ver} 验证未通过${it.comment ? `：${it.comment}` : ''}`;
+  const done = await waiting;
+  if (!done) throw cancelled();
+  window.showMessage?.(`${refLabel(it)} 已在禅道重新激活`, 'success');
+  refreshWorkbench();
 }
 
 async function fail(it) {

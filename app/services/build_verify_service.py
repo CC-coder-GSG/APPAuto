@@ -640,6 +640,7 @@ class BuildVerifyService:
         users = self._user_names(items)
         serialized = [self._serialize(it, live.get(it.id), users) for it in items]
         serialized.sort(key=lambda x: (KIND_ORDER.get(x["kind"], 9), x["line_no"] or 10 ** 6, x["id"]))
+        self._apply_closures(serialized, items)
         base = self._zentao_base()
         for row in serialized:
             if base and row["ref_id"] and row["kind"] in ("bug", "task"):
@@ -804,12 +805,149 @@ class BuildVerifyService:
         self.db.commit()
         return self._after_change(item, user)
 
+    # ------------------------------------------------------------------
+    # Bug 条目 ⇔ 测试工作台闭环确认（2026-11-30）
+    #   验证通过 = 关闭禅道 Bug + 记「我的闭环确认」（验证子版本 = 清单小版本）
+    #   未通过 / 取消验证 = 禅道重新激活（前端复用测试工作台的激活弹窗，要选指派人）
+    #   备注 = 闭环说明（BugStage5Record.comment）
+    # 禅道关闭 / 激活走同一组接口（/zentao/bugs/{id}/close|active），接口里回调
+    # on_bug_status_changed 同步清单快照，所以两边无论在哪操作状态都一致。
+    # ------------------------------------------------------------------
+    def _check_verifier(self, item: BuildVerifyItem, user: User) -> None:
+        if item.verifier_id and item.verifier_id != user.id and not _is_admin(user):
+            raise AppError("该条目由其他人验证，如需接手请联系管理员改派", status_code=409)
+
+    def bug_item_for_close(self, item_id: int, user: User) -> BuildVerifyItem:
+        """关闭禅道前的校验；禅道侧状态（未解决不能关）由关闭接口回读判断。"""
+        item = self._item(item_id)
+        if item.kind != "bug" or not item.ref_id:
+            raise AppError("只有带禅道编号的 Bug 条目可以闭环")
+        self._check_verifier(item, user)
+        status = item_status(item, self._live_status([item]).get(item.id))
+        if status == "passed":
+            raise AppError("该 Bug 已经关闭", status_code=409)
+        if status in ("invalid", "merged"):
+            raise AppError("编号无效的条目不能闭环")
+        return item
+
+    def record_bug_closed(self, item_id: int, comment: str | None, user: User) -> dict:
+        """禅道已关闭之后：写测试工作台的闭环确认，并把结果记到清单条目上。返回 _after_change + notice。"""
+        from app.models.stage5 import BugStage5Record
+        from app.services.overall_test_service import OverallTestService
+
+        item = self._item(item_id)
+        text = (comment or "").strip()[:2000] or None
+        now = local_now()
+        notice = None
+        rows = self.db.query(BugTracking).filter(BugTracking.zentao_bug_id == str(item.ref_id)).all()
+        if rows:
+            minor = self.db.get(Version, item.minor_version_id)
+            target = next((r for r in rows if minor and r.major_version_id == minor.parent_id), rows[0])
+            item.bug_tracking_id = item.bug_tracking_id or target.id
+            res = OverallTestService(self.db).submit_result(
+                target.id, minor_version_id=item.minor_version_id, test_done=True,
+                newly_found_bug_id=None, resolution="fixed", current_user=user,
+            )
+            notice = res.get("notice")
+            rec = (self.db.query(BugStage5Record)
+                   .filter(BugStage5Record.bug_tracking_id == target.id, BugStage5Record.user_id == user.id).first())
+            if rec is not None:
+                rec.comment = text or ""
+        if not item.verifier_id:
+            item.verifier_id, item.assign_mode, item.assigned_by_id = user.id, "claim", user.id
+        item.comment = text
+        item.zt_status, item.zt_synced_at = "closed", now
+        item.verified_by_id, item.verified_at = user.id, now
+        self.db.commit()
+        out = self._after_change(item, user)
+        out["notice"] = notice
+        return out
+
+    def set_comment(self, item_id: int, comment: str | None, user: User) -> dict:
+        """备注。Bug 条目的备注就是闭环说明：同时改测试工作台里的闭环记录（只改本地，禅道关闭备注已写入不再变）。"""
+        item = self._item(item_id)
+        self._check_verifier(item, user)
+        text = (comment or "").strip()[:2000] or None
+        item.comment = text
+        if item.kind == "bug" and item.ref_id:
+            from app.models.stage5 import BugStage5Record
+
+            shown = self._bug_closures([item]).get(item.ref_id)
+            mine = (self.db.query(BugStage5Record).join(BugTracking, BugTracking.id == BugStage5Record.bug_tracking_id)
+                    .filter(BugTracking.zentao_bug_id == str(item.ref_id), BugStage5Record.user_id == user.id,
+                            BugStage5Record.test_done.is_(True)).all())
+            targets = list(mine)
+            if shown is not None and shown not in targets and (shown.user_id == user.id or _is_admin(user)):
+                targets.append(shown)
+            for rec in targets:
+                rec.comment = text or ""
+        self.db.commit()
+        return self._after_change(item, user)
+
+    def on_bug_status_changed(self, zentao_bug_id: int, status: str) -> None:
+        """禅道 Bug 在任意入口被关闭 / 激活后调用：同步清单快照并通知打开着的清单刷新。"""
+        items = (self.db.query(BuildVerifyItem)
+                 .filter(BuildVerifyItem.kind == "bug", BuildVerifyItem.ref_id == int(zentao_bug_id)).all())
+        if not items:
+            return
+        now = local_now()
+        for it in items:
+            it.zt_status, it.zt_synced_at = status, now
+            if status != "closed":
+                it.verified_by_id, it.verified_at = None, None
+        self.db.commit()
+        for minor_id in sorted({it.minor_version_id for it in items}):
+            rows = self.db.query(BuildVerifyItem).filter(BuildVerifyItem.minor_version_id == minor_id).all()
+            sse_publish("build_verify_updated", {"minor_id": minor_id, "summary": self._summary(rows, self._live_status(rows))},
+                        channels=["global"])
+
+    def _bug_closures(self, items: list[BuildVerifyItem]) -> dict[int, Any]:
+        """禅道 Bug 编号 → 最近一条「闭环确认」记录（测试工作台 BugStage5Record，test_done）。"""
+        from app.models.stage5 import BugStage5Record
+
+        refs = {str(it.ref_id) for it in items if it.kind == "bug" and it.ref_id}
+        if not refs:
+            return {}
+        rows = (self.db.query(BugStage5Record, BugTracking.zentao_bug_id)
+                .join(BugTracking, BugTracking.id == BugStage5Record.bug_tracking_id)
+                .filter(BugTracking.zentao_bug_id.in_(refs), BugStage5Record.test_done.is_(True)).all())
+        out: dict[int, Any] = {}
+        for rec, zt in rows:
+            try:
+                key = int(zt)
+            except (TypeError, ValueError):
+                continue
+            cur = out.get(key)
+            if cur is None or (rec.updated_at or datetime.min) > (cur.updated_at or datetime.min):
+                out[key] = rec
+        return out
+
+    def _apply_closures(self, rows: list[dict], items: list[BuildVerifyItem]) -> None:
+        """已关闭的 Bug：验证人 / 时间 / 备注以测试工作台的闭环确认为准（在工作台闭环的也能看到）。"""
+        closures = self._bug_closures(items)
+        if not closures:
+            return
+        uids = {rec.user_id for rec in closures.values() if rec.user_id}
+        names = {u.id: u.shown_name for u in self.db.query(User).filter(User.id.in_(uids or {0})).all()}
+        for row in rows:
+            if row["kind"] != "bug" or row["status"] != "passed":
+                continue
+            rec = closures.get(row["ref_id"])
+            if rec is None:
+                continue
+            row["verified_by"] = {"id": rec.user_id, "name": names.get(rec.user_id, f"用户{rec.user_id}")}
+            row["verified_at"] = _iso(rec.updated_at)
+            if rec.comment:
+                row["comment"] = rec.comment
+
     def _after_change(self, item: BuildVerifyItem, user: User, count: int = 1) -> dict:
         items = self.db.query(BuildVerifyItem).filter(BuildVerifyItem.minor_version_id == item.minor_version_id).all()
         summary = self._summary(items, self._live_status(items))
         sse_publish("build_verify_updated", {"minor_id": item.minor_version_id, "summary": summary}, channels=["global"])
         users = self._user_names([item])
-        return {"item": self._serialize(item, None, users), "summary": self._summary(items, None, user), "count": count}
+        row = self._serialize(item, None, users)
+        self._apply_closures([row], [item])
+        return {"item": row, "summary": self._summary(items, None, user), "count": count}
 
     def notify_now(self, minor_id: int, user: User) -> dict:
         if not _is_admin(user):

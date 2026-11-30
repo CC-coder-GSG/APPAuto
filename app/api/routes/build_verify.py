@@ -33,6 +33,10 @@ class FollowupPayload(BaseModel):
     zentao_bug_id: int = Field(..., gt=0)
 
 
+class CommentPayload(BaseModel):
+    comment: Optional[str] = Field(default=None, max_length=2000)
+
+
 @router.get("/minors")
 def list_checklists(major_version_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return {"items": BuildVerifyService(db).list_minors(major_version_id, current_user)}
@@ -98,6 +102,33 @@ def merge_item(item_id: int, payload: MergePayload, current_user: User = Depends
 def link_followup(item_id: int, payload: FollowupPayload, current_user: User = Depends(get_current_user),
                   db: Session = Depends(get_db)):
     return BuildVerifyService(db).link_followup(item_id, payload.zentao_bug_id, current_user)
+
+
+@router.post("/items/{item_id}/close")
+def close_bug_item(item_id: int, payload: CommentPayload, current_user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    """Bug 验证通过 = 测试工作台的闭环确认：关闭禅道 Bug（备注写入禅道关闭备注）+ 记我的闭环确认。
+
+    关闭走测试工作台同一个接口函数（先读禅道状态、关后回读确认），失败时本地什么都不记。
+    """
+    from app.api.routes.zentao_bug_actions import ClosePayload, close_zentao_bug
+    from app.services.build_verify_service import _send_wecom
+
+    svc = BuildVerifyService(db)
+    item = svc.bug_item_for_close(item_id, current_user)
+    close_zentao_bug(int(item.ref_id), ClosePayload(comment=(payload.comment or "").strip()), current_user, db)
+    out = svc.record_bug_closed(item_id, payload.comment, current_user)
+    notice = out.pop("notice", None)
+    if notice:
+        _send_wecom(notice)
+    return out
+
+
+@router.post("/items/{item_id}/comment")
+def comment_item(item_id: int, payload: CommentPayload, current_user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    """备注；Bug 条目的备注同时是测试工作台的闭环说明。"""
+    return BuildVerifyService(db).set_comment(item_id, payload.comment, current_user)
 
 
 @router.get("/users")

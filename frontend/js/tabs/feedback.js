@@ -2,7 +2,7 @@
 import { state } from '../state.js';
 import { confirmDialog } from '../components/dialog.js?v=20261130-bv-1';
 import { renderBugLink, escapeHtml } from '../utils.js';
-import { openDrawer, getDrawer, closeDrawer } from '../components/side-drawer.js?v=20261130-bv-4';
+import { openDrawer, getDrawer, closeDrawer } from '../components/side-drawer.js?v=20261130-bv-5';
 import { wireImageViewer } from '../components/image-viewer.js';
 
 // 2026-11-25 排版 v2：列表改为可点击的行卡片；新建反馈 / 反馈详情都在右侧抽屉里完成，

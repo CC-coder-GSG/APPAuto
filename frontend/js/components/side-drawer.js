@@ -33,6 +33,9 @@ function bindKeys() {
     // 抽屉里打开的禅道预览弹窗盖在抽屉之上：Esc 只关预览，不连带关抽屉
     const preview = document.getElementById('entityPreviewModal');
     if (preview && !preview.hidden) return;
+    // 清单里打开的「重新激活禅道 Bug」弹窗同理（它的 Esc 监听在打开时才挂上，排在抽屉之后）
+    const rx = document.getElementById('s5ReactivateModal');
+    if (rx && !rx.classList.contains('hidden') && rx.style.display !== 'none') return;
     if (document.querySelector('#omniqaSelectMenu:not([hidden]), #omniqaCalendar:not([hidden])')) return;
     const d = topmostOpen();
     if (!d) return;

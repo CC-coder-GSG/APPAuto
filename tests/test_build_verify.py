@@ -480,3 +480,115 @@ def test_checklist_shows_who_changed_each_item(world, db_session, monkeypatch):
     svc.generate_for_minor(world["minor"].id)
     again = svc.checklist(world["minor"].id, world["users"]["tester1"])
     assert next(i for i in again["items"] if i["ref_id"] == 34058)["devs"][0]["name"] == "张超"
+
+
+# ---------------------------------------------------------------------------
+# Bug 条目 ⇔ 测试工作台闭环确认（验证通过 = 关闭禅道；未通过 / 取消验证 = 重新激活；备注 = 闭环说明）
+# ---------------------------------------------------------------------------
+
+class FakeZentaoWriter:
+    def __init__(self, status="resolved"):
+        self.status, self.calls = status, []
+
+    def close_bug(self, zt_id, comment):
+        self.calls.append(("close", zt_id, comment))
+        self.status = "closed"
+
+    def active_bug(self, zt_id, *, assigned_to, opened_build, comment):
+        self.calls.append(("active", zt_id, assigned_to, comment))
+        self.status = "active"
+
+
+@pytest.fixture()
+def zt_writer(monkeypatch):
+    import app.api.routes.zentao_bug_actions as zba
+
+    writer = FakeZentaoWriter()
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(zba, "_get_client", lambda uid, db: writer)
+    monkeypatch.setattr(zba, "_fetch_live_status", lambda client, zt_id: writer.status)
+    monkeypatch.setattr(zba, "_fetch_live_bug_brief",
+                        lambda client, zt_id: {"status": writer.status, "assigned_account": "dev1", "assigned_name": "DEV1"})
+    monkeypatch.setattr("app.services.sse_service.sse_publish", lambda ev, payload, channels=None: events.append((ev, payload)))
+    monkeypatch.setattr(bvs, "sse_publish", lambda ev, payload, channels=None: events.append((ev, payload)))
+    writer.events = events
+    return writer
+
+
+def _bug_world(world):
+    db, minor = world["db"], world["minor"]
+    world["svc"].generate_for_minor(minor.id)
+    bt = BugTracking(major_version_id=world["major"].id, bug_id="b#34058", zentao_bug_id="34058")
+    db.add(bt)
+    db.commit()
+    return _items(db, minor.id)["bug:34058"], bt
+
+
+def _row(svc, minor_id, user, ref):
+    return next(i for i in svc.checklist(minor_id, user)["items"] if i["ref_id"] == ref)
+
+
+def test_checklist_pass_closes_zentao_and_confirms_closure_in_workbench(world, zt_writer):
+    from app.api.routes.build_verify import CommentPayload, close_bug_item
+    from app.models.stage5 import BugStage5Record
+
+    db, svc, u, minor = world["db"], world["svc"], world["users"], world["minor"]
+    item, bt = _bug_world(world)
+    with pytest.raises(AppError):   # 验证人是 tester1，别人不能替他闭环
+        svc.bug_item_for_close(item.id, u["tester2"])
+
+    close_bug_item(item.id, CommentPayload(comment="40500040 已确认修复"), u["tester1"], db)
+    assert zt_writer.calls == [("close", 34058, "40500040 已确认修复")]
+    rec = db.query(BugStage5Record).filter_by(bug_tracking_id=bt.id, user_id=u["tester1"].id).one()
+    assert rec.test_done and rec.minor_version_id == minor.id and rec.comment == "40500040 已确认修复"
+    db.refresh(bt)
+    assert bt.closed and bt.fixed_minor_version_id == minor.id
+
+    row = _row(svc, minor.id, u["tester1"], 34058)
+    assert row["status"] == "passed" and row["verified_by"]["id"] == u["tester1"].id
+    assert row["comment"] == "40500040 已确认修复"
+    view = OverallTestService(db).overview(world["major"].id, u["tester1"])
+    mine = next(b for b in view["bug_pool"] if b["zentao_bug_id"] == "34058")
+    assert mine["my_test_done"] and mine["my_minor_version_id"] == minor.id and mine["my_comment"] == "40500040 已确认修复"
+    assert any(ev == "overall_bug_status" and p["status"] == "closed" for ev, p in zt_writer.events)
+    with pytest.raises(AppError):   # 已关闭不能再「验证通过」
+        svc.bug_item_for_close(item.id, u["tester1"])
+
+
+def test_workbench_close_and_reactivate_show_up_in_checklist(world, zt_writer):
+    from app.api.routes.zentao_bug_actions import ActivePayload, ClosePayload, active_zentao_bug, close_zentao_bug
+    from app.models.stage5 import BugStage5Record
+
+    db, svc, u, minor = world["db"], world["svc"], world["users"], world["minor"]
+    item, bt = _bug_world(world)
+    close_zentao_bug(34058, ClosePayload(comment="工作台里闭环"), u["tester2"], db)   # 在测试工作台闭环
+    row = _row(svc, minor.id, u["tester1"], 34058)
+    assert row["status"] == "passed" and row["verified_by"]["id"] == u["tester2"].id and row["comment"] == "工作台里闭环"
+    assert ("build_verify_updated", ) == tuple(ev for ev, p in zt_writer.events if ev == "build_verify_updated")[:1]
+
+    active_zentao_bug(34058, ActivePayload(assigned_to="dev1", comment="没修好"), u["tester1"], db)  # 重新激活 = 未通过
+    row = _row(svc, minor.id, u["tester1"], 34058)
+    assert row["status"] == "failed" and row["verified_by"] is None
+    rec = db.query(BugStage5Record).filter_by(bug_tracking_id=bt.id, user_id=u["tester2"].id).one()
+    assert rec.test_done is False   # 工作台的闭环确认一并取消
+    db.refresh(item)
+    assert item.zt_status == "active"
+
+
+def test_checklist_note_is_the_closure_note(world, zt_writer):
+    from app.api.routes.build_verify import CommentPayload, close_bug_item
+    from app.models.stage5 import BugStage5Record
+
+    db, svc, u, minor = world["db"], world["svc"], world["users"], world["minor"]
+    item, bt = _bug_world(world)
+    svc.set_comment(item.id, "先记一笔：横屏也要看", u["tester1"])
+    view = OverallTestService(db).overview(world["major"].id, u["tester1"])
+    # 还没闭环：工作台的闭环说明用清单备注预填
+    assert next(b for b in view["bug_pool"] if b["zentao_bug_id"] == "34058")["my_comment"] == "先记一笔：横屏也要看"
+
+    close_bug_item(item.id, CommentPayload(comment="横屏竖屏都确认修复"), u["tester1"], db)
+    svc.set_comment(item.id, "补充：平板也看过", u["tester1"])   # 闭环后改备注 = 改闭环说明
+    rec = db.query(BugStage5Record).filter_by(bug_tracking_id=bt.id, user_id=u["tester1"].id).one()
+    assert rec.comment == "补充：平板也看过"
+    assert _row(svc, minor.id, u["tester1"], 34058)["comment"] == "补充：平板也看过"
+    assert zt_writer.calls[-1] == ("close", 34058, "横屏竖屏都确认修复")   # 禅道关闭备注只在关闭时写一次

@@ -290,7 +290,9 @@ class OverallTestService:
 
             bug_pool.append(entry)
 
-        stat_pool = [e for e in bug_pool if not e.get("zentao_deleted")]
+        self._fill_comment_from_checklist(bug_pool, current_user)
+
+        stat_pool =[e for e in bug_pool if not e.get("zentao_deleted")]
         filtered_total = len(stat_pool)
         filtered_closed_count = sum(1 for e in stat_pool if e["closed"])
         # 与 base 口径一致：待验证 = 已修复/已解决(resolved)状态的 Bug 数。
@@ -339,6 +341,23 @@ class OverallTestService:
             "cases": [{"id": c.id, "req_id": c.requirement_id, "label": c.zentao_case_id, "zentao_case_url": c.zentao_case_url} for c in cases],
             "bugs": [{"id": b.id, "req_id": b.requirement_id, "label": b.bug_id} for b in legacy_bugs],
         }
+
+    def _fill_comment_from_checklist(self, bug_pool: list[dict], current_user: User) -> None:
+        """闭环说明 ⇔ 待验证清单备注：还没写闭环说明的，用我在清单里给这个 Bug 写的备注预填。"""
+        from app.models.build_verify import BuildVerifyItem
+
+        refs = {int(e["zentao_bug_id"]) for e in bug_pool
+                if not e.get("my_comment") and str(e.get("zentao_bug_id") or "").isdigit()}
+        if not refs:
+            return
+        rows = (self.db.query(BuildVerifyItem.ref_id, BuildVerifyItem.comment)
+                .filter(BuildVerifyItem.kind == "bug", BuildVerifyItem.ref_id.in_(refs),
+                        BuildVerifyItem.comment.isnot(None), BuildVerifyItem.verifier_id == current_user.id)
+                .order_by(BuildVerifyItem.updated_at, BuildVerifyItem.id).all())
+        notes = {ref: text for ref, text in rows if text}
+        for e in bug_pool:
+            if not e.get("my_comment") and str(e.get("zentao_bug_id") or "").isdigit():
+                e["my_comment"] = notes.get(int(e["zentao_bug_id"]), e.get("my_comment") or "")
 
     def submit_result(self, bug_track_id: int, *, minor_version_id: int, test_done: bool, newly_found_bug_id: str | None, resolution: str, current_user: User) -> dict:
         bug = self.db.query(BugTracking).filter(BugTracking.id == bug_track_id).first()
