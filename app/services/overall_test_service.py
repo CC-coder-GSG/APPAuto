@@ -1757,17 +1757,11 @@ class OverallTestService:
         admin's personal stats from being polluted by thousands of historical
         bugs during a bulk sync.
         """
-        account = (opened_by_account or "").strip()
-        if account:
-            binding = (
-                self.db.query(UserZentaoBinding)
-                .filter(UserZentaoBinding.zentao_account == account)
-                .first()
-            )
-            if binding:
-                user = self.db.query(User).filter(User.id == binding.user_id).first()
-                if user:
-                    return user
+        uid = self._zentao_account_user_id(opened_by_account)
+        if uid:
+            user = self.db.get(User, uid)
+            if user:
+                return user
         # Fallback to the dedicated bot user, NOT to the current actor
         from app.db.seed import ZENTAO_SYNC_BOT_USERNAME
         bot = self.db.query(User).filter(User.username == ZENTAO_SYNC_BOT_USERNAME).first()
@@ -1785,12 +1779,20 @@ class OverallTestService:
         account = (assigned_to_account or "").strip()
         if not account or account.lower() == "closed":
             return None
-        binding = (
-            self.db.query(UserZentaoBinding)
-            .filter(UserZentaoBinding.zentao_account == account)
-            .first()
-        )
-        return binding.user_id if binding else None
+        return self._zentao_account_user_id(account)
+
+    def _zentao_account_user_id(self, account: str | None) -> int | None:
+        """禅道账号 → 平台用户（统一规则见 zentao_user_map；同一账号多人绑定时优先本人、不落到 admin）。
+        同步一次会查成百上千个 Bug，映射表在本服务实例里只建一次。"""
+        from app.services.zentao_user_map import account_user_map, norm_account
+
+        key = norm_account(account)
+        if not key:
+            return None
+        cache = getattr(self, "_zt_user_map", None)
+        if cache is None:
+            cache = self._zt_user_map = account_user_map(self.db)
+        return cache.get(key)
 
     def _upsert_zentao_bug_summary(
         self,
@@ -2002,15 +2004,10 @@ class OverallTestService:
         if not closed_by_account or not bug_row.id:
             return
 
-        binding = (
-            self.db.query(UserZentaoBinding)
-            .filter(UserZentaoBinding.zentao_account == closed_by_account)
-            .first()
-        )
-        if not binding:
+        user_id = self._zentao_account_user_id(closed_by_account)
+        if not user_id:
             return
 
-        user_id = binding.user_id
         close_comment = (normalized.get("close_comment") or "").strip()
 
         existing_sync = (

@@ -594,14 +594,10 @@ class BuildVerifyService:
     def _users_by_account(self, accounts: set[str]) -> dict[str, int]:
         if not accounts:
             return {}
-        out: dict[str, int] = {}
-        for account, uid in (self.db.query(UserZentaoBinding.zentao_account, UserZentaoBinding.user_id)
-                             .filter(UserZentaoBinding.zentao_account.in_(accounts)).all()):
-            out.setdefault(account, uid)
-        for account, uid in (self.db.query(User.zentao_account, User.id)
-                             .filter(User.zentao_account.in_(accounts)).all()):
-            out.setdefault(account, uid)
-        return out
+        from app.services.zentao_user_map import account_user_map, norm_account
+
+        mapped = account_user_map(self.db, accounts)
+        return {a: mapped[norm_account(a)] for a in accounts if norm_account(a) in mapped}
 
     # ------------------------------------------------------------------
     # 读取

@@ -219,12 +219,13 @@ class ZentaoTaskMirrorService:
     def _build_user_maps(self) -> tuple[dict[str, int], dict[str, int]]:
         """返回 (禅道账号→user_id, 真实姓名→user_id)。多数用户没设 zentao_account，
         故同时按真实姓名兜底映射，保证任务看板 scope=mine 能匹配到本人。"""
-        rows = self.db.query(User).all()
-        by_account: dict[str, int] = {}
+        from app.services.zentao_user_map import account_user_map
+
+        rows = self.db.query(User).order_by(User.id).all()
+        # 禅道账号 → 用户：统一规则（绑定 + users.zentao_account；同一账号多人时优先本人、不落到 admin）
+        by_account: dict[str, int] = account_user_map(self.db)
         by_name: dict[str, int] = {}
         for u in rows:
-            if u.zentao_account:
-                by_account[u.zentao_account.strip().lower()] = u.id
             nm = (u.shown_name or "").strip()
             if nm:
                 by_name.setdefault(nm, u.id)

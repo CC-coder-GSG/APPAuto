@@ -13,6 +13,7 @@ import { confirmDialog, promptDialog } from './components/dialog.js?v=20261130-b
 
 // ─── State ───────────────────────────────────────────────────────────────────
 let _binding = null;   // current binding from server, or null
+let _shared = null;    // 同一个禅道账号还被其他平台用户绑定时的说明（{ owner, others, message }）
 let _saving = false;
 let _testing = false;
 
@@ -28,8 +29,10 @@ async function loadBinding() {
     const res = await api('/zentao-binding/me');
     const data = await res.json();
     _binding = data.binding || null;
+    _shared = data.shared || null;
   } catch {
     _binding = null;
+    _shared = null;
   }
 }
 
@@ -44,6 +47,7 @@ async function saveBinding(base_url, zentao_account, zentao_password) {
   }
   const data = await res.json();
   _binding = data.binding;
+  _shared = data.shared || null;
 }
 
 async function testConnection(base_url, zentao_account, zentao_password) {
@@ -69,6 +73,7 @@ async function deleteBinding() {
     throw new Error(err.detail || `HTTP ${res.status}`);
   }
   _binding = null;
+  _shared = null;
 }
 
 // ─── Rendering ───────────────────────────────────────────────────────────────
@@ -120,6 +125,7 @@ function renderStatus() {
         <span style="color:#64748b; font-weight:600;">错误</span>
         <span style="color:#dc2626;">${escHtml(b.last_error_message)}</span>` : ''}
       </div>
+      ${_shared ? `<div style="margin-top:10px; padding:8px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; line-height:1.55;">⚠️ ${escHtml(_shared.message)}</div>` : ''}
     </div>`;
 }
 
@@ -181,7 +187,7 @@ async function handleSave() {
     try {
       await saveBinding(base_url, account, reenter);
       render();
-      showMsg('绑定已更新', 'success');
+      showMsg(_shared ? _shared.message : '绑定已更新', _shared ? 'warning' : 'success');
     } catch (e) {
       showMsg(e.message || '保存失败', 'error');
     } finally {
@@ -197,7 +203,7 @@ async function handleSave() {
     await saveBinding(base_url, account, password);
     render();
     window.OmniQAZentao?.invalidate();
-    showMsg('禅道账号绑定已保存', 'success');
+    showMsg(_shared ? `已保存。${_shared.message}` : '禅道账号绑定已保存', _shared ? 'warning' : 'success');
   } catch (e) {
     showMsg(e.message || '保存失败', 'error');
   } finally {

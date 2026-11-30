@@ -62,10 +62,9 @@ class RequirementService:
         )
         existing_by_story_id = {int(r.zentao_story_id): r for r in existing_rows if r.zentao_story_id}
         existing_by_req_id = {r.zentao_req_id: r for r in existing_rows}
-        account_to_user_id = {
-            (b.zentao_account or "").strip(): b.user_id
-            for b in self.db.query(UserZentaoBinding).filter(UserZentaoBinding.zentao_account.isnot(None)).all()
-        }
+        from app.services.zentao_user_map import account_user_map, norm_account
+
+        account_to_user_id = account_user_map(self.db)   # 同一禅道账号多人绑定时按统一规则取人
 
         created = 0
         updated = 0
@@ -89,7 +88,7 @@ class RequirementService:
                 assigned_account = str(assigned_to.get("account") or "").strip()
             else:
                 assigned_account = str(assigned_to or "").strip()
-            mapped_owner_id = account_to_user_id.get(assigned_account) if assigned_account else None
+            mapped_owner_id = account_to_user_id.get(norm_account(assigned_account)) if assigned_account else None
 
             plan = story.get("plan")
             plan_id = None

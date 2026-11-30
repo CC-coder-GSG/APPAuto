@@ -75,13 +75,33 @@ def _serialize_binding(b: UserZentaoBinding) -> dict:
 # Endpoints
 # ---------------------------------------------------------------------------
 
+def _shared_info(db: Session, binding: UserZentaoBinding, me_id: int) -> dict | None:
+    """同一个禅道账号还被谁用着：同步禅道时这个账号的 Bug / 任务只会算到一个人名下（规则见 zentao_user_map）。"""
+    from app.services.zentao_user_map import users_sharing_account
+
+    users = users_sharing_account(db, binding.zentao_account)
+    others = [u for u in users if u.id != me_id]
+    if not others:
+        return None
+    owner = users[0]
+    names = "、".join(u.shown_name for u in others)
+    if owner.id == me_id:
+        msg = (f"禅道账号 {binding.zentao_account} 也被 {names} 绑定了。同步禅道时，这个账号的 Bug、任务算在你名下；"
+               f"如果不是同一个人，请让对方改绑自己的禅道账号。")
+    else:
+        msg = (f"禅道账号 {binding.zentao_account} 也被 {names} 绑定了。同步禅道时，这个账号的 Bug、任务会算在 "
+               f"{owner.shown_name} 名下，不会出现在你的「指派给我」里；如果这不是你的禅道账号，请改绑。")
+    return {"owner": {"id": owner.id, "name": owner.shown_name},
+            "others": [{"id": u.id, "name": u.shown_name} for u in others], "message": msg}
+
+
 @router.get("/zentao-binding/me")
 def get_my_binding(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
     """Return the current user's Zentao binding info (never returns password)."""
     binding = db.query(UserZentaoBinding).filter(UserZentaoBinding.user_id == current_user.id).first()
     if not binding:
         return {"binding": None}
-    return {"binding": _serialize_binding(binding)}
+    return {"binding": _serialize_binding(binding), "shared": _shared_info(db, binding, current_user.id)}
 
 
 @router.put("/zentao-binding/me")
@@ -120,7 +140,7 @@ def upsert_my_binding(
     if previous:
         drop_web_sessions(*previous)
     drop_web_sessions(binding.base_url, binding.zentao_account)
-    return {"ok": True, "binding": _serialize_binding(binding)}
+    return {"ok": True, "binding": _serialize_binding(binding), "shared": _shared_info(db, binding, current_user.id)}
 
 
 @router.post("/zentao-binding/me/test")
