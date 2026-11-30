@@ -6,7 +6,7 @@
 import { api } from '../api.js';
 import { escapeHtml } from '../utils.js';
 import { createPicker } from './zt-picker.js?v=20261130-zb-1';
-import { createRichEditor } from './rich-editor.js?v=20261130-zb-1';
+import { createRichEditor } from './rich-editor.js?v=20261130-zb-2';
 
 const MODAL_ID = 's5CreateZentaoBugModal';
 const DRAFT_KEY = 'omniqa.bugCreate.draft.v1';
@@ -16,7 +16,33 @@ const REMEMBER = ['module', 'assignedTo', 'type', 'severity', 'pri', 'os', 'brow
 const SEVERITY = [['1', '致命'], ['2', '严重'], ['3', '一般'], ['4', '轻微']];
 const PRI = [['1', '紧急'], ['2', '高'], ['3', '中'], ['4', '低']];
 const TITLE_COLORS = ['', '#dc2626', '#ea580c', '#ca8a04', '#16a34a', '#0891b2', '#2563eb', '#7c3aed'];
-const DEFAULT_STEPS = '<p>[步骤]</p><p></p><p>[结果]</p><p></p><p>[期望]</p><p></p>';
+const BLANK2 = '<p><br></p><p><br></p>';
+const DEFAULT_STEPS = `<p>[步骤]</p>${BLANK2}<p>[结果]</p>${BLANK2}<p>[期望]</p>${BLANK2}`;
+// 禅道默认模板（[步骤]/[结果]/[期望]）统一换成带空行的版本；管理员自定义模板只把空段落补成可见空行
+function stepsTemplate() {
+  const t = S.form?.steps_template || '';
+  if (!t || (t.includes('[步骤]') && t.includes('[结果]') && t.includes('[期望]'))) return DEFAULT_STEPS;
+  return t.replace(/<p>\s*<\/p>/g, '<p><br></p>');
+}
+// 编辑器里只有模板骨架（没写任何内容）
+function stepsUntouched() {
+  if (!S.editor) return true;
+  if (S.editor.area.querySelector('img')) return false;
+  return !(S.editor.area.textContent || '').replace(/\s|\[步骤]|\[结果]|\[期望]/g, '');
+}
+// 打开弹窗时锁住背后页面滚动（滚轮 / 触控板不再带动工作台）
+function lockPageScroll(on) {
+  const root = document.documentElement;
+  if (on) {
+    if (root.classList.contains('zb-scroll-lock')) return;
+    const gap = window.innerWidth - root.clientWidth;
+    root.style.setProperty('--zb-scrollbar-gap', `${Math.max(0, gap)}px`);
+    root.classList.add('zb-scroll-lock');
+  } else {
+    root.classList.remove('zb-scroll-lock');
+    root.style.removeProperty('--zb-scrollbar-gap');
+  }
+}
 const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 // 侧栏字段：[name, 分组, 占位]
@@ -76,14 +102,14 @@ function parseSize(text) {
 
 function fieldHtml(name, placeholder) {
   return `<div class="zb-field" data-field="${name}">
-      <label class="zb-label"><span>${LABELS[name]}</span><em class="zb-req" hidden>*</em>${name === 'assignedTo' ? '<button type="button" class="zb-mini" data-act="all-users" title="切换产品成员 / 全部人员">全部人员</button>' : ''}</label>
+      <div class="zb-label"><span>${LABELS[name]}</span><em class="zb-req" hidden>*</em>${name === 'assignedTo' ? '<button type="button" class="zb-mini" data-act="all-users" title="切换产品成员 / 全部人员">全部人员</button>' : ''}</div>
       <div class="zb-pick" data-picker="${name}" data-ph="${escapeHtml(placeholder)}"></div>
     </div>`;
 }
 
 function segHtml(name, options) {
   return `<div class="zb-field" data-field="${name}">
-      <label class="zb-label"><span>${LABELS[name]}</span></label>
+      <div class="zb-label"><span>${LABELS[name]}</span></div>
       <div class="zb-seg zb-seg--${name}" role="radiogroup" aria-label="${LABELS[name]}">
         ${options.map(([v, t]) => `<button type="button" role="radio" data-seg="${name}" data-v="${v}" aria-checked="false"><b>${v}</b><span>${t}</span></button>`).join('')}
       </div>
@@ -117,23 +143,23 @@ function build() {
           <div class="zb-title-row">
             <span class="zb-color">
               <button type="button" class="zb-color-btn" data-act="color" title="标题颜色" aria-label="标题颜色"><i></i></button>
-              <span class="zb-color-pop" hidden>${TITLE_COLORS.map((c) => `<button type="button" data-color="${c}" title="${c || '默认'}" style="${c ? `background:${c}` : ''}">${c ? '' : '∅'}</button>`).join('')}</span>
+              <span class="zb-color-pop" hidden>${TITLE_COLORS.map((c) => `<button type="button" data-color="${c}" title="${c || '默认'}" style="${c ? `--c:${c}` : ''}">${c ? '' : '∅'}</button>`).join('')}</span>
             </span>
             <input id="s5CreateBugTitle" maxlength="255" autocomplete="off" placeholder="一句话描述问题：在什么场景下出现了什么现象">
           </div>
           <div class="zb-similar" id="zbSimilar" hidden></div>
         </div>
         <div class="zb-field zb-field--steps" data-field="steps">
-          <label class="zb-label"><span>重现步骤</span><em class="zb-req" hidden>*</em>
+          <div class="zb-label"><span>重现步骤</span><em class="zb-req" hidden>*</em>
             <span class="zb-label-tools">
               <button type="button" class="zb-mini" data-act="tpl">插入模板</button>
               <button type="button" class="zb-mini" data-act="env">插入环境信息</button>
             </span>
-          </label>
+          </div>
           <div id="s5CreateBugSteps" class="zb-editor"></div>
         </div>
         <div class="zb-field" data-field="files">
-          <label class="zb-label"><span>附件</span><small id="zbFileHint">拖拽或点击添加，单个不超过 100MB</small></label>
+          <div class="zb-label"><span>附件</span><small id="zbFileHint">拖拽或点击添加，单个不超过 100MB</small></div>
           <div class="zb-drop" id="zbDrop" tabindex="0" role="button" aria-label="添加附件">
             <svg class="ui-ic" aria-hidden="true"><use href="#i-upload"/></svg>
             <span>拖拽文件到这里，或 <u>点击选择</u>（日志、录屏、配置文件等）</span>
@@ -238,6 +264,7 @@ export async function openBugCreateModal({ majorId = 0, minorId = 0, onCreated =
   S.onCreated = onCreated;
   modal.classList.remove('hidden');
   modal.style.display = 'flex';
+  lockPageScroll(true);
   if (!escHandler) {
     escHandler = (ev) => {
       if (modal.style.display === 'none') return;
@@ -270,6 +297,7 @@ export function closeBugCreateModal() {
   if (S.editor?.isFullscreen()) S.editor.setFullscreen(false);
   modal.classList.add('hidden');
   modal.style.display = 'none';
+  lockPageScroll(false);
   S.seq += 1;
   if (escHandler) { document.removeEventListener('keydown', escHandler); escHandler = null; }
 }
@@ -278,7 +306,7 @@ function resetContent({ keepScope = false } = {}) {
   $('#s5CreateBugTitle').value = '';
   setTitleColor('');
   updateTitleCount();
-  S.editor.setHTML(S.form?.steps_template || DEFAULT_STEPS);
+  S.editor.setHTML(stepsTemplate());
   S.files = [];
   renderFiles();
   $('#zbSimilar').hidden = true;
@@ -419,8 +447,8 @@ function applyMeta(meta) {
     if (req) req.hidden = !required.has(name);
   });
   $('[data-field="keywords"]').hidden = !fields.keywords && !!meta.form;
-  if (S.editor && (!S.editor.getHTML() || S.editor.getHTML() === DEFAULT_STEPS) && form.steps_template) {
-    S.editor.setHTML(form.steps_template);
+  if (S.editor && stepsUntouched()) {
+    S.editor.setHTML(stepsTemplate());
   }
   updateCrumb();
   updateMoreCount();
@@ -515,7 +543,12 @@ function onPanelClick(ev) {
     return;
   }
   if (act === 'color') { const pop = $('.zb-color-pop'); pop.hidden = !pop.hidden; return; }
-  if (act === 'tpl') { S.editor.focus(); S.editor.setHTML(`${S.editor.getHTML({ forDraft: true })}${S.form?.steps_template || DEFAULT_STEPS}`); return; }
+  if (act === 'tpl') {
+    // 只剩骨架时直接重置，避免叠出两份；有内容时追加到末尾
+    S.editor.setHTML(stepsUntouched() ? stepsTemplate() : `${S.editor.getHTML({ forDraft: true })}${stepsTemplate()}`);
+    S.editor.focus();
+    return;
+  }
   if (act === 'env') { insertEnvInfo(); return; }
   if (act === 'draft-restore') { restoreDraft(); return; }
   if (act === 'draft-drop') { localStorage.removeItem(DRAFT_KEY); hideBanner('draft'); return; }
@@ -626,7 +659,7 @@ function saveDraftNow() {
   if (!S.editor) return;
   const title = ($('#s5CreateBugTitle')?.value || '').trim();
   const steps = S.editor.getHTML({ forDraft: true });
-  const tpl = S.form?.steps_template || DEFAULT_STEPS;
+  const tpl = stepsTemplate();
   const stepsText = steps === tpl ? '' : (S.editor.area.textContent || '').replace(/\s|\[步骤]|\[结果]|\[期望]/g, '') || (steps.includes('<img') ? 'img' : '');
   if (!title && !stepsText) { setDraftState(''); return; }
   const values = collectValues();
@@ -671,7 +704,7 @@ async function restoreDraft() {
   $('#s5CreateBugDeadline').value = d.deadline || '';
   updateWeekday();
   $('#zbKeywords').value = d.keywords || '';
-  S.editor.setHTML(d.steps || S.form?.steps_template || DEFAULT_STEPS);
+  S.editor.setHTML(d.steps || stepsTemplate());
   hydrateImages(S.editor.area);
   updateMoreCount();
   updateCrumb();

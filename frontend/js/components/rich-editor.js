@@ -233,7 +233,7 @@ export function createRichEditor(host, opts = {}) {
     const list = kind === 'color' ? COLORS : MARKS;
     colorPop = document.createElement('div');
     colorPop.className = 'rte-colors';
-    colorPop.innerHTML = list.map((c) => `<button type="button" data-c="${c}" title="${c === 'transparent' ? '无背景' : c}" style="background:${c === 'transparent' ? '#fff' : c}">${c === 'transparent' ? '∅' : ''}</button>`).join('');
+    colorPop.innerHTML = list.map((c) => `<button type="button" data-c="${c}" title="${c === 'transparent' ? '无背景' : c}" style="--c:${c === 'transparent' ? '#fff' : c}">${c === 'transparent' ? '∅' : ''}</button>`).join('');
     btn.parentElement.appendChild(colorPop);
     colorPop.addEventListener('mousedown', (ev) => {
       ev.preventDefault();

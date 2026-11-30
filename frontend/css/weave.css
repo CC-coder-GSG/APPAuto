@@ -9308,7 +9308,7 @@ button.s5-cb-clear { height: 38px; min-height: 0 !important; padding: 0 12px !im
 .zb-modal .zb-field { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
 .zb-modal .zb-main .zb-field { margin: 0; }
 .zb-modal .zb-field[hidden] { display: none; }
-.zb-modal .zb-label { display: flex; align-items: baseline; gap: 4px; margin: 0; font-size: 12.5px; font-weight: 650; color: var(--w-ink); }
+.zb-modal .zb-label { display: flex; align-items: baseline; gap: 4px; margin: 0; font-size: 12.5px; font-weight: 650; color: var(--w-ink); line-height: 1.4; }
 .zb-modal .zb-label small { margin-left: auto; font-size: 11.5px; font-weight: 400; color: var(--w-ink-faint); }
 .zb-modal .zb-req { font-style: normal; color: #dc2626; }
 .zb-modal .zb-req[hidden] { display: none; }
@@ -9333,6 +9333,15 @@ button.s5-cb-clear { height: 38px; min-height: 0 !important; padding: 0 12px !im
 .zb-modal .zb-color-pop[hidden] { display: none; }
 .zb-modal .zb-color-pop button { width: 26px; height: 26px; padding: 0 !important; border: 1px solid var(--w-hairline-strong) !important; border-radius: 50% !important; font-size: 12px !important; }
 .zb-modal .zb-color-pop button:first-child { background: #fff !important; }
+/* 色块颜色走 --c（上面的按钮复位把 background 设成了 transparent !important，会盖掉内联背景） */
+.zb-modal .zb-color-pop button[style*="--c"], .rte-colors button[style*="--c"] { background: var(--c) !important; }
+.zb-modal .zb-color-pop button:hover, .rte-colors button:hover { transform: scale(1.12) !important; box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgba(28, 25, 23, 0.25) !important; }
+
+/* 弹窗打开时锁住背后页面滚动；弹窗内各滚动区滚到头也不带动外层 */
+html.zb-scroll-lock, html.zb-scroll-lock body { overflow: hidden !important; }
+html.zb-scroll-lock body { padding-right: var(--zb-scrollbar-gap, 0px) !important; }
+#s5CreateZentaoBugModal.zb-modal { overscroll-behavior: contain; }
+.zb-modal .zb-main, .zb-modal .zb-side, .zb-modal .zb-body, .rte-area, .ztp-list { overscroll-behavior: contain; }
 .zb-modal .zb-similar { display: flex; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid rgba(202, 138, 4, 0.3); border-radius: 10px; background: rgba(250, 204, 21, 0.08); }
 .zb-modal .zb-similar[hidden] { display: none; }
 .zb-modal .zb-similar-h { display: flex; align-items: center; gap: 6px; padding: 0 4px 4px; font-size: 12px; font-weight: 650; color: #a16207; }
