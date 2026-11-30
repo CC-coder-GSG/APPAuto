@@ -5,6 +5,7 @@ from app.db.seed import (
     ensure_browser_sync_schema_compat,
     ensure_bug_schema_compat,
     ensure_build_record_schema_compat,
+    ensure_build_verify_schema_compat,
     ensure_cad_schema_compat,
     ensure_default_admin,
     ensure_default_software_and_backfill,
@@ -86,6 +87,7 @@ def init_db() -> None:
         ensure_workbench_indexes(db)
         ensure_feature_tree_schema_compat(db)
         ensure_cad_schema_compat(db)
+        ensure_build_verify_schema_compat(db)
         ensure_learning_schema_compat(db)
         ensure_default_admin(db)
         ensure_zentao_sync_bot(db)

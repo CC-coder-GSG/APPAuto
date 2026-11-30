@@ -74,6 +74,10 @@ class BuildVerifyItem(Base):
     merge_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     prev_item_id: Mapped[Optional[int]] = mapped_column(ForeignKey("build_verify_items.id", ondelete="SET NULL"), nullable=True)
 
+    # 研发信息（JSON）：{"commits": [{rev, author, name, date}], "names": {禅道账号: 姓名}}
+    # commits 来自 Jenkins 构建记录的 SVN 提交（谁改的），names 来自禅道构建页的用户表（解决人 / 提单人显示姓名）
+    dev_info: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
     notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=local_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=local_now, onupdate=local_now, nullable=False)

@@ -833,6 +833,17 @@ def ensure_build_record_schema_compat(db: Session) -> None:
             db.commit()
 
 
+def ensure_build_verify_schema_compat(db: Session) -> None:
+    """build_verify_items 新增列（表本身由 create_all 建立）。"""
+    rows = db.execute(text("PRAGMA table_info(build_verify_items)")).fetchall()
+    cols = {r[1] for r in rows}
+    if not cols:
+        return
+    if "dev_info" not in cols:
+        db.execute(text("ALTER TABLE build_verify_items ADD COLUMN dev_info TEXT"))
+        db.commit()
+
+
 def ensure_cad_schema_compat(db: Session) -> None:
     """为已存在的 cad_item_files 表补齐「文件夹归档」相关列（folder_id / rel_path）。
     cad_item_folders 新表由 create_all 自动建立，此处仅处理旧表的列增量。"""

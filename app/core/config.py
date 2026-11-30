@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     # 平台对外访问地址（企业微信消息里的「打开清单」链接用），为空则消息不带链接
     public_base_url: str = Field(default_factory=lambda: os.getenv('APP_PUBLIC_BASE_URL', ''))
 
+    # 平台读 Jenkins 构建记录（待验证清单的 SVN 提交人）用的只读账号与 API Token；不配时借用管理员绑定的 Jenkins 账号
+    jenkins_read_user: str = Field(default_factory=lambda: os.getenv('APP_JENKINS_READ_USER', ''))
+    jenkins_read_token: str = Field(default_factory=lambda: os.getenv('APP_JENKINS_READ_TOKEN', ''))
+
     # 新包待验证清单：Jenkins 构建报告到达后自动生成
     build_verify_enabled: bool = Field(default_factory=lambda: os.getenv('APP_BUILD_VERIFY_ENABLED', 'true').lower() in ('1', 'true', 'yes'))
     build_verify_wecom_enabled: bool = Field(default_factory=lambda: os.getenv('APP_BUILD_VERIFY_WECOM_ENABLED', 'true').lower() in ('1', 'true', 'yes'))

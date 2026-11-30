@@ -382,3 +382,101 @@ def test_refresh_without_zentao_keeps_zentao_based_flags(world, db_session):
     assert "log_only" in items["bug:34088"].flags          # 这次没读到构建关联，不能清掉
     assert "invalid_ref" in items["bug:99999"].flags       # 这次没查禅道，不能清掉
     assert "not_in_log" in items["bug:34125"].flags        # 只依赖本地数据的照常重算
+
+
+# ---------------------------------------------------------------------------
+# 谁改的：Jenkins 构建记录里的 SVN 提交 + 禅道用户姓名
+# ---------------------------------------------------------------------------
+
+def _cs(*items):
+    return {"items": [{"commitId": rev, "msg": msg, "date": "2026-11-27T02:54:49.7Z",
+                       "author": {"id": acc, "fullName": full}} for rev, acc, full, msg in items]}
+
+
+def test_package_commits_include_failed_builds_until_previous_success():
+    from app.services.build_commit_service import collect_package_commits
+
+    builds = [
+        {"number": 46, "result": "SUCCESS", "changeSet": _cs(("30865", "mengjiazhuo", "孟嘉卓", "- 更新保加利亚语翻译"))},
+        {"number": 45, "result": "FAILURE", "changeSet": _cs(("30850", "wangjie", "wangjie", "- 修复 A\n>b#34196"),
+                                                             ("30851", "chenqiang", "chenqiang", "* 打包4.0.5.0.261126(40500039)"))},
+        {"number": 44, "result": "ABORTED", "changeSet": _cs(("30840", "xujing", "xujing", "- 预览按钮\n>t#18779"))},
+        {"number": 43, "result": "SUCCESS", "changeSet": _cs(("30800", "zhangchao", "zhangchao", "- 上一包的"))},
+    ]
+    commits = collect_package_commits(builds, 46)
+    assert [c["rev"] for c in commits] == ["30865", "30850", "30840"]      # 打包提交、上一包都不算
+    assert commits[0]["name"] == "孟嘉卓" and commits[1]["name"] == ""     # fullName 与账号相同时不重复
+    assert commits[0]["date"] == "2026-11-27T10:54" or commits[0]["date"].startswith("2026-11-27")
+    assert collect_package_commits(builds, 99) is None
+
+
+def test_commits_map_to_items_by_reference_and_text():
+    from app.services.build_commit_service import commits_for_text, map_commits
+
+    commits = [
+        {"rev": "1", "author": "wangjie", "name": "", "date": None, "msg": "- 修复面积测量高亮\n>b#34193"},
+        {"rev": "2", "author": "xujing", "name": "", "date": None, "msg": "- 预览文件增加底部操作按钮\n>t#18779"},
+        {"rev": "3", "author": "zhangchao", "name": "", "date": None,
+         "msg": "* 优化CAD屏蔽多图模式，可在开发者模式中打开\n>多图模式问题较多，暂时屏蔽"},
+    ]
+    by_key, texts = map_commits(commits)
+    assert [c["author"] for c in by_key["bug:34193"]] == ["wangjie"]
+    assert [c["author"] for c in by_key["task:18779"]] == ["xujing"]
+    # 平台收到的拍平日志把备注拼在了后面，也要对得上
+    flat = "优化CAD屏蔽多图模式，可在开发者模式中打开; 多图模式问题较多，暂时屏蔽"
+    assert [c["author"] for c in commits_for_text(flat, texts)] == ["zhangchao"]
+    assert commits_for_text("增加俄语翻译", texts) == []
+
+
+def test_jenkins_credentials_only_go_to_the_configured_host(db_session, monkeypatch):
+    from app.core.config import settings
+    from app.services import build_commit_service as bcs
+
+    monkeypatch.setattr(settings, "jenkins_default_base_url", "http://192.168.2.229:8080")
+    monkeypatch.setattr(settings, "jenkins_read_user", "reader")
+    monkeypatch.setattr(settings, "jenkins_read_token", "tok")
+    assert bcs._read_creds(db_session, "http://192.168.2.229:8080/job/s4050/46/")[1:] == ("reader", "tok")
+    assert bcs._read_creds(db_session, "http://evil.example/job/s4050/46/") is None
+    commits, err = bcs.fetch_build_commits(db_session, "http://evil.example/job/s4050/46/")
+    assert commits is None and "Jenkins 只读账号" in err
+    commits, err = bcs.fetch_build_commits(db_session, "not a url")
+    assert commits is None and err
+
+
+def test_checklist_shows_who_changed_each_item(world, db_session, monkeypatch):
+    import app.services.build_commit_service as bcs
+
+    world["record"].build_url = "http://192.168.2.229:8080/job/s4050/46/"
+    db_session.commit()
+    commits = [
+        {"rev": "30860", "author": "zhangchao", "name": "", "date": "2026-11-27T10:54", "msg": "- 修复界面中编辑图形的代码之后，右下方代码列表不刷新的问题\n>b#34058"},
+        {"rev": "30861", "author": "mengjiazhuo", "name": "孟嘉卓", "date": "2026-11-27T11:14", "msg": "- 增加俄语翻译"},
+        {"rev": "30862", "author": "xujing", "name": "", "date": "2026-11-27T11:20", "msg": "- 优化 统一数据回传入口，支持项目、日志和CAD多选上传。\n  >t#21662"},
+    ]
+    calls = []
+    monkeypatch.setattr(bvs, "prepare_fetch", lambda db, url: ({"url": url}, None))
+    monkeypatch.setattr(bvs, "fetch_prepared", lambda ctx: (calls.append(ctx["url"]), (commits, None))[1])
+    bvs._COMMITS_CACHE.clear()
+
+    zentao = world["zentao"]
+    zentao.get_page = lambda path: {"bugs": list(zentao.build_bugs),
+                                    "users": {"zhangchao": "张超", "dev1": "开发一", "tester1": "测试一", "xujing": "徐静"}}
+    svc = BuildVerifyService(db_session, client_factory=lambda db: zentao)
+    svc.generate_for_minor(world["minor"].id)
+    svc.generate_for_minor(world["minor"].id)
+    assert calls == ["http://192.168.2.229:8080/job/s4050/46/"]           # 同一个包只读一次 Jenkins
+
+    data = svc.checklist(world["minor"].id, world["users"]["tester1"])
+    by_ref = {i["ref_id"]: i for i in data["items"] if i["ref_id"]}
+    assert by_ref[34058]["devs"][0]["name"] == "张超" and by_ref[34058]["devs"][0]["revs"] == ["30860"]
+    assert by_ref[34058]["resolved_by_name"] == "开发一" and by_ref[34058]["opened_by_name"] == "测试一"
+    assert by_ref[34088]["devs"][0]["name"] == "徐静"                     # 同一行 t#21662 的提交算到 b#34088
+    note = next(i for i in data["items"] if i["text"] == "增加俄语翻译")
+    assert note["devs"][0]["name"] == "孟嘉卓"                            # 无编号条目按文本对应
+
+    # Jenkins 这次读不到：保留上次的提交人
+    monkeypatch.setattr(bvs, "fetch_prepared", lambda ctx: (None, "Jenkins 不可用"))
+    bvs._COMMITS_CACHE.clear()
+    svc.generate_for_minor(world["minor"].id)
+    again = svc.checklist(world["minor"].id, world["users"]["tester1"])
+    assert next(i for i in again["items"] if i["ref_id"] == 34058)["devs"][0]["name"] == "张超"

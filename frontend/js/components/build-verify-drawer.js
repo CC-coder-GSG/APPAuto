@@ -39,7 +39,7 @@ const RESOLUTION = { fixed: '已修复', bydesign: '设计如此', duplicate: '�
 const STATUS_ORDER = { unresolved: 0, failed: 1, pending: 2, passed: 3, wontfix: 4, invalid: 5, merged: 6 };
 const FILTERS = [['all', '全部'], ['mine', '我的'], ['unclaimed', '待领用'], ['pending', '待验证'], ['flagged', '有提示']];
 
-const S = { minorId: 0, data: null, filter: 'all', users: null, loading: false, showLog: false };
+const S = { minorId: 0, data: null, filter: 'all', dev: '', users: null, loading: false, showLog: false };
 
 const ic = (id) => `<svg class="ui-ic" aria-hidden="true"><use href="#${id}"/></svg>`;
 const fmt = (iso) => {
@@ -99,7 +99,7 @@ function metaHtml(it) {
   if (it.kind === 'bug') {
     if (it.severity) m.push(`严重 ${escapeHtml(it.severity)}`);
     if (it.resolution) m.push(escapeHtml(RESOLUTION[it.resolution] || it.resolution));
-    if (it.resolved_by) m.push(`${escapeHtml(it.resolved_by)} 解决${it.resolved_at ? ` ${fmt(it.resolved_at)}` : ''}`);
+    if (it.resolved_by) m.push(`${escapeHtml(it.resolved_by_name || it.resolved_by)} 解决${it.resolved_at ? ` ${fmt(it.resolved_at)}` : ''}`);
     if (it.related_refs) m.push(`关联 ${escapeHtml(it.related_refs)}`);
   } else if (it.kind === 'task' && it.zt_status) {
     m.push(`禅道任务 ${escapeHtml(it.zt_status)}`);
@@ -107,6 +107,23 @@ function metaHtml(it) {
   if (it.verified_by && it.kind !== 'bug' && it.local_state !== 'pending') m.push(`${escapeHtml(it.verified_by.name)} ${fmt(it.verified_at)}`);
   if (it.followup_bug_id) m.push(`已提 <a href="javascript:void(0)" data-bv-bug="${Number(it.followup_bug_id)}">Bug #${Number(it.followup_bug_id)}</a>`);
   return m.length ? `<div class="bv-meta">${m.join('<i>·</i>')}</div>` : '';
+}
+
+// 谁改的：Jenkins 构建记录里的 SVN 提交人（悬停看提交版本号与时间）
+function devHtml(it) {
+  const devs = it.devs || [];
+  if (!devs.length) return '';
+  const chips = devs.map((d) => {
+    const tip = `${d.account} 提交 ${d.revs.map((r) => `r${r}`).join('、')}${d.last ? `，最近 ${fmt(d.last)}` : ''}`;
+    return `<span class="bv-dev" title="${escapeHtml(tip)}">${escapeHtml(d.name || d.account)}<em>${d.revs.length > 1 ? `${d.revs.length} 次提交` : `r${escapeHtml(d.revs[0])}`}</em></span>`;
+  }).join('');
+  return `<div class="bv-devs"><span class="bv-devs-k">研发</span>${chips}</div>`;
+}
+
+function devAccounts(it) {
+  const set = new Set((it.devs || []).map((d) => d.account));
+  if (it.kind === 'bug' && it.resolved_by) set.add(it.resolved_by);
+  return set;
 }
 
 function actionsHtml(it, d) {
@@ -137,7 +154,7 @@ function itemHtml(it, d, byId, merged) {
   const title = it.text || it.zt_title || '';
   const sub = it.text && it.zt_title && it.zt_title !== it.text ? `<div class="bv-sub">禅道：${escapeHtml(it.zt_title)}</div>` : '';
   const children = (merged[it.id] || []).map((m) => `
-      <div class="bv-merged">${ic('i-build')}<span>已归并日志：${escapeHtml(m.text || '')}${m.similarity ? `<em>${Math.round(m.similarity * 100)}%</em>` : ''}</span>
+      <div class="bv-merged">${ic('i-build')}<span>已归并日志：${escapeHtml(m.text || '')}${m.similarity ? `<em>${Math.round(m.similarity * 100)}%</em>` : ''}${(m.devs || []).length ? `<em>${escapeHtml(m.devs.map((x) => x.name || x.account).join('、'))}</em>` : ''}</span>
         <button type="button" class="secondary bv-act" data-act="split" data-id="${m.id}">拆开</button></div>`).join('');
   return `
     <div class="bv-item bv-item--${escapeHtml(it.status)}" data-item="${it.id}">
@@ -146,6 +163,7 @@ function itemHtml(it, d, byId, merged) {
         <div class="bv-line">${refChip(it)}<span class="bv-text">${escapeHtml(title)}</span></div>
         ${sub}
         ${flagChips(it, byId)}
+        ${devHtml(it)}
         ${metaHtml(it)}
         ${it.comment ? `<div class="bv-comment">${ic('i-edit')}${escapeHtml(it.comment)}</div>` : ''}
         ${children}
@@ -155,6 +173,7 @@ function itemHtml(it, d, byId, merged) {
 }
 
 function passFilter(it) {
+  if (S.dev && !devAccounts(it).has(S.dev)) return false;
   switch (S.filter) {
     case 'mine': return it.verifier && it.verifier.id === me();
     case 'unclaimed': return !it.verifier && it.status === 'pending';
@@ -162,6 +181,28 @@ function passFilter(it) {
     case 'flagged': return (it.flags || []).some((f) => f !== 'prev_listed') || !!it.dup_hint_id;
     default: return true;
   }
+}
+
+// 按研发筛选：提交人 + Bug 解决人，括号里是该研发还待验证的条数
+function devFilterHtml(d) {
+  const map = new Map();
+  d.items.forEach((it) => {
+    if (it.merged_into_id) return;
+    const names = {};
+    (it.devs || []).forEach((x) => { names[x.account] = x.name || x.account; });
+    if (it.kind === 'bug' && it.resolved_by) names[it.resolved_by] = names[it.resolved_by] || it.resolved_by_name || it.resolved_by;
+    Object.entries(names).forEach(([acc, name]) => {
+      const e = map.get(acc) || { name, pending: 0, total: 0 };
+      e.total += 1;
+      if (it.status === 'pending' || it.status === 'unresolved') e.pending += 1;
+      map.set(acc, e);
+    });
+  });
+  if (!map.size) return '';
+  if (S.dev && !map.has(S.dev)) S.dev = '';
+  const opts = [...map.entries()].sort((a, b) => b[1].pending - a[1].pending || a[1].name.localeCompare(b[1].name, 'zh'))
+    .map(([acc, e]) => `<option value="${escapeHtml(acc)}"${S.dev === acc ? ' selected' : ''}>${escapeHtml(e.name)}（${e.pending} 待验证 / ${e.total}）</option>`).join('');
+  return `<label class="bv-devpick"><span>研发</span><select data-dev-filter><option value="">全部研发</option>${opts}</select></label>`;
 }
 
 function logHtml(d, byId) {
@@ -215,6 +256,7 @@ function render({ keepScroll = true } = {}) {
       .sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || (a.line_no || 1e6) - (b.line_no || 1e6) || a.id - b.id);
     if (!all.length) return '';
     const shown = all.filter(passFilter);
+    if (!shown.length && (S.dev || S.filter !== 'all')) return '';   // 筛选时不显示空分区
     const b = s.by_kind?.[k] || { pending: 0, total: 0 };
     return `
       <section class="sd-sec bv-sec">
@@ -252,8 +294,11 @@ function render({ keepScroll = true } = {}) {
           <div class="bv-kstats">${kindStats}</div>
         </div>
       </section>
-      <div class="bv-filters" role="tablist">${FILTERS.map(([k, l]) => `<button type="button" role="tab" class="bv-filter${S.filter === k ? ' is-on' : ''}" data-filter="${k}" aria-selected="${S.filter === k}">${l}</button>`).join('')}</div>
-      ${sections}
+      <div class="bv-filterbar">
+        <div class="bv-filters" role="tablist">${FILTERS.map(([k, l]) => `<button type="button" role="tab" class="bv-filter${S.filter === k ? ' is-on' : ''}" data-filter="${k}" aria-selected="${S.filter === k}">${l}</button>`).join('')}</div>
+        ${devFilterHtml(d)}
+      </div>
+      ${sections || '<section class="sd-sec"><span class="sd-empty">当前筛选下没有条目</span></section>'}
       ${logHtml(d, byId)}` : empty}`,
     onClose: () => { S.minorId = 0; S.data = null; },
   });
@@ -266,6 +311,10 @@ function bind() {
   if (!dr || bound === dr.root) return;
   bound = dr.root;
   dr.root.addEventListener('click', onClick);
+  dr.root.addEventListener('change', (ev) => {
+    const sel = ev.target.closest('[data-dev-filter]');
+    if (sel) { S.dev = sel.value; render(); }
+  });
 }
 
 async function onClick(ev) {
@@ -382,6 +431,7 @@ async function load(minorId, { refresh = false, quiet = false, force = false } =
   S.minorId = minorId;
   if (first) {
     S.filter = 'all';
+    S.dev = '';
     openDrawer({ key: KEY, size: 'lg', head: '<h3 class="sd-title">待验证清单</h3>', body: '<div class="bv-loading"><span class="bv-spin"></span>正在读取清单与禅道状态…</div>' });
   }
   try {

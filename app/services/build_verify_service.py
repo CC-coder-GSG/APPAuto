@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import threading
 import time
@@ -37,6 +38,7 @@ from app.models.build_verify import BuildVerifyItem
 from app.models.enums import VersionType
 from app.models.user_zentao_binding import UserZentaoBinding
 from app.services.build_changelog_parser import LogEntry, parse_changelog, similarity, text_key
+from app.services.build_commit_service import commits_for_text, fetch_prepared, map_commits, prepare_fetch
 from app.services.sse_service import sse_publish
 from app.services.zentao_utils import normalize_version_name, parse_job_name_to_major_version_no
 from app.utils.time_utils import local_now, parse_external_datetime_to_local_naive
@@ -48,6 +50,10 @@ KIND_ORDER = {"focus": 0, "bug": 1, "task": 2, "note": 3}
 REFRESH_TTL_SECONDS = 60
 _REFRESHED_AT: dict[int, float] = {}
 _REFRESH_LOCK = threading.Lock()
+# 禅道账号 → 姓名（构建页自带的用户表，进程内复用；禅道 v2 用户列表要管理员权限）
+_ZT_NAMES: dict[str, str] = {}
+# 构建记录 id → 这个包包含的 SVN 提交（已完成的构建不会再变，读到一次就缓存）
+_COMMITS_CACHE: dict[int, list[dict]] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -249,6 +255,13 @@ class BuildVerifyService:
         entries = parse_changelog(record.change_log) if record else []
         warnings: list[str] = []
         client = self._zentao()
+        build_id = minor.zentao_build_id
+        minor_id, parent_id = minor.id, minor.parent_id
+        jenkins = self._prepare_commits(record, warnings)
+        record_id = record.id if record else None
+        started_at = record.build_started_at if record else None
+        # 下面是禅道构建页 / Jenkins / Bug 详情的网络请求（可能数秒）：先结束读事务、释放数据库连接
+        self.db.commit()
 
         cands: dict[str, _Cand] = {}
 
@@ -260,15 +273,13 @@ class BuildVerifyService:
 
         # 1) 禅道构建关联的 Bug
         build_read_ok = False
-        build_id = minor.zentao_build_id
         if client is None:
             warnings.append("没有可用的禅道账号绑定，只按更新日志生成")
         elif not build_id:
             warnings.append("小版本还没有对应的禅道构建，只按更新日志生成")
         else:
             try:
-                data = client.get(f"builds/{int(build_id)}/bugs", params={"limit": 500}) or {}
-                rows = data.get("bugs") if isinstance(data, dict) else data
+                rows = self._read_build_bugs(client, int(build_id))
                 for row in rows or []:
                     bid = _int(row.get("id")) if isinstance(row, dict) else None
                     if bid:
@@ -279,6 +290,10 @@ class BuildVerifyService:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("build verify: read build %s bugs failed: %s", build_id, exc)
                 warnings.append(f"读取禅道构建关联 Bug 失败：{exc}")
+
+        # 谁改的：Jenkins 构建记录里的 SVN 提交（读不到时保留上次的结果）
+        commits = self._fetch_commits(record_id, jenkins, warnings)
+        by_key, commit_texts = map_commits(commits) if commits is not None else ({}, [])
 
         # 2) 更新日志
         has_log_entries = any(e.kind == "entry" for e in entries)
@@ -297,6 +312,10 @@ class BuildVerifyService:
                     if not c.text:
                         c.text, c.line_no = text, e.line_no
                     for tid in e.task_ids:
+                        for cm in by_key.get(f"task:{tid}", []):  # 同一行的任务提交也算这个 Bug 的改动
+                            lst = by_key.setdefault(f"bug:{bid}", [])
+                            if all(x["rev"] != cm["rev"] for x in lst):
+                                lst.append(cm)
                         if f"t#{tid}" not in c.related:
                             c.related.append(f"t#{tid}")
                 continue
@@ -317,12 +336,13 @@ class BuildVerifyService:
             self._fetch_details(client, [c for c in cands.values() if c.kind in ("bug", "task") and c.zt is None])
 
         # 4) 写库
+        minor = self.db.get(Version, minor_id)
+        record = self.db.get(BuildRecord, record_id) if record_id else None
         existing = {
             it.item_key: it
             for it in self.db.query(BuildVerifyItem).filter(BuildVerifyItem.minor_version_id == minor.id).all()
         }
         prev_by_key, prev_by_text = self._previous_items(minor)
-        started_at = record.build_started_at if record else None
         now = local_now()
         created: list[BuildVerifyItem] = []
         for c in cands.values():
@@ -381,6 +401,11 @@ class BuildVerifyService:
                         item.verified_at = prev.verified_at
                         item.comment = prev.comment or "上一包已验证"
             _set_flags(item, flags)
+            if c.kind != "focus":
+                found = None
+                if commits is not None:
+                    found = commits_for_text(item.text, commit_texts) if c.kind == "note" else by_key.get(c.key, [])
+                self._apply_dev_info(item, found)
 
         self.db.flush()
         items = list(existing.values()) + created
@@ -400,6 +425,69 @@ class BuildVerifyService:
             self._notify(minor, record, items)
         sse_publish("build_verify_updated", {"minor_id": minor.id, "summary": summary}, channels=["global"])
         return result
+
+    @staticmethod
+    def _read_build_bugs(client, build_id: int) -> list[dict]:
+        """构建详情页：关联的 Bug + 用户表（账号 → 姓名）。客户端没有页面读取时退回 builds/{id}/bugs。"""
+        if not hasattr(client, "get_page"):
+            data = client.get(f"builds/{build_id}/bugs", params={"limit": 500}) or {}
+            return (data.get("bugs") if isinstance(data, dict) else data) or []
+        page = client.get_page(f"build-view-{build_id}.json") or {}
+        rows = page.get("bugs")
+        if not isinstance(rows, (dict, list)):
+            raise AppError("禅道构建页面未返回 Bug 列表", status_code=502)
+        rows = list(rows.values()) if isinstance(rows, dict) else rows
+        pager = page.get("pager") if isinstance(page.get("pager"), dict) else {}
+        if pager.get("recTotal") is not None and int(pager["recTotal"]) > len(rows):
+            raise AppError("禅道构建页面 Bug 列表不完整", status_code=502)
+        users = page.get("users")
+        if isinstance(users, dict):
+            _ZT_NAMES.update({str(k): str(v) for k, v in users.items() if k and v and str(k) != str(v)})
+        return rows
+
+    def _prepare_commits(self, record: BuildRecord | None, warnings: list[str]) -> dict | None:
+        """查库部分（凭据）先做；已缓存的包不再读 Jenkins。"""
+        if not record or not record.build_url or record.id in _COMMITS_CACHE:
+            return None
+        ctx, err = prepare_fetch(self.db, record.build_url)
+        if err:
+            warnings.append(err)
+        return ctx
+
+    @staticmethod
+    def _fetch_commits(record_id: int | None, ctx: dict | None, warnings: list[str]) -> list[dict] | None:
+        if record_id is not None and record_id in _COMMITS_CACHE:
+            return _COMMITS_CACHE[record_id]
+        if not ctx:
+            return None
+        commits, err = fetch_prepared(ctx)
+        if commits is None:
+            if err:
+                warnings.append(err)
+            return None
+        if len(_COMMITS_CACHE) > 500:
+            _COMMITS_CACHE.clear()
+        _COMMITS_CACHE[record_id] = commits
+        return commits
+
+    @staticmethod
+    def _apply_dev_info(item: BuildVerifyItem, commits: list[dict] | None) -> None:
+        """commits 为 None（这次没读到 Jenkins）时保留上次的提交人，只刷新姓名。"""
+        try:
+            info = json.loads(item.dev_info) if item.dev_info else {}
+        except ValueError:
+            info = {}
+        if commits is not None:
+            info["commits"] = [{k: c.get(k) for k in ("rev", "author", "name", "date")} for c in commits][:20]
+        accounts = {a for a in (item.zt_resolved_by, item.zt_opened_by, item.zt_assigned_to) if a}
+        accounts |= {c.get("author") for c in info.get("commits") or [] if c.get("author")}
+        names = dict(info.get("names") or {})
+        names.update({a: _ZT_NAMES[a] for a in accounts if a in _ZT_NAMES})
+        for c in info.get("commits") or []:
+            if c.get("author") and c.get("name") and c["author"] not in names:
+                names[c["author"]] = c["name"]
+        info["names"] = {a: n for a, n in names.items() if a in accounts}
+        item.dev_info = json.dumps(info, ensure_ascii=False) if (info.get("commits") or info["names"]) else None
 
     def _fetch_details(self, client, cands: list[_Cand]) -> None:
         if not cands:
@@ -895,7 +983,34 @@ class BuildVerifyService:
             "merged_into_id": it.merged_into_id, "dup_hint_id": it.dup_hint_id, "similarity": it.similarity,
             "merge_locked": bool(it.merge_locked), "prev_item_id": it.prev_item_id,
             "bug_tracking_id": it.bug_tracking_id, "zentao_url": None,
+            **_dev_view(it),
         }
+
+
+def _dev_view(it: BuildVerifyItem) -> dict:
+    """研发展示：devs（按提交人聚合的版本号）+ 解决人 / 提单人 / 指派人的姓名。"""
+    try:
+        info = json.loads(it.dev_info) if it.dev_info else {}
+    except ValueError:
+        info = {}
+    names = info.get("names") or {}
+    devs: dict[str, dict] = {}
+    for c in info.get("commits") or []:
+        acc = c.get("author") or ""
+        d = devs.setdefault(acc, {"account": acc, "name": names.get(acc) or c.get("name") or acc, "revs": [], "last": None})
+        d["revs"].append(c.get("rev"))
+        if c.get("date") and (d["last"] is None or c["date"] > d["last"]):
+            d["last"] = c["date"]
+
+    def name(account):
+        return (names.get(account) or account) if account else None
+
+    return {
+        "devs": list(devs.values()),
+        "resolved_by_name": name(it.zt_resolved_by),
+        "opened_by_name": name(it.zt_opened_by),
+        "assigned_to_name": name(it.zt_assigned_to),
+    }
 
 
 def _iso(value: datetime | None) -> str | None:
