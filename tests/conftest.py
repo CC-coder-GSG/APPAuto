@@ -20,6 +20,19 @@ def _clear_stage5_sync_cache():
     svc._sync_cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def _clear_zentao_session_caches():
+    """共享的禅道网页会话、「Token 读页面不可用」标记都是进程级缓存，测试之间不能串。"""
+    import app.services.zentao_client_service as zcs
+    import app.services.zentao_web_session as zws
+
+    zws._FILE_SESSIONS.clear()
+    zcs._TOKEN_PAGE_DENIED.clear()
+    yield
+    zws._FILE_SESSIONS.clear()
+    zcs._TOKEN_PAGE_DENIED.clear()
+
+
 @pytest.fixture()
 def db_session():
     postgres_url = os.environ.get('APP_TEST_DATABASE_URL')

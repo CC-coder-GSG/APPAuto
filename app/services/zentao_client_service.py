@@ -26,6 +26,40 @@ from app.services.zentao_v2_protocol import (
 logger = logging.getLogger(__name__)
 
 _DEFAULT_TIMEOUT = 15.0
+
+# ── 连接复用（2026-11-30）────────────────────────────────────────────────────
+# 原先每次 v2 请求都 httpx.get/post 新建 TCP 连接（实测多 0.25~0.6s）。改为进程级连接池长连接。
+# 测试会 monkeypatch httpx.get/post/put/delete：被替换时照旧调用替换函数。
+_HTTPX_ORIGINAL = {m: getattr(httpx, m) for m in ('get', 'post', 'put', 'delete')}
+_POOL = httpx.Client(
+    timeout=_DEFAULT_TIMEOUT,
+    follow_redirects=False,
+    limits=httpx.Limits(max_connections=64, max_keepalive_connections=32, keepalive_expiry=30.0),
+)
+
+
+def _http(method: str, url: str, **kwargs) -> httpx.Response:
+    fn = getattr(httpx, method)
+    if fn is not _HTTPX_ORIGINAL[method]:
+        return fn(url, **kwargs)
+    return _POOL.request(method.upper(), url, **kwargs)
+
+
+# 禅道 IPD 5.6 的页面 JSON 不认 Token（一律 302 到登录页，实测每次白等约 0.9s）。
+# 某站点 Token 读页面失败过一次后，30 分钟内直接走同账号网页会话。
+_TOKEN_PAGE_DENIED_TTL = 1800.0
+_TOKEN_PAGE_DENIED: dict[str, float] = {}
+
+
+def _token_pages_denied(base_url: str) -> bool:
+    import time
+    until = _TOKEN_PAGE_DENIED.get(base_url)
+    return bool(until and until > time.monotonic())
+
+
+def _mark_token_pages_denied(base_url: str) -> None:
+    import time
+    _TOKEN_PAGE_DENIED[base_url] = time.monotonic() + _TOKEN_PAGE_DENIED_TTL
 # Bug 预览：v2 详情与页面 JSON（含流转记录）并行拉取用的小线程池（只读请求）
 _BUG_PAGE_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="zentao-bug-page")
 
@@ -139,7 +173,7 @@ class ZentaoClient:
         elif method in {"post", "put"}:
             kwargs["json"] = body or {}
         try:
-            resp = getattr(httpx, method)(f"{self._api_base}/{path}", **kwargs)
+            resp = _http(method, f"{self._api_base}/{path}", **kwargs)
         except Exception as exc:
             raise ZentaoAPIError(0, "禅道请求未取得响应，请核实操作结果", outcome_unknown=method != "get") from exc
         if method == "get" and resp.status_code == 404:
@@ -328,12 +362,16 @@ class ZentaoClient:
     def get_page(self, path: str, params: dict | None = None) -> dict | None:
         """Keep working Token page reads; use the same user's Cookie on gaps."""
         path = relative_path(path, page=True)
-        result = self._get_page_with_token(path, params)
-        if (isinstance(result, dict) and result
-                and result.get('status') != 'fail' and result.get('result') != 'fail'
-                and not result.get('loginExpired') and not result.get('denyType')
-                and result.get('title') != '用户登录'):
-            return result
+        if self.web_login is None or not _token_pages_denied(self.base_url):
+            result = self._get_page_with_token(path, params)
+            if (isinstance(result, dict) and result
+                    and result.get('status') != 'fail' and result.get('result') != 'fail'
+                    and not result.get('loginExpired') and not result.get('denyType')
+                    and result.get('title') != '用户登录'):
+                return result
+            if self.web_login is not None and (
+                    result is None or result.get('loginExpired') or result.get('title') == '用户登录'):
+                _mark_token_pages_denied(self.base_url)
         if self.web_login is not None:
             from app.services.zentao_web_session import request_page_via_web
             try:
@@ -354,7 +392,7 @@ class ZentaoClient:
             "Accept": "application/json",
         }
         try:
-            resp = httpx.get(url, params=params, headers=headers, timeout=_DEFAULT_TIMEOUT, follow_redirects=False)
+            resp = _http('get', url, params=params, headers=headers, timeout=_DEFAULT_TIMEOUT, follow_redirects=False)
             if resp.status_code in (401, 403, 404):
                 return None
             if resp.status_code != 200:
@@ -394,7 +432,7 @@ class ZentaoClient:
             "Accept": "application/json, text/html;q=0.8, */*;q=0.5",
         }
         try:
-            resp = httpx.post(url, data=(data or {}), headers=headers, timeout=_DEFAULT_TIMEOUT, follow_redirects=False)
+            resp = _http('post', url, data=(data or {}), headers=headers, timeout=_DEFAULT_TIMEOUT, follow_redirects=False)
             if resp.status_code not in (200, 201):
                 raise ZentaoAPIError(resp.status_code, "禅道表单请求失败", outcome_unknown=resp.status_code >= 500)
             text = (resp.text or "").strip()
@@ -426,7 +464,7 @@ class ZentaoClient:
             "Accept": "text/html,application/json;q=0.9,*/*;q=0.8",
         }
         try:
-            resp = httpx.get(url, params=params, headers=headers, timeout=_DEFAULT_TIMEOUT, follow_redirects=False)
+            resp = _http('get', url, params=params, headers=headers, timeout=_DEFAULT_TIMEOUT, follow_redirects=False)
             if resp.status_code != 200:
                 return None
             return resp.text or ""
@@ -443,7 +481,7 @@ class ZentaoClient:
             from app.services.zentao_web_session import fetch_file_via_web
             return fetch_file_via_web(self.web_login, file_id)
         try:
-            resp = httpx.get(f"{self.base_url}/{path}", headers={"Token": self.token},
+            resp = _http('get', f"{self.base_url}/{path}", headers={"Token": self.token},
                              timeout=_DEFAULT_TIMEOUT, follow_redirects=False)
         except Exception as exc:
             raise ZentaoAPIError(0, "禅道附件获取失败") from exc
@@ -911,7 +949,7 @@ class ZentaoClient:
                      object_type: str = 'bug', object_id: int = 0) -> dict:
         safe_name = self._ensure_filename_extension(filename, content_type)
         try:
-            resp = httpx.post(f'{self._api_base}/files', headers={'Token': self.token},
+            resp = _http('post', f'{self._api_base}/files', headers={'Token': self.token},
                               files={'file': (safe_name, file_bytes, content_type)},
                               data={'objectType': object_type, 'objectID': str(object_id)},
                               timeout=30.0, follow_redirects=False)

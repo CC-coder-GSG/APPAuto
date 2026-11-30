@@ -57,17 +57,17 @@ class RequirementChangeService:
         from app.services.zentao_system_client import get_system_zentao_client
         from app.services.zentao_task_mirror_service import ZentaoTaskMirrorService
         client = get_system_zentao_client(self.db) if rows else None
+        remote = self._fetch_remote_tasks(client, [row.task_id for row in rows]) if client else {}
         tasks = []
         for row in rows:
             # Refresh acknowledgement versions without making any task lifecycle change.
             page = None
-            if client:
+            live, fetched_page = remote.get(row.task_id, (None, None))
+            if live is not None:
                 try:
-                    live = client.get_task(row.task_id)
                     self.validate_task(live, req, row.task_id)
                     ZentaoTaskMirrorService(self.db)._apply_task_data(row, live)
-                    if hasattr(client, 'get_page'):
-                        page = client.get_page(f'task-view-{row.task_id}.json')
+                    page = fetched_page
                 except Exception:
                     pass  # Cached suggestions are advisory; dispatch always validates live state.
             existing = next((r for r in receipts if r.source_task_id == row.task_id
@@ -109,6 +109,30 @@ class RequirementChangeService:
                 'can_manage': self.can_manage(user), 'tasks': tasks,
                 'owners': [{'id': u.id, 'name': u.shown_name} for u in users if u.zentao_account.strip()],
                 'rounds': self.summaries([req.id]).get(req.id, [])}
+
+    @staticmethod
+    def _fetch_remote_tasks(client, task_ids):
+        """并行读取任务详情 + 任务页（含指派历史）。原先逐个任务串行两次请求。只读，失败的项留空。"""
+        from concurrent.futures import ThreadPoolExecutor
+
+        def fetch(task_id):
+            try:
+                live = client.get_task(task_id)
+            except Exception:
+                return task_id, (None, None)
+            page = None
+            if hasattr(client, 'get_page'):
+                try:
+                    page = client.get_page(f'task-view-{task_id}.json')
+                except Exception:
+                    page = None
+            return task_id, (live, page)
+
+        ids = list(dict.fromkeys(task_ids))
+        if len(ids) <= 1:
+            return dict(fetch(t) for t in ids)
+        with ThreadPoolExecutor(max_workers=min(6, len(ids)), thread_name_prefix='zentao-change-preview') as pool:
+            return dict(pool.map(fetch, ids))
 
     @staticmethod
     def previous_assignee(page):

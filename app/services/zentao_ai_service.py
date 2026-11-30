@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 import re
 import uuid
 from typing import Any
@@ -169,31 +170,39 @@ def prepare_batch(
     if client is None:
         raise ZentaoAIServiceError(400, "当前用户未配置可用的禅道绑定")
 
-    detailed: list[dict] = []
-    retry_after_401 = False
-    for s in story_rows:
+    # 需求详情并行拉取（原先逐条串行，每条约 0.7~1.4s）；保持原顺序；401 时刷新一次 Token 再补拉。
+    sids: list[int] = []
+    for row in story_rows:
         try:
-            sid = int(s.get("id"))
+            sids.append(int(row.get("id")))
         except (TypeError, ValueError):
             continue
-        try:
-            raw = client.get_story(sid)
-        except ZentaoAPIError as exc:
-            if exc.status_code == 401 and not retry_after_401:
-                invalidate_token(user_id, db)
-                client = _get_client(user_id, db)
-                if client is None:
-                    raise ZentaoAIServiceError(400, "禅道 token 刷新失败")
-                retry_after_401 = True
-                try:
-                    raw = client.get_story(sid)
-                except ZentaoAPIError as exc2:
-                    logger.warning("prepare_batch.get_story story=%s err=%s", sid, exc2)
-                    continue
-            else:
-                logger.warning("prepare_batch.get_story story=%s err=%s", sid, exc)
-                continue
-        if isinstance(raw, dict):
+
+    def _fetch_all(cl: ZentaoClient, ids: list[int]) -> dict[int, object]:
+        def one(sid: int):
+            try:
+                return sid, cl.get_story(sid)
+            except ZentaoAPIError as exc:
+                return sid, exc
+        if len(ids) <= 1:
+            return dict(one(i) for i in ids)
+        with ThreadPoolExecutor(max_workers=min(6, len(ids)), thread_name_prefix="zentao-ai-story") as pool:
+            return dict(pool.map(one, ids))
+
+    results = _fetch_all(client, sids)
+    unauthorized = [sid for sid, r in results.items() if isinstance(r, ZentaoAPIError) and r.status_code == 401]
+    if unauthorized:
+        invalidate_token(user_id, db)
+        client = _get_client(user_id, db)
+        if client is None:
+            raise ZentaoAIServiceError(400, "禅道 token 刷新失败")
+        results.update(_fetch_all(client, unauthorized))
+    detailed: list[dict] = []
+    for sid in sids:
+        raw = results.get(sid)
+        if isinstance(raw, ZentaoAPIError):
+            logger.warning("prepare_batch.get_story story=%s err=%s", sid, raw)
+        elif isinstance(raw, dict):
             detailed.append(_normalize_story_detail(raw))
 
     if not detailed:

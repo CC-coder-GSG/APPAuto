@@ -59,6 +59,35 @@ class ZentaoWebSessionError(Exception):
         self.outcome_unknown = outcome_unknown
 
 
+class _SessionExpired(ZentaoWebSessionError):
+    """缓存的网页会话已失效（被重定向到登录页 / 返回 load=login）。该请求禅道未执行。"""
+
+
+# 每个线程记录本次流程里已经正常应答的请求数：只有一个都没应答时才允许重新登录重试，
+# 保证写操作绝不会因为换会话被重复提交。
+_LOCAL = threading.local()
+_LOGIN_MARK = re.compile(r'"load"\s*:\s*"login"|loginExpired\\?"\s*:\s*true')
+
+
+def _expiry_hook(state: dict):
+    def on_response(response):
+        if not state.get("ready"):
+            return  # 登录过程本身会访问登录页
+        location = response.headers.get("location", "")
+        path = response.url.path
+        expired = ((response.is_redirect and "user-login" in location)
+                   or path.endswith("/user-login.html") or "/user-login-" in path)
+        if not expired and response.status_code == 200:
+            ctype = response.headers.get("content-type", "").lower()
+            if not ctype or "html" in ctype or "json" in ctype:
+                response.read()
+                expired = bool(_LOGIN_MARK.search(response.content[:400].decode("utf-8", "ignore")))
+        if expired:
+            raise _SessionExpired("禅道网页会话已失效")
+        _LOCAL.answered = getattr(_LOCAL, "answered", 0) + 1
+    return on_response
+
+
 def _md5(text: str) -> str:
     return hashlib.md5(text.encode()).hexdigest()
 
@@ -75,6 +104,8 @@ def _form(fields: dict[str, str]) -> dict:
 def _guarded_form_post(client, url: str, **kwargs):
     try:
         response = client.post(url, **kwargs)
+    except _SessionExpired:
+        raise  # 未执行，交给 _with_session 换会话重试
     except Exception as exc:
         raise ZentaoWebSessionError("禅道表单请求结果不明，请刷新核实，停止重复提交", outcome_unknown=True) from exc
     if response.status_code != 200:
@@ -126,13 +157,7 @@ def _task_action_via_web(login: ZentaoWebLogin, task_id: int, *, action: str, st
     """网页会话提交任务动作表单（pause/cancel 协议一致：隐藏字段 status 必填）。"""
     base = login.base_url.rstrip("/")
     zh = {"pause": "暂停", "cancel": "取消"}.get(action, action)
-    with httpx.Client(
-        timeout=_TIMEOUT,
-        follow_redirects=True,
-        headers={"User-Agent": _BROWSER_UA, "Referer": f"{base}/"},
-        event_hooks={"request": [_same_site_request(base)]},
-    ) as client:
-        _login(client, login)
+    def run(client):
         resp = _guarded_form_post(client,
             f"{base}/task-{action}-{task_id}.html",
             # status 是动作弹窗的隐藏字段，缺了服务端只当作渲染表单页，不执行动作
@@ -146,11 +171,9 @@ def _task_action_via_web(login: ZentaoWebLogin, task_id: int, *, action: str, st
         if not (isinstance(payload, dict) and payload.get("result") == "success"):
             raise ZentaoWebSessionError(f"禅道{zh}未确认成功：{_fail_reason(payload)}",
                                        outcome_unknown=not isinstance(payload, dict) or payload.get('result') != 'fail')
-        try:
-            client.get(f"{base}/user-logout.html")
-        except Exception:
-            pass
         return payload
+
+    return _with_session(login, run)
 
 
 def pause_task_via_web(login: ZentaoWebLogin, task_id: int, *, comment: str | None = None) -> dict:
@@ -202,13 +225,7 @@ def _task_form_action_via_web(
 ) -> dict:
     """通用任务动作表单提交：GET 表单页收集默认值 → 覆盖业务字段 → POST。"""
     base = login.base_url.rstrip("/")
-    with httpx.Client(
-        timeout=_TIMEOUT,
-        follow_redirects=True,
-        headers={"User-Agent": _BROWSER_UA, "Referer": f"{base}/"},
-        event_hooks={"request": [_same_site_request(base)]},
-    ) as client:
-        _login(client, login)
+    def run(client):
         page = client.get(f"{base}/task-{action}-{task_id}.html")
         if "denyPage" in (page.text or "") or "访问受限" in (page.text or ""):
             raise ZentaoWebSessionError(f"禅道{zh}表单页访问受限（账号 {login.account}）")
@@ -230,11 +247,9 @@ def _task_form_action_via_web(
         if not (isinstance(payload, dict) and payload.get("result") == "success"):
             raise ZentaoWebSessionError(f"禅道{zh}未确认成功：{_fail_reason(payload)}",
                                        outcome_unknown=not isinstance(payload, dict) or payload.get('result') != 'fail')
-        try:
-            client.get(f"{base}/user-logout.html")
-        except Exception:  # noqa: BLE001
-            pass
         return payload
+
+    return _with_session(login, run)
 
 
 def start_task_via_web(
@@ -294,17 +309,19 @@ def close_task_via_web(login: ZentaoWebLogin, task_id: int, *, comment: str | No
 
 def _open_web_session(login: ZentaoWebLogin) -> httpx.Client:
     """打开已登录的网页会话（调用方负责 close；登出失败不致命）。"""
+    state = {"ready": False}
     client = httpx.Client(
         timeout=_TIMEOUT,
         follow_redirects=True,
         headers={"User-Agent": _BROWSER_UA, "Referer": f"{login.base_url.rstrip('/')}/"},
-        event_hooks={"request": [_same_site_request(login.base_url)]},
+        event_hooks={"request": [_same_site_request(login.base_url)], "response": [_expiry_hook(state)]},
     )
     try:
         _login(client, login)
     except Exception:
         client.close()
         raise
+    state["ready"] = True
     return client
 
 
@@ -322,12 +339,12 @@ def _same_site_request(base: str):
 
 
 def request_page_via_web(login: ZentaoWebLogin, path: str, *, params=None, data=None):
-    """One authenticated page request. An uncertain write is never replayed here."""
+    """One authenticated page request on the shared session. An uncertain write is never replayed."""
     path = relative_path(path, page=True)
     base = login.base_url
-    client = _open_web_session(login)
     writing = data is not None
-    try:
+
+    def run(client):
         try:
             if writing:
                 fields = {}
@@ -341,6 +358,8 @@ def request_page_via_web(login: ZentaoWebLogin, path: str, *, params=None, data=
                                        headers={"X-Requested-With": "XMLHttpRequest"})
             else:
                 response = client.get(f"{base}/{path}", params=params)
+        except _SessionExpired:
+            raise  # 禅道未执行：_with_session 换会话重试一次
         except Exception as exc:
             raise ZentaoAPIError(0, "禅道页面请求结果待核实", outcome_unknown=writing) from exc
         if response.status_code != 200:
@@ -368,17 +387,24 @@ def request_page_via_web(login: ZentaoWebLogin, path: str, *, params=None, data=
             except Exception as exc:
                 raise ZentaoAPIError(502, "禅道页面 data 无效") from exc
         return nested if isinstance(nested, dict) else payload
-    finally:
-        _logout_quietly(client, base)
-        client.close()
+
+    try:
+        return _with_session(login, run)
+    except ZentaoAPIError:
+        raise
+    except ZentaoWebSessionError as exc:
+        raise ZentaoAPIError(401, str(exc), outcome_unknown=writing and exc.outcome_unknown) from exc
 
 
 # 预览里的附件图片会一次并发请求多张。原先每张图都"登录 → 取文件 → 登出"，
 # N 张图 = N 次网页登录（禅道登录很慢）。附件读取是只读 GET，这里按
 # (站点, 账号) 缓存已登录会话一小段时间：并发请求排队等同一次登录，之后并行取图。
 # 会话过期/被踢时取到的是登录页（HTML），丢弃缓存重新登录后重试一次。
-_FILE_SESSION_TTL = 120.0
-_FILE_SESSIONS: dict[tuple[str, str], tuple[httpx.Client, float]] = {}
+# 2026-11-30：任务动作 / 工时 / 需求变更 / 页面读写都改用这里的共享会话，不再每次「登录 2s + 登出 0.7s」。
+# 空闲 10 分钟或存活 30 分钟后换新；失效由响应钩子识别（_SessionExpired）。
+_FILE_SESSION_TTL = 600.0
+_SESSION_MAX_AGE = 1800.0
+_FILE_SESSIONS: dict[tuple[str, str], tuple[httpx.Client, float, float]] = {}
 _FILE_SESSION_LOCKS: dict[tuple[str, str], threading.Lock] = {}
 _FILE_SESSION_LOCKS_GUARD = threading.Lock()
 
@@ -388,7 +414,7 @@ def _retire_file_session(client: httpx.Client, base: str) -> None:
     def _close():
         _logout_quietly(client, base)
         client.close()
-    timer = threading.Timer(30.0, _close)
+    timer = threading.Timer(60.0, _close)  # 工时写入最长等 45s
     timer.daemon = True
     timer.start()
 
@@ -400,14 +426,36 @@ def _file_session(login: ZentaoWebLogin, *, stale: httpx.Client | None = None) -
     with lock:
         entry = _FILE_SESSIONS.get(key)
         now = time.monotonic()
-        if entry and entry[0] is not stale and entry[1] > now:
+        if entry and entry[0] is not stale and entry[1] > now and entry[2] > now:
+            _FILE_SESSIONS[key] = (entry[0], now + _FILE_SESSION_TTL, entry[2])  # 滑动续期
             return entry[0]
         if entry:
             _FILE_SESSIONS.pop(key, None)
             _retire_file_session(entry[0], login.base_url)
         client = _open_web_session(login)
-        _FILE_SESSIONS[key] = (client, now + _FILE_SESSION_TTL)
+        _FILE_SESSIONS[key] = (client, now + _FILE_SESSION_TTL, now + _SESSION_MAX_AGE)
         return client
+
+
+def _with_session(login: ZentaoWebLogin, fn):
+    """在按账号共享的已登录会话里执行 fn(client)。
+
+    会话失效（_SessionExpired）且本流程还没有任何请求被禅道正常应答时，换新会话重试一次；
+    否则（中途失效，之前的请求可能是写）不重试，报结果待核实。
+    """
+    stale = None
+    for attempt in range(2):
+        client = _file_session(login, stale=stale)
+        _LOCAL.answered = 0
+        try:
+            return fn(client)
+        except _SessionExpired as exc:
+            answered = getattr(_LOCAL, "answered", 0)
+            if attempt or answered:
+                raise ZentaoWebSessionError("禅道网页会话中途失效，操作结果待核实，请刷新后查看",
+                                            outcome_unknown=bool(answered)) from exc
+            stale = client
+    raise ZentaoWebSessionError("禅道网页会话不可用")
 
 
 def fetch_file_via_web(login: ZentaoWebLogin, file_id: int):
@@ -481,8 +529,7 @@ def _check_single_story_change_task(task: dict) -> None:
 def get_task_story_change_via_web(login: ZentaoWebLogin, task_id: int) -> dict:
     """Read the task and versioned story in the caller's web session. No writes."""
     base = login.base_url.rstrip("/")
-    client = _open_web_session(login)
-    try:
+    def run(client):
         task = _read_story_change_page(client, base, f"task-view-{task_id}.json").get("task")
         if not isinstance(task, dict) or str(task.get("id")) != str(task_id):
             raise ZentaoStoryChangeError("禅道任务不存在或无权访问", 404)
@@ -509,9 +556,7 @@ def get_task_story_change_via_web(login: ZentaoWebLogin, task_id: int) -> dict:
         return {"task": task, "story": story, "previous_story": previous, "previous_error": previous_error,
                 "can_confirm": _story_change_account(task) == login.account.strip().lower(),
                 "story_version": version, "latest_story_version": latest}
-    finally:
-        _logout_quietly(client, base)
-        client.close()
+    return _with_session(login, run)
 
 
 def confirm_task_story_change_via_web(
@@ -526,8 +571,7 @@ def confirm_task_story_change_via_web(
     from app.services.zentao_task_status import task_story_change_pending
 
     base = login.base_url.rstrip("/")
-    client = _open_web_session(login)
-    try:
+    def run(client):
         task = _read_story_change_page(client, base, f"task-view-{task_id}.json").get("task")
         if not isinstance(task, dict) or str(task.get("id")) != str(task_id):
             raise ZentaoStoryChangeError("禅道任务不存在或无权访问", 404)
@@ -563,9 +607,7 @@ def confirm_task_story_change_via_web(
                 "version_changed_during_confirm": confirmed_version != expected_latest_story_version
                 or int(fresh.get("latestStoryVersion") or 0) != expected_latest_story_version
                 or task_story_change_pending(fresh) is not False}
-    finally:
-        _logout_quietly(client, base)
-        client.close()
+    return _with_session(login, run)
 
 
 def _parse_page_data(text: str) -> dict:
@@ -682,12 +724,9 @@ def _post_effort_and_reconcile(client, base, task_id, path, fields, matches, act
 def list_task_efforts_via_web(login: ZentaoWebLogin, task_id: int) -> list[dict]:
     """查看任务的工时记录列表。失败抛 ZentaoWebSessionError。"""
     base = login.base_url.rstrip("/")
-    client = _open_web_session(login)
-    try:
+    def run(client):
         return _fetch_efforts(client, base, task_id)
-    finally:
-        _logout_quietly(client, base)
-        client.close()
+    return _with_session(login, run)
 
 
 def record_task_efforts_via_web(login: ZentaoWebLogin, task_id: int, rows: list[dict]) -> list[dict]:
@@ -702,8 +741,7 @@ def record_task_efforts_via_web(login: ZentaoWebLogin, task_id: int, rows: list[
     if not rows:
         return []
     base = login.base_url.rstrip("/")
-    client = _open_web_session(login)
-    try:
+    def run(client):
         before = _fetch_efforts(client, base, task_id)
         fields: dict[str, str] = {}
         for i, r in enumerate(rows, start=1):
@@ -726,9 +764,7 @@ def record_task_efforts_via_web(login: ZentaoWebLogin, task_id: int, rows: list[
             client, base, task_id, f'effort-createForObject-task-{task_id}.html',
             fields, matches, '新增工时',
         )
-    finally:
-        _logout_quietly(client, base)
-        client.close()
+    return _with_session(login, run)
 
 
 def edit_task_effort_via_web(
@@ -746,8 +782,7 @@ def edit_task_effort_via_web(
     回读校验日期与消耗确实变化，未生效抛 ZentaoWebSessionError。
     返回编辑后的完整记录列表。"""
     base = login.base_url.rstrip("/")
-    client = _open_web_session(login)
-    try:
+    def run(client):
         before = _fetch_efforts(client, base, task_id)
         if not any(row['id'] == int(effort_id) for row in before):
             raise ZentaoWebSessionError('工时记录不属于当前任务或已被删除')
@@ -768,9 +803,7 @@ def edit_task_effort_via_web(
         return _post_effort_and_reconcile(
             client, base, task_id, f'effort-edit-{effort_id}.html', fields, matches, '修改工时',
         )
-    finally:
-        _logout_quietly(client, base)
-        client.close()
+    return _with_session(login, run)
 
 
 def delete_task_effort_via_web(
@@ -785,8 +818,7 @@ def delete_task_effort_via_web(
     调用方绝不能把它当作删除成功。
     """
     base = login.base_url.rstrip("/")
-    client = _open_web_session(login)
-    try:
+    def run(client):
         before = _fetch_efforts(client, base, task_id)
         if not any(r["id"] == int(effort_id) for r in before):
             return before
@@ -825,9 +857,7 @@ def delete_task_effort_via_web(
         raise ZentaoWebSessionError(
             f"禅道删除工时未确认，记录 #{effort_id} 回读后仍存在，请刷新核实", outcome_unknown=uncertain,
         )
-    finally:
-        _logout_quietly(client, base)
-        client.close()
+    return _with_session(login, run)
 
 
 __all__ = [
