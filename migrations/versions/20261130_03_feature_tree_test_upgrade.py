@@ -7,6 +7,8 @@ down_revision = '20261130_02'
 branch_labels = None
 depends_on = None
 
+_FK = dict(deferrable=True, initially='IMMEDIATE')
+
 
 def upgrade():
     op.add_column('feature_tree_nodes', sa.Column('deleted_at', sa.DateTime(), nullable=True))
@@ -19,7 +21,7 @@ def upgrade():
     op.create_table(
         'feature_tree_assignments',
         sa.Column('id', sa.Integer(), primary_key=True),
-        sa.Column('node_id', sa.Integer(), sa.ForeignKey('feature_tree_nodes.id', ondelete='CASCADE'), nullable=False),
+        sa.Column('node_id', sa.Integer(), sa.ForeignKey('feature_tree_nodes.id', ondelete='CASCADE', **_FK), nullable=False),
         sa.Column('version_id', sa.Integer(), nullable=False),
         sa.Column('user_id', sa.Integer(), nullable=False),
         sa.Column('assigned_by', sa.Integer(), nullable=True),
@@ -32,7 +34,7 @@ def upgrade():
     op.create_table(
         'feature_tree_bug_links',
         sa.Column('id', sa.Integer(), primary_key=True),
-        sa.Column('node_id', sa.Integer(), sa.ForeignKey('feature_tree_nodes.id', ondelete='CASCADE'), nullable=False),
+        sa.Column('node_id', sa.Integer(), sa.ForeignKey('feature_tree_nodes.id', ondelete='CASCADE', **_FK), nullable=False),
         sa.Column('version_id', sa.Integer(), nullable=False),
         sa.Column('zentao_bug_id', sa.Integer(), nullable=False),
         sa.Column('created_by', sa.Integer(), nullable=True),
