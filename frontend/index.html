@@ -5,13 +5,13 @@
   <title>测量软件测试平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
-  <link rel="stylesheet" href="/static/css/weave.css?v=20261130-bv-4">
+  <link rel="stylesheet" href="/static/css/weave.css?v=20261130-ft-1">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261130-zm-1"></script>
+  <script type="module" src="/static/js/app.js?v=20261130-ft-1"></script>
   <script src="/static/js/weave-motion.js?v=20261127-rpt-1" defer></script>
   <script src="/static/js/shell.js?v=20261127-rpt-1" defer></script>
   <script>
@@ -218,28 +218,49 @@
   </div>
 
   <section id="tab-feature-tree" class="hidden card ftree-section">
-    <div class="ftree-topbar">
-      <button class="ftree-back" onclick="window.OmniQAFeatureTreeTab?.close()" title="返回">← 返回</button>
+    <!-- 功能图谱 / 全量测试树状图（2026-11-30 v2：搜索、回收站、修改记录、进度面板；逻辑 js/tabs/feature-tree.js，样式 weave.css R31） -->
+    <header class="ftree-topbar">
+      <button type="button" class="ftree-back" onclick="window.OmniQAFeatureTreeTab?.close()" title="返回">
+        <svg class="ui-ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>返回
+      </button>
       <div class="ftree-title">
-        <span class="ftree-title-icon">🌳</span>
+        <span class="ftree-title-ic" aria-hidden="true"><svg class="ui-ic"><use href="#i-tree"/></svg></span>
         <span id="ftreeTitleText">功能图谱</span>
         <span id="ftreeModeBadge" class="ftree-mode-badge"></span>
       </div>
-      <div class="ftree-toolbar">
-        <span id="ftreeLegend" class="ftree-legend"></span>
-        <button class="secondary" onclick="window.OmniQAFeatureTreeTab?.collapseAll()" title="只保留前两层，其余分支收起（大图更流畅）">▾ 收起分支</button>
-        <button class="secondary" onclick="window.OmniQAFeatureTreeTab?.expandAll()" title="展开全部分支">▸ 全部展开</button>
-        <button class="secondary" onclick="window.OmniQAFeatureTreeTab?.fit()" title="重置视图">⤢ 居中</button>
-        <button class="secondary" onclick="window.OmniQAFeatureTreeTab?.reload()" title="刷新">🔄 刷新</button>
+      <div class="ftree-search">
+        <svg class="ui-ic" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="ftreeSearch" type="search" placeholder="搜索功能分支" autocomplete="off" aria-label="搜索功能分支">
+        <kbd>/</kbd>
+        <div id="ftreeSearchPop" class="ftree-search-pop" hidden></div>
       </div>
-    </div>
-    <div id="ftreeCanvas" class="ftree-canvas"></div>
-    <div id="ftreeHint" class="ftree-hint">点击节点可添加分支 / 重命名 / 备注 / 关联用例 / 折叠。📝 备注，🧪 关联用例（悬停查看，可预览 / 跳转 / 删除），▸ 已折叠，彩色圆点为测试标记。</div>
+      <div class="ftree-toolbar">
+        <div class="ftree-tools" role="group" aria-label="视图">
+          <button type="button" class="ftree-tool" onclick="window.OmniQAFeatureTreeTab?.collapseAll()" title="只保留前三层，其余分支收起（大图更流畅）"><svg class="ui-ic"><use href="#i-minimize"/></svg><span>收起</span></button>
+          <button type="button" class="ftree-tool" onclick="window.OmniQAFeatureTreeTab?.expandAll()" title="展开全部分支"><svg class="ui-ic"><use href="#i-layers"/></svg><span>展开</span></button>
+          <button type="button" class="ftree-tool" onclick="window.OmniQAFeatureTreeTab?.fit()" title="回到全图视角"><svg class="ui-ic"><use href="#i-compass"/></svg><span>居中</span></button>
+          <button type="button" class="ftree-tool" onclick="window.OmniQAFeatureTreeTab?.reload()" title="刷新"><svg class="ui-ic"><use href="#i-refresh"/></svg><span>刷新</span></button>
+        </div>
+        <div class="ftree-tools" role="group" aria-label="记录">
+          <button type="button" class="ftree-tool" onclick="window.OmniQAFeatureTreeTab?.openLogs()" title="图谱的修改记录"><svg class="ui-ic"><use href="#i-clock"/></svg><span>修改记录</span></button>
+          <button type="button" class="ftree-tool" onclick="window.OmniQAFeatureTreeTab?.openTrash()" title="删除的分支可在这里恢复"><svg class="ui-ic"><use href="#i-trash"/></svg><span>回收站</span><b id="ftreeTrashCount" class="ftree-tool-count" hidden></b></button>
+        </div>
+        <button type="button" id="ftreePanelToggle" class="ftree-tool ftree-panel-toggle" onclick="window.OmniQAFeatureTreeTab?.togglePanel()" title="显示 / 隐藏测试进度面板" aria-pressed="true"><svg class="ui-ic"><use href="#i-sidebar"/></svg><span>进度</span></button>
+      </div>
+    </header>
 
-    <!-- 复制节点选择态横幅 -->
-    <div id="ftreeCopyBanner" class="ftree-copy-banner hidden">
-      <span class="ftree-copy-banner-text"></span>
-      <button class="ftree-copy-banner-cancel" onclick="window.OmniQAFeatureTreeTab?.cancelCopy()">取消复制（Esc）</button>
+    <div class="ftree-body">
+      <div class="ftree-stage">
+        <div id="ftreeCanvas" class="ftree-canvas"></div>
+        <div id="ftreeKey" class="ftree-key"></div>
+        <!-- 复制节点选择态横幅 -->
+        <div id="ftreeCopyBanner" class="ftree-copy-banner hidden">
+          <span class="ftree-copy-banner-text"></span>
+          <button class="ftree-copy-banner-cancel" onclick="window.OmniQAFeatureTreeTab?.cancelCopy()">取消复制（Esc）</button>
+        </div>
+      </div>
+      <!-- 全量测试进度面板（test 模式） -->
+      <aside id="ftreePanel" class="ftree-panel" aria-label="全量测试进度"></aside>
     </div>
 
     <!-- 节点操作浮层（点击节点弹出） -->
@@ -247,13 +268,24 @@
     <!-- 气泡（备注 / 标记说明展示） -->
     <div id="ftreeBubble" class="ftree-bubble hidden"></div>
 
-    <!-- 富文本编辑弹窗（备注 / 标记说明共用） -->
+    <!-- 富文本编辑弹窗（功能备注 / 测试结果共用；测试结果额外有 通过/有问题 与关联 Bug） -->
     <div id="ftreeEditorModal" class="ftree-modal-overlay hidden">
       <div class="ftree-modal">
         <div class="ftree-modal-head">
-          <h3 id="ftreeEditorTitle">编辑备注</h3>
-          <button class="ftree-modal-close" onclick="window.OmniQAFeatureTreeTab?.closeEditor()">✕</button>
+          <div class="ftree-modal-titles">
+            <h3 id="ftreeEditorTitle">编辑备注</h3>
+            <p id="ftreeEditorSub" class="ftree-modal-sub"></p>
+          </div>
+          <button class="ftree-modal-close" onclick="window.OmniQAFeatureTreeTab?.closeEditor()" aria-label="关闭">✕</button>
         </div>
+        <div class="ftree-mark-only">
+          <div class="ftree-field-label">测试结果</div>
+          <div id="ftreeResultSeg" class="ftree-result-seg" role="radiogroup" aria-label="测试结果">
+            <button type="button" data-result="pass"><span>✓</span>通过</button>
+            <button type="button" data-result="issue"><span>⚠</span>有问题</button>
+          </div>
+        </div>
+        <div class="ftree-field-label ftree-mark-only">说明</div>
         <div class="ftree-editor-toolbar">
           <button type="button" data-cmd="bold" title="加粗"><b>B</b></button>
           <button type="button" data-cmd="italic" title="斜体"><i>I</i></button>
@@ -262,6 +294,7 @@
           <input type="file" id="ftreeEditorImageInput" accept="image/*" class="hidden">
         </div>
         <div id="ftreeEditor" class="ftree-editor" contenteditable="true" data-placeholder="支持富文本：加粗 / 列表 / 粘贴图片（Ctrl+V）"></div>
+        <div id="ftreeMarkBugs" class="ftree-mark-bugs ftree-mark-only"></div>
         <div class="ftree-modal-foot">
           <button class="secondary" onclick="window.OmniQAFeatureTreeTab?.closeEditor()">取消</button>
           <button onclick="window.OmniQAFeatureTreeTab?.saveEditor()">保存</button>
@@ -274,7 +307,7 @@
       <div class="ftree-modal ftree-case-modal">
         <div class="ftree-modal-head">
           <h3 id="ftreeCaseTitle">关联用例</h3>
-          <button class="ftree-modal-close" onclick="window.OmniQAFeatureTreeTab?.closeCaseModal()">✕</button>
+          <button class="ftree-modal-close" onclick="window.OmniQAFeatureTreeTab?.closeCaseModal()" aria-label="关闭">✕</button>
         </div>
         <input id="ftreeCaseSearch" class="ftree-case-search" type="text"
                placeholder="输入用例编号或标题关键字进行模糊搜索…" autocomplete="off">

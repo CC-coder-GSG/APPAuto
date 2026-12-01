@@ -37,6 +37,12 @@ class FeatureTreeNode(Base):
     created_by: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=local_now, nullable=False)
 
+    # 回收站（2026-11-30）：删除分支 = 整棵子树打上删除时间，可恢复；管理员才能彻底删除。
+    # deleted_root_id 记这次删除操作的顶层节点，恢复时按它整批还原。
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
+    deleted_by: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    deleted_root_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+
     parent = relationship("FeatureTreeNode", remote_side=[id], back_populates="children")
     children = relationship(
         "FeatureTreeNode",
@@ -69,6 +75,8 @@ class FeatureTreeMark(Base):
     comment_html: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # True 表示该标记是"子节点全部标记后自动汇总"产生的（非测试人手动所打）。
     is_auto: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # 测试结果：pass 通过 / issue 有问题（旧数据为空，按通过处理）。自动汇总标记不填。
+    result: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=local_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=local_now, onupdate=local_now, nullable=False)
 
@@ -99,4 +107,68 @@ class FeatureTreeCaseLink(Base):
     node = relationship("FeatureTreeNode", back_populates="case_links")
 
 
-__all__ = ["FeatureTreeNode", "FeatureTreeMark", "FeatureTreeCaseLink"]
+class FeatureTreeAssignment(Base):
+    """全量测试分工：某个最终测试大版本里，某个分支由谁负责。
+
+    可以指派在任意层级；下级分支没有单独指派时沿用最近上级的负责人。
+    一个 (node, version) 只有一个负责人。管理员可指派 / 清除，其他人可领用无人负责的分支。
+    """
+
+    __tablename__ = "feature_tree_assignments"
+    __table_args__ = (
+        UniqueConstraint("node_id", "version_id", name="uq_feature_assign_node_ver"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    node_id: Mapped[int] = mapped_column(
+        ForeignKey("feature_tree_nodes.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    version_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    assigned_by: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=local_now, nullable=False)
+
+
+class FeatureTreeBugLink(Base):
+    """全量测试中在某功能节点上发现 / 关联的禅道 Bug（按最终测试大版本区分）。
+
+    状态与标题不在这里存，展示时从测试工作台的 bug_tracking 取最新值。
+    """
+
+    __tablename__ = "feature_tree_bug_links"
+    __table_args__ = (
+        UniqueConstraint("node_id", "version_id", "zentao_bug_id", name="uq_feature_bug_node_ver_bug"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    node_id: Mapped[int] = mapped_column(
+        ForeignKey("feature_tree_nodes.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    version_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    zentao_bug_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    created_by: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=local_now, nullable=False)
+
+
+class FeatureTreeLog(Base):
+    """功能图谱修改记录：结构改动（增删改、复制、恢复、彻底删除）、分工、用例关联。
+
+    节点被彻底删除后记录仍保留，所以冗余存节点名与路径，不设外键。
+    """
+
+    __tablename__ = "feature_tree_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    software_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    node_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    node_path: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    detail: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=local_now, nullable=False, index=True)
+
+
+__all__ = [
+    "FeatureTreeNode", "FeatureTreeMark", "FeatureTreeCaseLink",
+    "FeatureTreeAssignment", "FeatureTreeBugLink", "FeatureTreeLog",
+]

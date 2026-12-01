@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -34,6 +34,17 @@ class NodeUpdatePayload(BaseModel):
 class MarkPayload(BaseModel):
     version_id: int
     comment_html: Optional[str] = None
+    result: Optional[str] = Field(default=None, description="pass 通过 | issue 有问题")
+
+
+class AssignPayload(BaseModel):
+    version_id: int
+    user_id: Optional[int] = None   # 空 = 清除 / 取消负责
+
+
+class BugLinkPayload(BaseModel):
+    version_id: int
+    zentao_bug_id: int = Field(..., gt=0)
 
 
 class NodeCopyPayload(BaseModel):
@@ -48,10 +59,54 @@ class CaseLinkPayload(BaseModel):
 def get_feature_tree(
     software_id: int,
     version_id: Optional[int] = Query(None),
-    _: User = Depends(get_current_user),
+    compare_version_id: Optional[int] = Query(None),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return FeatureTreeService(db).get_tree(software_id, version_id=version_id)
+    return FeatureTreeService(db).get_tree(software_id, version_id=version_id,
+                                           compare_version_id=compare_version_id, current_user=current_user)
+
+
+@router.get("/feature-tree/trash")
+def list_trash(software_id: int, _: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """回收站：被删除的分支（每次删除一条，含被一起删除的子分支数、测试标记数）。"""
+    return {"items": FeatureTreeService(db).list_trash(software_id)}
+
+
+@router.post("/feature-tree/nodes/{node_id}/restore")
+def restore_node(node_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return FeatureTreeService(db).restore_node(node_id, current_user)
+
+
+@router.delete("/feature-tree/trash/{node_id}")
+def purge_node(node_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """彻底删除回收站里的分支（仅管理员，不可恢复）。"""
+    return FeatureTreeService(db).purge_node(node_id, current_user)
+
+
+@router.get("/feature-tree/logs")
+def list_logs(software_id: int, limit: int = Query(200, ge=1, le=500),
+              _: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return {"items": FeatureTreeService(db).list_logs(software_id, limit)}
+
+
+@router.put("/feature-tree/nodes/{node_id}/assign")
+def assign_node(node_id: int, payload: AssignPayload, current_user: User = Depends(get_current_user),
+                db: Session = Depends(get_db)):
+    """分工：管理员指派 / 清除；其他人领用无人负责的分支或取消自己的负责。"""
+    return FeatureTreeService(db).assign(node_id, payload.version_id, payload.user_id, current_user)
+
+
+@router.post("/feature-tree/nodes/{node_id}/bugs", status_code=201)
+def link_bug(node_id: int, payload: BugLinkPayload, current_user: User = Depends(get_current_user),
+             db: Session = Depends(get_db)):
+    return FeatureTreeService(db).link_bug(node_id, payload.version_id, payload.zentao_bug_id, current_user)
+
+
+@router.delete("/feature-tree/nodes/{node_id}/bugs/{zentao_bug_id}")
+def unlink_bug(node_id: int, zentao_bug_id: int, version_id: int = Query(...),
+               current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return FeatureTreeService(db).unlink_bug(node_id, version_id, zentao_bug_id, current_user)
 
 
 @router.post("/feature-tree/nodes", status_code=201)
@@ -91,10 +146,10 @@ def copy_node(
 @router.delete("/feature-tree/nodes/{node_id}")
 def delete_node(
     node_id: int,
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return FeatureTreeService(db).delete_node(node_id)
+    return FeatureTreeService(db).delete_node(node_id, current_user)
 
 
 @router.put("/feature-tree/nodes/{node_id}/mark")
@@ -105,7 +160,7 @@ def set_mark(
     db: Session = Depends(get_db),
 ):
     return FeatureTreeService(db).set_mark(
-        node_id, payload.version_id, payload.comment_html, current_user
+        node_id, payload.version_id, payload.comment_html, current_user, result=payload.result
     )
 
 
@@ -159,10 +214,10 @@ def link_case(
 def unlink_case(
     node_id: int,
     case_numeric_id: int,
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return FeatureTreeService(db).unlink_case(node_id, case_numeric_id)
+    return FeatureTreeService(db).unlink_case(node_id, case_numeric_id, current_user)
 
 
 @router.post("/feature-tree/upload-image")

@@ -303,14 +303,24 @@ def ensure_requirement_foreign_key_compat(db: Session) -> int:
 
 
 def ensure_feature_tree_schema_compat(db: Session) -> None:
-    """给历史 feature_tree_marks 表补 is_auto 列（自动汇总标记标识）。"""
+    """给历史功能图谱表补列：标记 is_auto（自动汇总）/ result（测试结果，2026-11-30）；
+    节点 deleted_at / deleted_by / deleted_root_id（回收站，2026-11-30）。新表由 create_all 建立。"""
     rows = db.execute(text("PRAGMA table_info(feature_tree_marks)")).fetchall()
     if not rows:
-        return  # 表尚未建立（全新库由 create_all 直接建出含该列）
+        return  # 表尚未建立（全新库由 create_all 直接建出含这些列）
     cols = {r[1] for r in rows}
     if "is_auto" not in cols:
         db.execute(text("ALTER TABLE feature_tree_marks ADD COLUMN is_auto BOOLEAN NOT NULL DEFAULT 0"))
-        db.commit()
+    if "result" not in cols:
+        db.execute(text("ALTER TABLE feature_tree_marks ADD COLUMN result VARCHAR(16)"))
+    node_cols = {r[1] for r in db.execute(text("PRAGMA table_info(feature_tree_nodes)")).fetchall()}
+    for name, ddl in (("deleted_at", "DATETIME"), ("deleted_by", "INTEGER"), ("deleted_root_id", "INTEGER")):
+        if node_cols and name not in node_cols:
+            db.execute(text(f"ALTER TABLE feature_tree_nodes ADD COLUMN {name} {ddl}"))
+    if node_cols:
+        db.execute(text("CREATE INDEX IF NOT EXISTS ix_feature_tree_nodes_deleted_at ON feature_tree_nodes (deleted_at)"))
+        db.execute(text("CREATE INDEX IF NOT EXISTS ix_feature_tree_nodes_deleted_root_id ON feature_tree_nodes (deleted_root_id)"))
+    db.commit()
 
 
 def ensure_user_schema_compat(db: Session) -> None:

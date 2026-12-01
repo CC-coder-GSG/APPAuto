@@ -42,7 +42,7 @@ const OPTIONAL_TAB_MODULES = [
   { name: 'tools', path: './tabs/tools.js?v=20261130-bv-1' },
   { name: 'terminal', path: './tabs/terminal.js?v=20261130-bv-1' },
   { name: 'learning', path: './tabs/learning.js?v=20261130-bv-1' },
-  { name: 'feature-tree', path: './tabs/feature-tree.js?v=20261130-bv-1' },
+  { name: 'feature-tree', path: './tabs/feature-tree.js?v=20261130-ft-1' },
   { name: 'bugly', path: './tabs/bugly.js?v=20261130-bv-5' },
   { name: 'competitor-analysis', path: './tabs/competitor-analysis.js?v=20261126-bgl-1' },
 ];

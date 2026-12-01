@@ -144,9 +144,16 @@ def test_delete_node_cascades_subtree_and_marks(db_session):
     child = svc.create_node(sw.id, b1["id"], "子", user)
     svc.set_mark(child["id"], 1, "x", user)
 
-    svc.delete_node(b1["id"])
+    svc.delete_node(b1["id"], user)   # 进回收站：树上消失，标记保留
 
-    assert db_session.query(FeatureTreeNode).filter_by(id=b1["id"]).first() is None
+    assert svc.get_tree(sw.id)["tree"]["children"] == []
+    assert db_session.query(FeatureTreeNode).filter_by(id=child["id"]).one().deleted_root_id == b1["id"]
+    assert db_session.query(FeatureTreeMark).filter_by(node_id=child["id"]).count() == 1
+
+    admin = _user(db_session, "boss")
+    admin.role = UserRole.ADMIN
+    db_session.commit()
+    svc.purge_node(b1["id"], admin)   # 管理员彻底删除：子树与标记级联删除
     assert db_session.query(FeatureTreeNode).filter_by(id=child["id"]).first() is None
     assert db_session.query(FeatureTreeMark).filter_by(node_id=child["id"]).count() == 0
 
@@ -459,6 +466,11 @@ def test_delete_node_cascades_case_links(db_session):
     svc.link_case(node["id"], 9001, user)
 
     svc.delete_node(node["id"])
+    assert db_session.query(FeatureTreeCaseLink).count() == 1   # 回收站里保留，恢复后原样回来
+    admin = _user(db_session, "boss")
+    admin.role = UserRole.ADMIN
+    db_session.commit()
+    svc.purge_node(node["id"], admin)
     assert db_session.query(FeatureTreeCaseLink).count() == 0
 
 
