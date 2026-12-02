@@ -9954,3 +9954,93 @@ section.card button.brc-verify.is-done { color: #15803d !important; border-color
 @media (prefers-reduced-motion: reduce) {
   .ftree-panel, .ftree-bar i, .ftree-search-pop { transition: none !important; animation: none !important; }
 }
+
+/* ============================================================
+   R32 我的工作台 · 反馈待处理 v2（2026-12-02）：结构 js/tabs/feedback.js renderFeedbackTodoPanel（.fbt-*）
+   原绿色粗边框 + 表格改为紧凑行卡片：整行可点去处理，超过 5 条折叠，收起状态记在浏览器
+   ============================================================ */
+#tab-mine details.fbt {
+  margin: 0 0 16px !important; padding: 0 !important; overflow: hidden;
+  border: 1px solid var(--w-hairline) !important; border-radius: 14px !important;
+  background: var(--w-raised) !important; box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04) !important;
+}
+#tab-mine .fbt-head {
+  display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 10px 14px 10px 16px;
+  cursor: pointer; list-style: none; user-select: none;
+}
+#tab-mine .fbt-head::-webkit-details-marker { display: none; }
+#tab-mine .fbt-head:focus-visible { outline: 2px solid rgba(var(--w-accent-rgb), 0.45); outline-offset: -2px; border-radius: 14px; }
+#tab-mine .fbt-ic { display: grid; place-items: center; flex: 0 0 auto; width: 30px; height: 30px; border-radius: 9px; background: rgba(180, 83, 9, 0.1); color: #b45309; }
+#tab-mine .fbt-ic .ui-ic { width: 16px; height: 16px; }
+#tab-mine .fbt-title { font-size: 15px; font-weight: 700; color: var(--w-ink); white-space: nowrap; }
+#tab-mine .fbt-count {
+  display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; box-sizing: border-box;
+  border-radius: 999px; background: rgba(28, 25, 23, 0.07); color: var(--w-ink-soft); font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+#tab-mine .fbt-stats { display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; margin-left: 4px; font-size: 12.5px; color: var(--w-ink-soft); }
+#tab-mine .fbt-stat { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+#tab-mine .fbt-stat::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+#tab-mine .fbt-stat b { color: var(--w-ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+#tab-mine .fbt-stat--pending::before { background: #d97706; }
+#tab-mine .fbt-stat--processing::before { background: #2563eb; }
+#tab-mine button.fbt-all {
+  display: inline-flex; align-items: center; gap: 2px; margin-left: auto; height: 28px; min-height: 0 !important; padding: 0 6px 0 10px !important;
+  border: 0 !important; border-radius: 8px !important; background: transparent !important; box-shadow: none !important; transform: none !important;
+  color: var(--w-ink-soft) !important; font-size: 12.5px !important; font-weight: 500 !important; white-space: nowrap;
+}
+#tab-mine button.fbt-all:hover { background: rgba(28, 25, 23, 0.05) !important; color: var(--w-accent-ink) !important; }
+#tab-mine .fbt-all .ui-ic { width: 14px; height: 14px; }
+#tab-mine .fbt-caret { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--w-ink-faint); transition: transform var(--w-fast) var(--w-swift); }
+#tab-mine .fbt-caret .ui-ic { width: 16px; height: 16px; }
+#tab-mine details.fbt:not([open]) .fbt-caret { transform: rotate(-90deg); }
+#tab-mine .fbt-head:hover .fbt-caret { color: var(--w-ink-soft); }
+
+#tab-mine .fbt-list { margin: 0; padding: 4px 8px 8px; list-style: none; border-top: 1px solid var(--w-hairline); }
+#tab-mine .fbt-item { margin: 0; padding: 0; }
+#tab-mine .fbt-item + .fbt-item { border-top: 1px solid rgba(28, 25, 23, 0.05); }
+#tab-mine details.fbt:not(.is-expanded) .fbt-item.is-extra { display: none; }
+#tab-mine button.fbt-row {
+  display: grid; grid-template-columns: 132px minmax(0, 1fr) 176px 84px 64px 44px; align-items: center; gap: 14px;
+  width: 100%; height: auto !important; min-height: 44px !important; margin: 2px 0 !important; padding: 6px 8px 6px 12px !important; box-sizing: border-box;
+  border: 0 !important; border-radius: 10px !important; background: transparent !important; box-shadow: none !important; transform: none !important;
+  color: var(--w-ink) !important; font-size: 13.5px !important; font-weight: 400 !important; text-align: left; cursor: pointer;
+  transition: background var(--w-fast) var(--w-swift);
+}
+#tab-mine button.fbt-row:hover { background: rgba(28, 25, 23, 0.04) !important; }
+#tab-mine button.fbt-row:focus-visible { outline: 2px solid rgba(var(--w-accent-rgb), 0.45); outline-offset: -2px; }
+#tab-mine .fbt-no { overflow: hidden; font: 500 12px ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--w-ink-soft); text-overflow: ellipsis; white-space: nowrap; }
+#tab-mine .fbt-sum { overflow: hidden; font-weight: 550; color: var(--w-ink); text-overflow: ellipsis; white-space: nowrap; }
+#tab-mine .fbt-ver, #tab-mine .fbt-time { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-size: 12px; color: var(--w-ink-faint); white-space: nowrap; }
+#tab-mine .fbt-ver span { overflow: hidden; text-overflow: ellipsis; }
+#tab-mine .fbt-ver .ui-ic, #tab-mine .fbt-time .ui-ic { width: 13px; height: 13px; flex: 0 0 auto; }
+#tab-mine .fbt-row .st-pill { height: 22px; font-size: 11.5px; justify-self: start; }
+#tab-mine .fbt-go {
+  display: inline-flex; align-items: center; justify-content: flex-end; gap: 1px;
+  font-size: 12.5px; font-weight: 600; color: var(--w-accent-ink); opacity: 0.55; transition: opacity var(--w-fast) var(--w-swift), transform var(--w-fast) var(--w-swift);
+}
+#tab-mine .fbt-go .ui-ic { width: 14px; height: 14px; }
+#tab-mine button.fbt-row:hover .fbt-go, #tab-mine button.fbt-row:focus-visible .fbt-go { opacity: 1; transform: translateX(2px); }
+#tab-mine button.fbt-more {
+  display: flex; align-items: center; justify-content: center; gap: 4px; width: 100%; height: 36px; min-height: 0 !important; margin: 0 !important; padding: 0 !important;
+  border: 0 !important; border-top: 1px solid var(--w-hairline) !important; border-radius: 0 !important; background: var(--w-surface) !important;
+  box-shadow: none !important; transform: none !important; color: var(--w-ink-soft) !important; font-size: 12.5px !important; font-weight: 500 !important;
+}
+#tab-mine button.fbt-more:hover { color: var(--w-ink) !important; background: rgba(28, 25, 23, 0.04) !important; }
+#tab-mine button.fbt-more .ui-ic { width: 14px; height: 14px; transition: transform var(--w-fast) var(--w-swift); }
+#tab-mine details.fbt.is-expanded button.fbt-more .ui-ic { transform: rotate(180deg); }
+
+@media (max-width: 1100px) {
+  #tab-mine button.fbt-row { grid-template-columns: 120px minmax(0, 1fr) 84px 64px 44px; }
+  #tab-mine .fbt-ver { display: none; }
+}
+@media (max-width: 640px) {
+  #tab-mine .fbt-stats { display: none; }
+  #tab-mine button.fbt-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "no pill" "sum sum"; gap: 4px 10px; }
+  #tab-mine .fbt-no { grid-area: no; }
+  #tab-mine .fbt-sum { grid-area: sum; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #tab-mine .fbt-row .st-pill { grid-area: pill; justify-self: end; }
+  #tab-mine .fbt-go, #tab-mine .fbt-time { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #tab-mine .fbt-caret, #tab-mine .fbt-go, #tab-mine button.fbt-row, #tab-mine button.fbt-more .ui-ic { transition: none !important; }
+}

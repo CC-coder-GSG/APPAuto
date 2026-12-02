@@ -681,27 +681,74 @@ export async function loadFeedbackTodoOnMine(majorVersionId, { signal, commit = 
     if (commit) state.currentFeedbackTodoHtml = '';
     return '';
   }
-  const html = `
-    <div class="card" style="border:2px solid #16a34a; background:#f0fdf4; margin-bottom:24px;">
-      <h3 style="color:#166534; margin-top:0; border-bottom:1px dashed #86efac; padding-bottom:8px;">📚 反馈待处理</h3>
-      <table style="background:#fff; border-radius:6px; overflow:hidden;">
-        <thead><tr><th>反馈编号</th><th>反馈概览</th><th>反馈版本</th><th>状态</th><th>操作</th></tr></thead>
-        <tbody>
-          ${rows.map((r) => `
-            <tr>
-              <td>${r.feedback_no || '-'}</td>
-              <td>${(r.summary || '').slice(0, 36)}${(r.summary || '').length > 36 ? '...' : ''}</td>
-              <td>${r.major_version_no || '-'} / ${r.minor_version_no || '-'}</td>
-              <td>${buildStatusBadge(r.status)}</td>
-              <td><button class="secondary" onclick="showTab('feedback'); openFeedbackDetail(${r.id});">处理</button></td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
-    </div>
-  `;
+  const html = renderFeedbackTodoPanel(rows);
   if (commit) state.currentFeedbackTodoHtml = html;
   return html;
+}
+
+// 我的工作台 · 反馈待处理（2026-12-02 v2，样式 weave.css R32 .fbt-*）：
+// 紧凑行卡片，整行点击去处理；待处理排在处理中之前；超过 5 条折叠；收起状态按浏览器记住。
+const TODO_VISIBLE = 5;
+const TODO_COLLAPSE_KEY = 'omniqa.mineFeedbackTodoCollapsed';
+
+function todoCollapsed() {
+  try { return localStorage.getItem(TODO_COLLAPSE_KEY) === '1'; } catch { return false; }
+}
+
+function renderFeedbackTodoPanel(rows) {
+  const rank = { pending: 0, processing: 1 };
+  const sorted = rows.map((r, i) => ({ r, i }))
+    .sort((a, b) => (rank[a.r.status] ?? 2) - (rank[b.r.status] ?? 2) || a.i - b.i)
+    .map(({ r }) => r);
+  const count = (s) => rows.filter((r) => r.status === s).length;
+  const pending = count('pending');
+  const processing = count('processing');
+  const extra = Math.max(0, sorted.length - TODO_VISIBLE);
+  const stats = [
+    pending ? `<span class="fbt-stat fbt-stat--pending">待处理 <b>${pending}</b></span>` : '',
+    processing ? `<span class="fbt-stat fbt-stat--processing">处理中 <b>${processing}</b></span>` : '',
+  ].join('');
+  const rowHtml = (r, i) => {
+    const version = r.minor_version_no || r.major_version_no || '';
+    const versionFull = [r.major_version_no, r.minor_version_no].filter(Boolean).join(' / ');
+    const summary = String(r.summary || '').trim() || '（无概述）';
+    return `
+      <li class="fbt-item${i >= TODO_VISIBLE ? ' is-extra' : ''}">
+        <button type="button" class="fbt-row fbt-row--${esc(r.status)}" data-feedback-id="${Number(r.id)}"
+          onclick="showTab('feedback'); openFeedbackDetail(${Number(r.id)});" aria-label="处理反馈 ${esc(r.feedback_no || r.id)}：${esc(summary)}">
+          <span class="fbt-no">${esc(r.feedback_no || `#${r.id}`)}</span>
+          <span class="fbt-sum" title="${esc(summary)}">${esc(summary)}</span>
+          <span class="fbt-ver" title="反馈版本：${esc(versionFull || '-')}">${version ? `${ic('layers')}<span>${esc(version)}</span>` : ''}</span>
+          <span class="fbt-time" title="最近更新：${esc(fmtTime(r.updated_at))}">${ic('clock')}${esc(relTime(r.updated_at))}</span>
+          ${buildStatusBadge(r.status)}
+          <span class="fbt-go">处理${ic('chevron-right')}</span>
+        </button>
+      </li>`;
+  };
+  return `
+    <details class="card fbt" data-fbt-panel${todoCollapsed() ? '' : ' open'}
+      ontoggle="window.OmniQAFeedbackTab._rememberTodoOpen(this.open)">
+      <summary class="fbt-head">
+        <span class="fbt-ic" aria-hidden="true">${ic('feedback')}</span>
+        <span class="fbt-title">反馈待处理</span>
+        <span class="fbt-count" aria-label="共 ${rows.length} 条">${rows.length}</span>
+        <span class="fbt-stats">${stats}</span>
+        <button type="button" class="fbt-all" onclick="event.preventDefault(); event.stopPropagation(); showTab('feedback');">全部反馈${ic('chevron-right')}</button>
+        <span class="fbt-caret" aria-hidden="true">${ic('chevron-down')}</span>
+      </summary>
+      <ul class="fbt-list">${sorted.map(rowHtml).join('')}</ul>
+      ${extra ? `<button type="button" class="fbt-more" data-extra="${extra}" aria-expanded="false"
+        onclick="window.OmniQAFeedbackTab._toggleTodoMore(this)">再显示 ${extra} 条${ic('chevron-down')}</button>` : ''}
+    </details>`;
+}
+
+function toggleTodoMore(btn) {
+  const panel = btn.closest('.fbt');
+  if (!panel) return;
+  const expanded = panel.classList.toggle('is-expanded');
+  btn.setAttribute('aria-expanded', String(expanded));
+  btn.innerHTML = `${expanded ? '收起' : `再显示 ${btn.dataset.extra} 条`}${ic('chevron-down')}`;
+  window.scheduleWorkbenchViewportResize?.();
 }
 
 window.OmniQAFeedbackTab = {
@@ -725,6 +772,11 @@ window.OmniQAFeedbackTab = {
   searchFeedbackBugOptions,
   setFeedbackStatus,
   _removeCreateFile(i) { createFiles.splice(Number(i), 1); renderCreateFiles(); },
+  _toggleTodoMore: toggleTodoMore,
+  _rememberTodoOpen(open) {
+    try { localStorage.setItem(TODO_COLLAPSE_KEY, open ? '0' : '1'); } catch { /* 隐私模式等：不记忆 */ }
+    window.scheduleWorkbenchViewportResize?.();
+  },
 };
 
 function bindFeedbackSSE() {
