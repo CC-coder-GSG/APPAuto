@@ -5,13 +5,13 @@
   <title>测量软件测试平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
-  <link rel="stylesheet" href="/static/css/weave.css?v=20261202-fbt-2">
+  <link rel="stylesheet" href="/static/css/weave.css?v=20261202-as-2">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261202-fbt-2"></script>
+  <script type="module" src="/static/js/app.js?v=20261202-as-2"></script>
   <script src="/static/js/weave-motion.js?v=20261127-rpt-1" defer></script>
   <script src="/static/js/shell.js?v=20261127-rpt-1" defer></script>
   <script>
@@ -2010,27 +2010,43 @@
     </div>
   </div>
 
-  <!-- Overall Test Assign Bug Modal -->
-  <div id="s5AssignModal" class="hidden" onclick="closeS5AssignModal()" style="position:fixed; inset:0; background:rgba(15,23,42,.42); z-index:10000; display:none; align-items:center; justify-content:center;">
-    <div onclick="event.stopPropagation()" style="width:min(480px, 95vw); max-height:90vh; overflow:auto; background:#fff; border-radius:14px; box-shadow:0 16px 40px rgba(0,0,0,.22); padding:24px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
-        <h3 style="margin:0; color:#0f172a; font-size:16px;">🙋 重新指派禅道 Bug</h3>
-        <button class="secondary" onclick="closeS5AssignModal()" style="padding:4px 10px; font-size:13px;">✕ 关闭</button>
-      </div>
-      <div style="margin-bottom:14px;">
-        <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:6px;">指派给</label>
-        <div id="s5AssignUserSelectContainer">
-          <div style="color:#94a3b8; font-size:13px;">加载候选人中...</div>
+  <!-- 重新指派禅道 Bug（2026-12-02 v2：样式共用 weave.css R28 .rx-*，差异见 R33；逻辑 js/tabs/overall-test.js openS5AssignModal） -->
+  <div id="s5AssignModal" class="hidden rx-modal" onclick="closeS5AssignModal()" style="display:none;">
+    <div class="rx-panel" role="dialog" aria-modal="true" aria-labelledby="s5AssignTitle" onclick="event.stopPropagation()">
+      <header class="rx-head">
+        <span class="rx-head-ic" aria-hidden="true"><svg class="ui-ic"><use href="#i-assign"/></svg></span>
+        <div class="rx-head-text">
+          <h3 id="s5AssignTitle">重新指派禅道 Bug</h3>
+          <p id="s5AssignSub" class="rx-sub"></p>
+        </div>
+        <button type="button" class="rx-x" onclick="closeS5AssignModal()" aria-label="关闭" title="关闭（Esc）">×</button>
+      </header>
+      <div class="atl-op-slot"></div>
+      <div class="rx-body">
+        <div class="rx-field">
+          <div class="rx-label">指派给<small>选一位新的处理人</small></div>
+          <div id="s5AssignCurrent" class="rx-current" aria-live="polite" hidden></div>
+          <div id="s5AssignUserSelectContainer">
+            <div class="rx-skel" aria-label="加载候选人中"><i></i></div>
+          </div>
+          <div id="s5AssignQuickUsers" class="rx-chips" hidden></div>
+        </div>
+        <div class="rx-field">
+          <label class="rx-label" for="s5AssignComment">指派说明<small>可选，同步写入禅道备注</small></label>
+          <textarea id="s5AssignComment" class="rx-textarea" rows="3" placeholder="说明为什么转给对方，例如负责模块、需要协助确认的点"></textarea>
+          <div class="rx-chips" id="s5AssignPhrases">
+            <button type="button" class="rx-chip" data-rx-phrase="该问题属于你负责的模块，请协助处理">属于你的模块</button>
+            <button type="button" class="rx-chip" data-rx-phrase="请帮忙确认是否为问题">请确认是否为问题</button>
+            <button type="button" class="rx-chip" data-rx-phrase="已补充复现步骤和日志，请查看">已补充复现信息</button>
+            <button type="button" class="rx-chip" data-rx-phrase="修复后请指派回我验证">修复后指派回我</button>
+          </div>
         </div>
       </div>
-      <div style="margin-bottom:20px;">
-        <label style="display:block; font-size:13px; font-weight:600; color:#334155; margin-bottom:6px;">备注（可选）</label>
-        <textarea id="s5AssignComment" placeholder="指派说明（可选）" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:4px; font-size:13px; resize:vertical; min-height:50px;"></textarea>
-      </div>
-      <div style="display:flex; gap:10px; justify-content:flex-end;">
-        <button class="secondary" onclick="closeS5AssignModal()">取消</button>
-        <button onclick="submitS5Assign()">确认指派</button>
-      </div>
+      <footer class="rx-foot">
+        <span id="s5AssignMetaHint" class="rx-hint"></span>
+        <button type="button" class="secondary" onclick="closeS5AssignModal()">取消</button>
+        <button type="button" id="s5AssignSubmitBtn" onclick="submitS5Assign()">确认指派</button>
+      </footer>
     </div>
   </div>
 

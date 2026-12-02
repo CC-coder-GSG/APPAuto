@@ -1276,8 +1276,8 @@ function _setS5ReactivateSubmitting(submitting) {
     : '确认重新激活';
 }
 
-function _setReactivateSub(ztId, title) {
-  const sub = document.getElementById('s5ReactivateSub');
+function _setReactivateSub(ztId, title, subId = 's5ReactivateSub') {
+  const sub = document.getElementById(subId);
   if (!sub) return;
   sub.textContent = '';
   const id = document.createElement('b');
@@ -1403,15 +1403,102 @@ export function closeS5ReactivateModal() {
 
 // Assign Modal
 
+// 指派弹窗：显示「当前 → 新指派人」，快捷选解决人 / 我自己（当前指派人不再作为候选默认值，避免原样提交）
+function _renderAssignCurrent(meta) {
+  const box = document.getElementById('s5AssignCurrent');
+  if (!box) return;
+  const users = meta.users || {};
+  const cur = meta.current_assigned || '';
+  const next = document.getElementById('s5AssignUserSelect')?.value || '';
+  if (!cur && !next) { box.hidden = true; box.innerHTML = ''; return; }
+  const name = (acc) => users[acc] || acc;
+  const curHtml = cur
+    ? `<span class="s5-cb-avatar" aria-hidden="true">${escapeHtml(String(name(cur)).slice(0, 1))}</span>当前指派 <b>${escapeHtml(name(cur))}</b>`
+    : '当前未指派';
+  let nextHtml = '';
+  if (next && next === cur) nextHtml = '<span class="rx-next is-same">（仍是当前指派人）</span>';
+  else if (next) nextHtml = `<svg class="ui-ic" aria-hidden="true"><use href="#i-chevron-right"/></svg><span class="rx-next">改派给 <b>${escapeHtml(name(next))}</b></span>`;
+  box.innerHTML = curHtml + nextHtml;
+  box.hidden = false;
+}
+
+function _renderAssignQuickUsers(meta) {
+  const wrap = document.getElementById('s5AssignQuickUsers');
+  if (!wrap) return;
+  const users = meta.users || {};
+  const cur = meta.current_assigned || '';
+  const chips = [];
+  if (meta.resolved_by && users[meta.resolved_by] && meta.resolved_by !== cur) chips.push({ acc: meta.resolved_by, label: `解决人 · ${users[meta.resolved_by]}` });
+  const me = _currentZentaoAccount(users);
+  if (me && me !== cur && !chips.some((c) => c.acc === me)) chips.push({ acc: me, label: `我自己 · ${users[me]}` });
+  wrap.hidden = !chips.length;
+  wrap.innerHTML = chips.map((c) => `<button type="button" class="rx-chip" data-rx-user="${escapeHtml(c.acc)}">${escapeHtml(c.label)}</button>`).join('');
+  _syncAssignQuickUsers();
+}
+
+function _syncAssignQuickUsers() {
+  const value = document.getElementById('s5AssignUserSelect')?.value || '';
+  document.querySelectorAll('#s5AssignQuickUsers [data-rx-user]').forEach((b) => b.classList.toggle('is-on', b.dataset.rxUser === value));
+  _renderAssignCurrent(assignContext.meta || {});
+}
+
+function _bindAssignUi() {
+  const panel = document.querySelector('#s5AssignModal .rx-panel');
+  if (!panel || panel.dataset.rxBound) return;
+  panel.dataset.rxBound = '1';
+  panel.addEventListener('click', (ev) => {
+    const userChip = ev.target.closest('[data-rx-user]');
+    if (userChip) {
+      _buildSearchableUserSelect('s5AssignUserSelect', assignContext.meta?.users || {}, userChip.dataset.rxUser);
+      _syncAssignQuickUsers();
+      return;
+    }
+    const phrase = ev.target.closest('[data-rx-phrase]');
+    if (phrase) {
+      const ta = document.getElementById('s5AssignComment');
+      if (!ta) return;
+      const text = phrase.dataset.rxPhrase;
+      ta.value = ta.value.trim() ? `${ta.value.replace(/\s+$/, '')}\n${text}` : text;
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    }
+  });
+  panel.addEventListener('change', (ev) => {
+    if (ev.target.id === 's5AssignUserSelect') _syncAssignQuickUsers();
+  });
+  // 输入搜索词 / 点「清除」会清空选择但不触发 change
+  panel.addEventListener('input', (ev) => {
+    if (ev.target.id === 's5AssignUserSelectInput') _syncAssignQuickUsers();
+  });
+  panel.addEventListener('click', (ev) => {
+    if (ev.target.closest('.s5-cb-clear')) _syncAssignQuickUsers();
+  });
+  panel.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && ev.target.id === 's5AssignComment') {
+      ev.preventDefault();
+      submitS5Assign();
+    }
+  });
+}
+
 export function openS5AssignModal(bugDbId, zentaoBugId) {
   const context = assignContext = { bugDbId, ztId:zentaoBugId };
   const modal = document.getElementById('s5AssignModal');
   if (!modal) return;
+  _bindAssignUi();
 
   const commentEl = document.getElementById('s5AssignComment');
   if (commentEl) commentEl.value = '';
+  const row = (state.overallTestRows || []).find((b) => b.id === bugDbId);
+  _setReactivateSub(zentaoBugId, row?.zentao_bug_title || '', 's5AssignSub');
   const userContainer = document.getElementById('s5AssignUserSelectContainer');
-  if (userContainer) userContainer.innerHTML = '<div style="color:#94a3b8; font-size:13px;">加载候选人中...</div>';
+  if (userContainer) userContainer.innerHTML = '<div class="rx-skel" aria-label="加载候选人中"><i></i></div>';
+  const quick = document.getElementById('s5AssignQuickUsers');
+  if (quick) { quick.hidden = true; quick.innerHTML = ''; }
+  const current = document.getElementById('s5AssignCurrent');
+  if (current) { current.hidden = true; current.innerHTML = ''; }
+  const hint = document.getElementById('s5AssignMetaHint');
+  if (hint) hint.textContent = '';
 
   prepareOperationModal(modal);
   modal.classList.remove('hidden');
@@ -1421,7 +1508,10 @@ export function openS5AssignModal(bugDbId, zentaoBugId) {
   _loadActionMeta(zentaoBugId, 'activate').then((meta) => {
     if (assignContext !== context) return;
     context.meta = meta;
-    _buildSearchableUserSelect('s5AssignUserSelect', meta.users, meta.current_assigned || '');
+    if (!row?.zentao_bug_title && meta.title) _setReactivateSub(zentaoBugId, meta.title, 's5AssignSub');
+    _buildSearchableUserSelect('s5AssignUserSelect', meta.users, '');
+    _renderAssignQuickUsers(meta);
+    if (hint && !Object.keys(meta.users || {}).length) hint.textContent = '未取到禅道候选人，请稍后重试';
   });
 }
 
@@ -1430,6 +1520,7 @@ export async function submitS5Assign() {
   const comment = document.getElementById('s5AssignComment')?.value || '';
   if (!assignedTo) {
     window.showMessage && window.showMessage('请选择指派人', 'error');
+    document.getElementById('s5AssignUserSelectInput')?.focus();
     return;
   }
   const context = assignContext;
@@ -1440,6 +1531,7 @@ export async function submitS5Assign() {
     restore:() => {
       assignContext = context;
       _buildSearchableUserSelect('s5AssignUserSelect', context.meta?.users || {}, assignedTo);
+      _renderAssignQuickUsers(context.meta || {});
     },
     run:async () => (await api(`/zentao/bugs/${Number(context.ztId)}/assign`, {
       method:'POST', body:{assigned_to:assignedTo,comment},
