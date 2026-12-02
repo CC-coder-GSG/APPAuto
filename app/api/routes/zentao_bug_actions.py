@@ -1273,7 +1273,10 @@ def get_bug_action_meta(
     opened_builds: list[str] = []
     title = ""
     bug_execution_id: Optional[int] = None
+    bug_project_id: Optional[int] = None
     if isinstance(bug_raw, dict):
+        project_raw = bug_raw.get("project")
+        bug_project_id = _positive_id(project_raw.get("id") if isinstance(project_raw, dict) else project_raw)
         current_assigned = _account_of(bug_raw.get("assignedTo"))
         resolved_by = _account_of(bug_raw.get("resolvedBy"))
         opened_builds = _build_id_list(bug_raw.get("openedBuild"))
@@ -1328,12 +1331,113 @@ def get_bug_action_meta(
         "opened_builds": opened_builds,
         "title": title,
         "execution_id": bug_execution_id,
+        "project_id": bug_project_id,
     }
     with _META_LOCK:
         if len(_META_CACHE) > 1000:
             _META_CACHE.clear()
         _META_CACHE[cache_key] = (time.monotonic(), result)
     return result
+
+
+# ── 激活弹窗「先选执行、再选小版本」：执行列表 + 任一执行的构建列表（各缓存 10 分钟） ──
+_EXEC_STATUS_LABELS = {"wait": "未开始", "doing": "进行中", "suspended": "已挂起", "closed": "已关闭"}
+_PROJECT_EXECS_CACHE: dict[tuple[int, int], tuple[float, list[dict]]] = {}
+_EXEC_BUILD_ROWS_CACHE: dict[tuple[int, int], tuple[float, list[dict]]] = {}
+
+
+def _cache_get(cache: dict, key):
+    with _META_LOCK:
+        hit = cache.get(key)
+    if hit and time.monotonic() - hit[0] < _EXEC_BUILDS_TTL_SECONDS:
+        return hit[1]
+    return None
+
+
+def _cache_put(cache: dict, key, value) -> None:
+    with _META_LOCK:
+        if len(cache) > 500:
+            cache.clear()
+        cache[key] = (time.monotonic(), value)
+
+
+def _build_option_order(item: dict):
+    bid = str(item.get("id") or "")
+    return (0, -int(bid)) if bid.isdecimal() else (1, 0)
+
+
+@router.get("/bugs/{zt_id}/activate-executions")
+def list_bug_activate_executions(
+    zt_id: int,
+    project_id: Optional[int] = None,
+    execution_id: Optional[int] = None,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """激活弹窗的「执行」候选：Bug 所属项目下的全部执行，未关闭的在前、新执行在前。"""
+    client = _get_client(current_user.id, db)
+    if client is None:
+        return {"project_id": project_id, "executions": []}
+    exec_id = _positive_id(execution_id) or _local_execution_hint(db, zt_id)
+    pid = _positive_id(project_id)
+    if not pid and exec_id:
+        try:
+            pid = _positive_id(client.get_execution_context(exec_id).get("project_id"))
+        except Exception as exc:  # noqa: BLE001 — 取不到项目时只返回所属执行
+            logger.info("activate-executions project unavailable bug=%s err=%s", zt_id, exc)
+    rows: list[dict] = []
+    if pid:
+        key = (int(current_user.id), pid)
+        rows = _cache_get(_PROJECT_EXECS_CACHE, key)
+        if rows is None:
+            try:
+                raw = client.list_project_executions(pid) or []
+            except Exception as exc:  # noqa: BLE001
+                logger.info("activate-executions list failed project=%s err=%s", pid, exc)
+                raw = None
+            rows = []
+            for row in raw or []:
+                rid = _positive_id(row.get("id"))
+                name = str(row.get("name") or "").strip()
+                if rid and name:
+                    status = str(row.get("status") or "").strip().lower()
+                    rows.append({"id": rid, "name": name, "status": status,
+                                 "status_label": _EXEC_STATUS_LABELS.get(status, "")})
+            if raw is not None:
+                _cache_put(_PROJECT_EXECS_CACHE, key, rows)
+    rows = sorted(rows, key=lambda r: (r["status"] == "closed", -r["id"]))
+    if exec_id and not any(r["id"] == exec_id for r in rows):
+        rows.insert(0, {"id": exec_id, "name": f"执行 #{exec_id}", "status": "", "status_label": ""})
+    return {"project_id": pid, "executions": rows}
+
+
+@router.get("/executions/{execution_id}/build-options")
+def list_execution_build_options(
+    execution_id: int,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """某个执行下的构建（小版本），新构建在前、名称去掉架构后缀；供激活时改选其他执行的版本。"""
+    client = _get_client(current_user.id, db)
+    if client is None:
+        return {"execution_id": execution_id, "build_list": []}
+    key = (int(current_user.id), int(execution_id))
+    builds = _cache_get(_EXEC_BUILD_ROWS_CACHE, key)
+    if builds is None:
+        try:
+            raw = client.list_execution_builds(execution_id) or []
+        except ZentaoAPIError as exc:
+            raise HTTPException(status_code=exc.status_code or 502, detail=f"读取执行构建失败: {exc.message}")
+        builds = []
+        for row in raw:
+            bid = str(row.get("id") or "").strip()
+            if not bid:
+                continue
+            name = str(row.get("name") or "").strip()
+            builds.append({"id": bid, "name": "主干" if bid == "trunk" else (clean_build_name(name) or bid)})
+        builds = sorted({b["id"]: b for b in builds}.values(), key=_build_option_order)
+        _cache_put(_EXEC_BUILD_ROWS_CACHE, key, builds)
+    return {"execution_id": execution_id, "build_list": builds}
 
 
 @router.put("/bugs/{zt_id}")

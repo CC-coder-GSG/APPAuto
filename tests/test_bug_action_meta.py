@@ -95,3 +95,84 @@ def test_write_operations_drop_cached_meta(db_session, monkeypatch):
     assert not any(k[1] == 34186 for k in routes._META_CACHE)
     routes.get_bug_action_meta(34186, action="activate", fresh=False, current_user=user, db=db_session)
     assert client.page_calls == 2
+
+
+class _ExecClient(_Client):
+    def __init__(self):
+        super().__init__()
+        self.exec_list_calls = []
+        self.exec_build_calls = []
+
+    def get_execution_context(self, execution_id):
+        return {"product_ids": [15], "project_id": 88}
+
+    def list_project_executions(self, project_id):
+        self.exec_list_calls.append(project_id)
+        return [
+            {"id": 1990, "name": "V4.0.3", "status": "closed"},
+            {"id": 2033, "name": "V4.0.4.16", "status": "doing"},
+            {"id": 2101, "name": "V4.0.5", "status": "wait"},
+            {"id": 0, "name": "无效"},
+        ]
+
+    def list_execution_builds(self, execution_id):
+        self.exec_build_calls.append(execution_id)
+        return [
+            {"id": 5432, "name": "4.0.5.0.261127(40500040)(64-bit)"},
+            {"id": 5440, "name": "4.0.5.0.261201(40500041)(64-bit)"},
+            {"id": "trunk", "name": "主干"},
+        ]
+
+
+def test_action_meta_reports_bug_project(db_session, monkeypatch):
+    client = _ExecClient()
+    user = _setup(db_session, monkeypatch, client)
+    original = client.get_bug_action_meta
+
+    def with_project(zt_id, action):
+        page = original(zt_id, action)
+        page["bug"]["project"] = {"id": 88, "name": "林业大师"}
+        return page
+
+    client.get_bug_action_meta = with_project
+    meta = routes.get_bug_action_meta(34186, action="activate", fresh=True, current_user=user, db=db_session)
+    assert (meta["execution_id"], meta["project_id"]) == (2033, 88)
+
+
+def test_activate_executions_open_first_and_cached(db_session, monkeypatch):
+    client = _ExecClient()
+    user = _setup(db_session, monkeypatch, client)
+    routes._PROJECT_EXECS_CACHE.clear()
+
+    # 未传项目时，用 Bug 所属执行（本地记录）反查项目
+    data = routes.list_bug_activate_executions(34186, project_id=None, execution_id=None,
+                                               current_user=user, db=db_session)
+    assert data["project_id"] == 88
+    assert [e["id"] for e in data["executions"]] == [2101, 2033, 1990]
+    assert data["executions"][0]["status_label"] == "未开始"
+    assert data["executions"][-1]["status_label"] == "已关闭"
+
+    routes.list_bug_activate_executions(34186, project_id=88, execution_id=2033, current_user=user, db=db_session)
+    assert client.exec_list_calls == [88]
+
+
+def test_activate_executions_keeps_own_execution_when_list_misses_it(db_session, monkeypatch):
+    client = _ExecClient()
+    client.list_project_executions = lambda project_id: []
+    user = _setup(db_session, monkeypatch, client)
+    routes._PROJECT_EXECS_CACHE.clear()
+
+    data = routes.list_bug_activate_executions(34186, project_id=88, execution_id=2033, current_user=user, db=db_session)
+    assert [e["id"] for e in data["executions"]] == [2033]
+
+
+def test_execution_build_options_newest_first_with_clean_names(db_session, monkeypatch):
+    client = _ExecClient()
+    user = _setup(db_session, monkeypatch, client)
+    routes._EXEC_BUILD_ROWS_CACHE.clear()
+
+    data = routes.list_execution_build_options(2101, current_user=user, db=db_session)
+    assert [b["id"] for b in data["build_list"]] == ["5440", "5432", "trunk"]
+    assert data["build_list"][0]["name"] == "4.0.5.0.261201(40500041)"
+    routes.list_execution_build_options(2101, current_user=user, db=db_session)
+    assert client.exec_build_calls == [2101]

@@ -968,8 +968,40 @@ function _loadActionMeta(ztId, action = 'activate', { fresh = false } = {}) {
   return promise;
 }
 
+// 激活弹窗「先选执行、再选小版本」：执行列表按 Bug 缓存，各执行的构建按执行缓存（同 90 秒）
+const _execListCache = new Map();
+const _execBuildCache = new Map();
+
+function _cachedFetch(cache, key, url, pick) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < META_TTL_MS) return hit.promise;
+  const promise = (async () => {
+    try {
+      return pick(await (await api(url)).json());
+    } catch {
+      cache.delete(key);
+      return null;
+    }
+  })();
+  cache.set(key, { at: Date.now(), promise });
+  return promise;
+}
+
+function _loadActivateExecutions(ztId, meta) {
+  const qs = new URLSearchParams();
+  if (Number(meta?.project_id) > 0) qs.set('project_id', meta.project_id);
+  if (Number(meta?.execution_id) > 0) qs.set('execution_id', meta.execution_id);
+  return _cachedFetch(_execListCache, Number(ztId), `/zentao/bugs/${Number(ztId)}/activate-executions?${qs}`,
+    (data) => (Array.isArray(data?.executions) ? data.executions : []));
+}
+
+function _loadExecutionBuilds(execId) {
+  return _cachedFetch(_execBuildCache, Number(execId), `/zentao/executions/${Number(execId)}/build-options`,
+    (data) => (Array.isArray(data?.build_list) ? data.build_list : []));
+}
+
 export function prefetchS5ActionMeta(ztId) {
-  if (Number(ztId) > 0) _loadActionMeta(Number(ztId), 'activate');
+  if (Number(ztId) > 0) _loadActionMeta(Number(ztId), 'activate').then((meta) => _loadActivateExecutions(ztId, meta));
 }
 
 let _metaPrefetchBound = false;
@@ -1136,15 +1168,70 @@ function _syncReactivateQuickUsers() {
   document.querySelectorAll('#s5ReactivateQuickUsers [data-rx-user]').forEach((b) => b.classList.toggle('is-on', b.dataset.rxUser === value));
 }
 
-function _renderReactivateBuilds(meta) {
+// list 为空时用 meta 自带的（Bug 所属执行的）构建；切到其他执行时传入该执行的构建
+function _renderReactivateBuilds(meta, list = null) {
   const buildSel = document.getElementById('s5ReactivateBuildSelect');
   if (!buildSel) return;
-  const list = Array.isArray(meta.build_list) && meta.build_list.length
-    ? meta.build_list
-    : Object.entries(meta.builds || {}).map(([id, name]) => ({ id, name }));
+  if (!list) {
+    list = Array.isArray(meta.build_list) && meta.build_list.length
+      ? meta.build_list
+      : Object.entries(meta.builds || {}).map(([id, name]) => ({ id, name }));
+  }
+  if (!list.length) {
+    buildSel.innerHTML = '<option value="">该执行下暂无小版本</option>';
+    return;
+  }
   const original = new Set((meta.opened_builds || []).map(String));
   buildSel.innerHTML = '<option value="">-- 选择影响版本（可选）--</option>'
     + list.map((b) => `<option value="${escapeHtml(String(b.id))}">${escapeHtml(String(b.name))}${original.has(String(b.id)) ? '（原发现版本）' : ''}</option>`).join('');
+}
+
+function _reactivateExecOption(exec, ownId) {
+  const id = Number(exec.id);
+  const tags = [];
+  if (id === ownId) tags.push('Bug 所属执行');
+  if (exec.status_label && exec.status !== 'doing') tags.push(exec.status_label);
+  const text = `${exec.name}${tags.length ? `（${tags.join(' · ')}）` : ''}`;
+  return `<option value="${id}" title="${escapeHtml(String(exec.name))}">${escapeHtml(text)}</option>`;
+}
+
+function _renderReactivateExecutions(meta, executions, selected) {
+  const sel = document.getElementById('s5ReactivateExecSelect');
+  if (!sel) return;
+  const ownId = Number(meta.execution_id) || 0;
+  const rows = Array.isArray(executions) ? executions : [];
+  if (!rows.length) {
+    sel.innerHTML = `<option value="${ownId || ''}">${ownId ? `Bug 所属执行 #${ownId}` : 'Bug 所属执行'}</option>`;
+    return;
+  }
+  const open = rows.filter((e) => e.status !== 'closed');
+  const closed = rows.filter((e) => e.status === 'closed');
+  const group = (label, list) => (list.length
+    ? `<optgroup label="${label}">${list.map((e) => _reactivateExecOption(e, ownId)).join('')}</optgroup>` : '');
+  sel.innerHTML = closed.length
+    ? group('未关闭的执行', open) + group('已关闭的执行', closed)
+    : open.map((e) => _reactivateExecOption(e, ownId)).join('');
+  const want = String(selected || ownId || '');
+  if ([...sel.options].some((o) => o.value === want)) sel.value = want;
+}
+
+async function _onReactivateExecChange(context, execId) {
+  const meta = context.meta || {};
+  const buildSel = document.getElementById('s5ReactivateBuildSelect');
+  context.execId = execId;
+  if (!buildSel) return;
+  if (!execId || execId === Number(meta.execution_id)) {
+    _renderReactivateBuilds(meta);
+    buildSel.disabled = false;
+    return;
+  }
+  buildSel.disabled = true;
+  buildSel.innerHTML = '<option value="">正在读取小版本…</option>';
+  const list = await _loadExecutionBuilds(execId);
+  if (reactivateContext !== context || context.execId !== execId) return;
+  if (list === null) buildSel.innerHTML = '<option value="">读取小版本失败，可重新选择执行重试</option>';
+  else _renderReactivateBuilds(meta, list);
+  buildSel.disabled = false;
 }
 
 function _bindReactivateUi() {
@@ -1173,6 +1260,7 @@ function _bindReactivateUi() {
   });
   panel.addEventListener('change', (ev) => {
     if (ev.target.id === 's5ReactivateUserSelect') _syncReactivateQuickUsers();
+    if (ev.target.id === 's5ReactivateExecSelect') _onReactivateExecChange(reactivateContext, Number(ev.target.value) || 0);
   });
 }
 
@@ -1218,6 +1306,8 @@ export function openS5ReactivateModal(bugDbId, zentaoBugId, opts = {}) {
   if (quick) { quick.hidden = true; quick.innerHTML = ''; }
   const buildSel = document.getElementById('s5ReactivateBuildSelect');
   if (buildSel) { buildSel.innerHTML = '<option value="">正在读取影响版本…</option>'; buildSel.disabled = true; }
+  const execSel = document.getElementById('s5ReactivateExecSelect');
+  if (execSel) { execSel.innerHTML = '<option value="">正在读取执行…</option>'; execSel.disabled = true; }
   const hint = document.getElementById('s5ReactivateMetaHint');
   if (hint) hint.textContent = '';
 
@@ -1235,7 +1325,15 @@ export function openS5ReactivateModal(bugDbId, zentaoBugId, opts = {}) {
     _renderReactivateQuickUsers(meta);
     _renderReactivateBuilds(meta);
     if (buildSel) buildSel.disabled = false;
+    context.execId = Number(meta.execution_id) || 0;
+    _renderReactivateExecutions(meta, [], context.execId);
     if (hint && !Object.keys(meta.users || {}).length) hint.textContent = '未取到禅道候选数据，可直接提交保持原指派';
+    return _loadActivateExecutions(zentaoBugId, meta);
+  }).then((executions) => {
+    if (reactivateContext !== context) return;
+    // 用户在执行列表到达前不可能改选（下拉禁用中），这里按当前选中执行渲染
+    _renderReactivateExecutions(context.meta || {}, executions || [], context.execId);
+    if (execSel) execSel.disabled = false;
   });
 }
 
@@ -1260,6 +1358,8 @@ export async function submitS5Reactivate() {
   const context = reactivateContext;
   if (!context.ztId) return;
   const builds = document.getElementById('s5ReactivateBuildSelect')?.innerHTML || '';
+  const execs = document.getElementById('s5ReactivateExecSelect')?.innerHTML || '';
+  const execValue = document.getElementById('s5ReactivateExecSelect')?.value || '';
   await runZentaoOperation({
     key:`bug:${context.ztId}`, label:`Bug #${context.ztId} 重新激活`,
     modal:'s5ReactivateModal', isCurrent:() => reactivateContext === context,
@@ -1267,7 +1367,12 @@ export async function submitS5Reactivate() {
       reactivateContext = context;
       _buildSearchableUserSelect('s5ReactivateUserSelect', context.meta?.users || {}, assignedTo);
       _renderReactivateQuickUsers(context.meta || {});
-      document.getElementById('s5ReactivateBuildSelect').innerHTML = builds;
+      const buildSel = document.getElementById('s5ReactivateBuildSelect');
+      buildSel.innerHTML = builds;
+      buildSel.value = openedBuild;
+      buildSel.disabled = false;
+      const execSel = document.getElementById('s5ReactivateExecSelect');
+      if (execSel) { execSel.innerHTML = execs; execSel.value = execValue; execSel.disabled = false; }
     },
     run:async () => (await api(`/zentao/bugs/${Number(context.ztId)}/active`, {
       method:'POST', body:{ assigned_to:assignedTo, opened_build:openedBuild ? [openedBuild] : [], comment },
