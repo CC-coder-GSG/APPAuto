@@ -1785,6 +1785,9 @@ body:has(div[style*="position:fixed"][style*="inset:0"]:not(.hidden):not([style*
 .ftree-menu-item--hint { color: var(--w-ink-faint) !important; cursor: default !important; font-size: 12.5px !important; opacity: 1 !important; }
 .ftree-menu-item--hint:hover { background: transparent !important; }
 .ftree-tip-auto { color: var(--w-accent); font-size: 11.5px; margin-left: 4px; }
+/* 菜单锚定在节点上随平移跟随：节点拖出画布时先隐身；菜单打开期间压掉悬停提示，免得盖住菜单或挡住拖动 */
+.ftree-menu.is-offscreen { visibility: hidden; pointer-events: none; }
+body.ftree-menu-open .ftree-echarts-tip { visibility: hidden !important; pointer-events: none !important; }
 
 /* tooltip（备注 / 标记说明气泡，ECharts 注入 body） */
 .ftree-tip-name { font-weight: 800; color: var(--w-ink); margin-bottom: 5px; }

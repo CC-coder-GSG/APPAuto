@@ -249,6 +249,7 @@ function refreshWorkbenchEntry() {
 function close() {
   cancelCopy();
   hideSearch();
+  hideMenu();
   window.showTab && window.showTab(state.originTab || 'mine');
 }
 
@@ -294,7 +295,7 @@ function renderKey() {
     ]
     : [['📝', '功能备注'], ['🧪', '关联用例'], ['▸', '已折叠']];
   el.innerHTML = items.map(([sym, label]) => `<span class="ftree-k-item">${sym}<span>${label}</span></span>`).join('')
-    + '<span class="ftree-k-tip">点击节点打开菜单 · 双击折叠 / 展开 · 滚轮缩放</span>';
+    + '<span class="ftree-k-tip">点击节点打开菜单 · 双击折叠 / 展开 · 拖动平移 · 滚轮缩放</span>';
 }
 
 // ── 右侧进度面板（test 模式）──────────────────────────────
@@ -600,7 +601,8 @@ function tooltipFormatter(params) {
 function buildOption(seriesData, viewState) {
   return {
     backgroundColor: 'transparent',
-    tooltip: { trigger: 'item', enterable: true, appendToBody: true, confine: true,
+    // className：操作菜单打开期间用 CSS 把悬停提示压掉（见 weave.css body.ftree-menu-open）
+    tooltip: { trigger: 'item', enterable: true, appendToBody: true, confine: true, className: 'ftree-echarts-tip',
       extraCssText: 'max-width:360px;white-space:normal;', borderColor: 'rgba(28,25,23,0.12)',
       formatter: tooltipFormatter },
     series: [{
@@ -647,6 +649,8 @@ function renderChart({ view = 'restore' } = {}) {
     state.chart = window.echarts.getInstanceByDom(dom) || window.echarts.init(dom, null, { useDirtyRect: true });
     state.chart.on('click', onNodeClick);
     state.chart.on('dblclick', onNodeDoubleClick);
+    // 每帧绘制后：补丁平移判定 + 让操作菜单跟着节点走（平移/缩放/展开动画都会触发）
+    state.chart.on('rendered', onChartRendered);
     window.addEventListener('resize', resize);
     bindRoamPersist();
     firstInit = true;
@@ -687,7 +691,27 @@ function renderChart({ view = 'restore' } = {}) {
   resize();
 }
 
-function resize() { if (state.chart && !(state.chart.isDisposed && state.chart.isDisposed())) state.chart.resize(); }
+function resize() {
+  if (state.chart && !(state.chart.isDisposed && state.chart.isDisposed())) state.chart.resize();
+  positionMenu();
+}
+
+// ECharts 树图只在「整棵树的包围框」内按下才允许平移/缩放（TreeView._updateController 的
+// pointerChecker），从画布边缘或两簇分支间的大片空白拖动会没反应。每次渲染都会重设该判定，
+// 所以在 rendered 里换成"画布任意位置都可以"。
+const roamAnywhere = () => true;
+function patchRoamAnywhere() {
+  try {
+    const series = state.chart.getModel().getSeriesByIndex(0);
+    const view = series && state.chart.getViewOfSeriesModel && state.chart.getViewOfSeriesModel(series);
+    const ctrl = view && view._controller;
+    if (ctrl && ctrl.pointerChecker !== roamAnywhere) ctrl.setPointerChecker(roamAnywhere);
+  } catch (e) { /* 内部结构变化时退回 ECharts 默认行为 */ }
+}
+function onChartRendered() {
+  patchRoamAnywhere();
+  if (menuAnchor.nodeId) positionMenu();
+}
 function fit() { renderChart({ view: 'reset' }); }
 
 // ── 视角（缩放/平移）持久化：让操作/刷新后停留在原位 ────────
@@ -848,10 +872,9 @@ function focusNode(id) {
 }
 
 // ── 节点点击 → 操作浮层 ───────────────────────────────────
-let nodeClickTimer = null;
+// 单击立即开菜单（菜单错开点击点摆放，不会挡住双击的第二下）；双击的第二下先被
+// 「点菜单外即收起」关掉、再被 onNodeClick 的同节点判定吞掉，最后由这里折叠/展开。
 function onNodeDoubleClick(params) {
-  clearTimeout(nodeClickTimer);
-  nodeClickTimer = null;
   hideMenu();
   const node = params.data && params.data._meta;
   if (!node || state.copyMode || !(node.children || []).length) return;
@@ -869,7 +892,6 @@ function onNodeDoubleClick(params) {
 }
 
 function onNodeClick(params) {
-  clearTimeout(nodeClickTimer);
   const m = params.data && params.data._meta;
   if (!m) return;
   // 复制选择态：点击节点 = 选定目标，而非打开操作菜单
@@ -877,11 +899,10 @@ function onNodeClick(params) {
   const ev = params.event && params.event.event;
   const x = ev ? ev.clientX : window.innerWidth / 2;
   const y = ev ? ev.clientY : window.innerHeight / 2;
-  // 留出双击时间，避免第一次点击弹出的菜单遮挡第二次点击。
-  nodeClickTimer = setTimeout(() => {
-    nodeClickTimer = null;
-    openMenu(m, x, y);
-  }, 350);
+  // 正是这一下刚把同一节点的菜单收起（再点一次 = 收起 / 双击的第二下）：不再重开
+  const cb = menuClosedBy;
+  if (cb.nodeId === m.id && performance.now() - cb.t < 400 && Math.hypot(x - cb.x, y - cb.y) <= 5) return;
+  openMenu(m, x, y);
 }
 
 // ── 复制节点（子树深拷贝到另一节点下，仅节点+备注，不含测试状态）─────
@@ -998,18 +1019,89 @@ function openMenu(node, x, y) {
   menu.querySelectorAll('.ftree-menu-item:not([disabled])').forEach((btn) => {
     btn.onclick = () => { hideMenu(); flat[Number(btn.dataset.i)].act(); };
   });
-  // 定位（避免溢出视口）
-  menu.classList.remove('hidden');
-  const r = menu.getBoundingClientRect();
-  const px = Math.min(x, window.innerWidth - r.width - 12);
-  const py = Math.min(y, window.innerHeight - r.height - 12);
-  menu.style.left = Math.max(8, px) + 'px';
-  menu.style.top = Math.max(8, py) + 'px';
-  // 标记"本次点击刚打开菜单"，让随后冒泡到 document 的同一次 click 不要立刻关掉它。
-  menuJustOpened = true;
+  // 锚定到节点：记下点击点相对节点的偏移，之后平移/缩放时按节点的新位置重新摆放
+  menu.classList.remove('hidden', 'is-offscreen');
+  document.body.classList.add('ftree-menu-open');
+  menuAnchor.nodeId = node.id;
+  menuAnchor.idx = -1;
+  const p = nodeClientPos(node.id);
+  menuAnchor.dx = p && p !== 'pending' ? x - p.x : 0;
+  menuAnchor.dy = p && p !== 'pending' ? y - p.y : 0;
+  menuAnchor.fallback = { x, y };
+  menuAnchor.side = null;   // 首次摆放时按空间决定朝向（见 positionMenu）
+  positionMenu();
 }
-let menuJustOpened = false;
-function hideMenu() { const m = $('ftreeMenu'); if (m) m.classList.add('hidden'); }
+
+// ── 操作菜单的锚定与跟随 ─────────────────────────────────
+const menuAnchor = { nodeId: 0, dx: 0, dy: 0, idx: -1, data: null, fallback: null, side: null };
+const menuClosedBy = { nodeId: 0, t: 0, x: 0, y: 0 };   // 最近一次「点菜单外收起」：节点 + 点击位置
+
+// 节点当前在视口中的坐标；节点已不在图上（被折叠/删除）返回 null，图元尚未建好返回 'pending'
+function nodeClientPos(nodeId) {
+  const dom = $('ftreeCanvas');
+  if (!state.chart || !dom) return 'pending';
+  try {
+    const data = state.chart.getModel().getSeriesByIndex(0).getData();
+    let idx = menuAnchor.data === data ? menuAnchor.idx : -1;
+    const cached = idx >= 0 ? data.getRawDataItem(idx) : null;
+    if (!cached || Number(cached.value) !== Number(nodeId)) {
+      idx = -1;
+      for (let i = 0; i < data.count(); i++) {
+        const raw = data.getRawDataItem(i);
+        if (raw && Number(raw.value) === Number(nodeId)) { idx = i; break; }
+      }
+      menuAnchor.data = data;
+      menuAnchor.idx = idx;
+    }
+    if (idx < 0) return null;
+    const el = data.getItemGraphicEl(idx);
+    if (!el) return 'pending';
+    const t = el.getComputedTransform();
+    const r = dom.getBoundingClientRect();
+    return { x: r.left + (t ? t[4] : el.x), y: r.top + (t ? t[5] : el.y), rect: r };
+  } catch (e) { return 'pending'; }
+}
+
+function positionMenu() {
+  const menu = $('ftreeMenu');
+  if (!menu || menu.classList.contains('hidden') || !menuAnchor.nodeId) return;
+  const p = nodeClientPos(menuAnchor.nodeId);
+  if (p === null) { hideMenu(); return; }   // 节点被折叠 / 删除：菜单随之收起
+  let ax, ay;
+  if (p === 'pending') {
+    if (!menuAnchor.fallback) return;
+    ax = menuAnchor.fallback.x; ay = menuAnchor.fallback.y;
+  } else {
+    ax = p.x + menuAnchor.dx; ay = p.y + menuAnchor.dy;
+    // 节点被拖出画布：菜单先隐身，拖回来再出现
+    const r = p.rect;
+    menu.classList.toggle('is-offscreen', p.x < r.left || p.x > r.right || p.y < r.top || p.y > r.bottom);
+  }
+  // offsetWidth 不受弹出动画 scale 影响；错开点击点摆放，避免挡住双击的第二下。
+  // 朝向带"粘性"：当前一侧放不下、另一侧放得下才换边，跟随拖动时不会左右来回跳
+  const w = menu.offsetWidth;
+  const h = menu.offsetHeight;
+  const fit = {
+    right: ax + 14 + w <= window.innerWidth - 8, left: ax - 14 - w >= 8,
+    down: ay + 10 + h <= window.innerHeight - 8, up: ay - 10 - h >= 8,
+  };
+  const side = menuAnchor.side || (menuAnchor.side = { left: !fit.right, up: !fit.down });
+  if (side.left ? (!fit.left && fit.right) : (!fit.right && fit.left)) side.left = !side.left;
+  if (side.up ? (!fit.up && fit.down) : (!fit.down && fit.up)) side.up = !side.up;
+  const left = menuAnchor.side.left ? ax - 14 - w : ax + 14;
+  const top = menuAnchor.side.up ? ay - 10 - h : ay + 10;
+  const clamp = (v, max) => Math.round(Math.max(8, Math.min(v, max)));
+  menu.style.left = clamp(left, window.innerWidth - w - 8) + 'px';
+  menu.style.top = clamp(top, window.innerHeight - h - 8) + 'px';
+}
+
+function hideMenu() {
+  const m = $('ftreeMenu');
+  if (m) m.classList.add('hidden');
+  menuAnchor.nodeId = 0;
+  menuAnchor.fallback = null;
+  document.body.classList.remove('ftree-menu-open');
+}
 
 function currentUserId() { return Number((window.currentUser && window.currentUser.id) || 0); }
 
@@ -1506,14 +1598,27 @@ document.addEventListener('change', (e) => {
   if (e.target && e.target.id === 'ftreeCompareSel') setCompare(e.target.value);
 });
 
-// 关闭操作菜单：点菜单外任意处（含画布空白）都关；点菜单内部不关。
-// 打开菜单的那一次 click 由 menuJustOpened 吸收，避免开了又被自己关掉。
-document.addEventListener('click', (e) => {
+// 关闭操作菜单：在菜单外「点一下」（按下到松开位移很小）就收起；按住拖动是平移视角，
+// 菜单保持打开并跟着节点走。松开在 click 之前触发，所以点到别的节点时先收起、再由
+// onNodeClick 打开新的；点同一节点则由 menuClosedBy 判定为收起。
+let menuPress = null;
+document.addEventListener('pointerdown', (e) => {
   const menu = $('ftreeMenu');
-  if (!menu || menu.classList.contains('hidden')) return;
-  if (menuJustOpened) { menuJustOpened = false; return; }
-  if (!menu.contains(e.target)) hideMenu();
-});
+  menuPress = (menu && !menu.classList.contains('hidden') && !menu.contains(e.target))
+    ? { x: e.clientX, y: e.clientY, id: e.pointerId } : null;
+}, true);
+document.addEventListener('pointerup', (e) => {
+  const press = menuPress;
+  menuPress = null;
+  if (!press || press.id !== e.pointerId || !menuAnchor.nodeId) return;
+  if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) return;   // 拖动：保留菜单
+  menuClosedBy.nodeId = menuAnchor.nodeId;
+  menuClosedBy.t = performance.now();
+  menuClosedBy.x = e.clientX;
+  menuClosedBy.y = e.clientY;
+  hideMenu();
+}, true);
+document.addEventListener('pointercancel', () => { menuPress = null; }, true);
 
 // ESC：优先关编辑弹窗，否则关操作菜单；「/」聚焦搜索
 document.addEventListener('keydown', (e) => {
