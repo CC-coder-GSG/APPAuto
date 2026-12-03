@@ -640,7 +640,7 @@ export async function departUser(userId, name) {
     left.length ? `
 名下还有：${left.join('、')}，建议先转交给其他同事。` : '',
   ].join('');
-  const values = await formDialog({
+  const pending$ = formDialog({
     icon: 'i-user',
     title: '办理离职',
     sub: name,
@@ -650,11 +650,13 @@ export async function departUser(userId, name) {
       name: 'left_at',
       label: '最后在职日',
       value: todayISODate(),
-      placeholder: 'YYYY-MM-DD',
-      maxlength: 10,
-      validate: (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? '' : '请输入有效日期，格式 YYYY-MM-DD'),
+      validate: (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? '' : '请选择有效日期'),
     }],
   });
+  // 对话框字段是同步挂载的：换成日期框后 shell.js 会接管为自绘日历（点击弹出，仍可直接键入）
+  const dateInput = document.querySelector('#taskOpDialog #taskOpField0');
+  if (dateInput) dateInput.type = 'date';
+  const values = await pending$;
   if (!values) return;
   try {
     await api(`/users/${userId}/departure`, { method: 'PUT', headers: window.H, body: { left_at: values.left_at } });

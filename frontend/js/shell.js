@@ -581,6 +581,26 @@
     }, true);
     window.addEventListener("resize", () => { closeSelectMenu(); closeCalendar(); });
     window.addEventListener("blur", () => { closeSelectMenu(); closeCalendar(); });
+    // 浮层打开时 Esc / 回车先归浮层：通用对话框（task-dialog.js）在 window 捕获阶段拦 Esc=取消、
+    // 回车=确定，会抢在日历/下拉之前把整个对话框关掉或用旧值提交。本监听在页面初始化时注册，
+    // 早于对话框首次打开时才注册的那个，同在 window 捕获阶段故先执行。
+    window.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" && e.key !== "Enter") return;
+      const t = e.target;
+      if (cal) {
+        if (cal.contains(t)) { e.stopImmediatePropagation(); onCalendarKey(e); return; }
+        if (e.key === "Escape") {
+          e.preventDefault(); e.stopImmediatePropagation();
+          const inp = calInp; closeCalendar(); inp && inp.focus({ preventScroll: true });
+        }
+        return; // 输入框里回车：交给原有逻辑关日历，对话框照常确认
+      }
+      if (menu) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (e.key === "Enter") chooseOption(menuAct);
+        else { const s = menuSel; closeSelectMenu(); s && s.focus({ preventScroll: true }); }
+      }
+    }, true);
   }
 
   /* ── 7. 展开态需求卡：GPU 旋转流光层 ───────────────── */
