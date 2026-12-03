@@ -558,7 +558,7 @@ function ensureInited() {
     testerWrap?.classList.remove('hidden');
     const users = window.users || [];
     if (testerSel) {
-      testerSel.innerHTML = `<option value="">全部</option>${users.map((u) => `<option value="${u.id}">${u.display_name || u.username}</option>`).join('')}`;
+      testerSel.innerHTML = `<option value="">全部</option>${window.userFilterOptions(users)}`;
       if (prevTester) testerSel.value = prevTester;
       window.SelectMemory && window.SelectMemory.apply('fieldTestFilterTester');
     }

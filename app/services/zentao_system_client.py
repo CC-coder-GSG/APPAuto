@@ -52,6 +52,17 @@ def get_user_zentao_client(user_id: int, db: Session) -> Optional[ZentaoClient]:
     return _try_user(user_id, db)
 
 
+def _bound_in_service_user_ids(db: Session) -> list[tuple[int]]:
+    """兜底候选：有禅道绑定且未离职的用户（离职员工的禅道账号多半已停用）。"""
+    return (
+        db.query(UserZentaoBinding.user_id)
+        .join(User, User.id == UserZentaoBinding.user_id)
+        .filter(User.left_at.is_(None))
+        .order_by(UserZentaoBinding.user_id.asc())
+        .all()
+    )
+
+
 def get_system_zentao_client(db: Session) -> Optional[ZentaoClient]:
     # 1) Try the preferred usernames first
     for username in PREFERRED_USERNAMES:
@@ -63,7 +74,7 @@ def get_system_zentao_client(db: Session) -> Optional[ZentaoClient]:
 
     # 2) Any admin with a binding
     admin_ids = [
-        uid for (uid,) in db.query(User.id).filter(User.role == UserRole.ADMIN).all()
+        uid for (uid,) in db.query(User.id).filter(User.role == UserRole.ADMIN, User.left_at.is_(None)).all()
     ]
     for uid in admin_ids:
         client = _try_user(uid, db)
@@ -72,7 +83,7 @@ def get_system_zentao_client(db: Session) -> Optional[ZentaoClient]:
 
     # 3) Any user with a valid binding
     candidate_ids = [
-        uid for (uid,) in db.query(UserZentaoBinding.user_id).all()
+        uid for (uid,) in _bound_in_service_user_ids(db)
     ]
     for uid in candidate_ids:
         client = _try_user(uid, db)
@@ -117,13 +128,13 @@ def get_system_zentao_web_login(db: Session) -> Optional["ZentaoWebLogin"]:
             if login:
                 return login
     admin_ids = [
-        uid for (uid,) in db.query(User.id).filter(User.role == UserRole.ADMIN).all()
+        uid for (uid,) in db.query(User.id).filter(User.role == UserRole.ADMIN, User.left_at.is_(None)).all()
     ]
     for uid in admin_ids:
         login = _try_web_login(uid, db)
         if login:
             return login
-    for (uid,) in db.query(UserZentaoBinding.user_id).all():
+    for (uid,) in _bound_in_service_user_ids(db):
         login = _try_web_login(uid, db)
         if login:
             return login

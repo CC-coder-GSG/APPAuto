@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
@@ -20,6 +22,7 @@ def _user_to_dict(user: User) -> dict:
         "is_active": user.is_active,
         "expires_at": user.expires_at.isoformat() + "Z" if user.expires_at else None,
         "zentao_account": user.zentao_account,
+        "left_at": user.left_at.isoformat() if user.left_at else None,
         "created_at": user.created_at.isoformat(),
     }
 
@@ -137,6 +140,69 @@ class UserService:
         db.commit()
         audit(db, action="user.update_team_status", target_type="user", actor_id=actor_id, target_id=str(user.id), detail=f"{old_value}->{user.is_team_member}")
         return {"message": "Team member status updated"}
+
+    @staticmethod
+    def pending_work(db: Session, user_id: int) -> dict:
+        """办理离职前提示：该用户手上还没完成、需要转交的事项数量。"""
+        from app.models import FeedbackRecord, Requirement, TaskBoardTask
+        from app.models.enums import FeedbackStatus, TaskBoardStatus
+
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        requirements = (
+            db.query(Requirement)
+            .filter(Requirement.owner_id == user_id, Requirement.test_completed.is_(False))
+            .count()
+        )
+        feedbacks = (
+            db.query(FeedbackRecord)
+            .filter(
+                FeedbackRecord.assignee_id == user_id,
+                FeedbackRecord.status.in_([FeedbackStatus.PENDING, FeedbackStatus.PROCESSING]),
+            )
+            .count()
+        )
+        tasks = (
+            db.query(TaskBoardTask)
+            .filter(
+                TaskBoardTask.assignee_id == user_id,
+                TaskBoardTask.status.in_([TaskBoardStatus.TODO, TaskBoardStatus.IN_PROGRESS, TaskBoardStatus.BLOCKED]),
+            )
+            .count()
+        )
+        return {"requirements": requirements, "feedbacks": feedbacks, "tasks": tasks}
+
+    @staticmethod
+    def set_departure(db: Session, user_id: int, left_at: date | None, actor_id: int | None = None) -> dict:
+        """办理离职（left_at 非空）或撤销离职（left_at 为空）。
+
+        离职：保留组员身份（历史数据仍计入团队统计），禁止登录并踢下线。
+        撤销：清空离职日期并恢复登录。
+        """
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        if actor_id is not None and user.id == actor_id and left_at is not None:
+            raise HTTPException(status_code=400, detail="不能为当前登录用户办理离职")
+        old_value = user.left_at.isoformat() if user.left_at else None
+        user.left_at = left_at
+        if left_at is not None:
+            user.is_active = False
+            user.session_token = None
+            user.session_token_mobile = None
+        else:
+            user.is_active = True
+        db.commit()
+        audit(
+            db,
+            action="user.depart" if left_at else "user.undo_depart",
+            target_type="user",
+            actor_id=actor_id,
+            target_id=str(user.id),
+            detail=f"{old_value}->{left_at.isoformat() if left_at else None}",
+        )
+        return {"message": "已办理离职" if left_at else "已撤销离职", **_user_to_dict(user)}
 
     @staticmethod
     def update_tab_permissions(db: Session, user_id: int, tab_keys: list[str], actor_id: int | None = None) -> dict:

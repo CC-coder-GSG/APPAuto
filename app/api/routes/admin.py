@@ -133,6 +133,8 @@ def admin_data_overview(current_user=Depends(get_current_user), db: Session = De
                 "role": u.role.value,
                 "is_team_member": u.is_team_member,
                 "allowed_tabs": get_allowed_tabs(u),
+                "is_active": u.is_active,
+                "left_at": u.left_at.isoformat() if u.left_at else None,
                 "created_at": u.created_at.isoformat(),
             }
             for u in db.query(User).order_by(User.id.asc()).all()

@@ -91,7 +91,7 @@ function fillActorOptions(savedActorId = '0') {
   const select = document.getElementById('activityActorSelect');
   if (!select || !window.currentUser || window.currentUser.role !== 'admin') return;
   const users = window.users || [];
-  select.innerHTML = '<option value="0">全部人员</option>' + users.map((user) => `<option value="${user.id}">${user.display_name || user.username}</option>`).join('');
+  select.innerHTML = '<option value="0">全部人员</option>' + window.userFilterOptions(users);
   select.value = Array.from(select.options).some((opt) => opt.value === String(savedActorId)) ? String(savedActorId) : '0';
 }
 

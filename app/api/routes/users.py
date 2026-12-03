@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -27,6 +28,11 @@ class UserRoleUpdatePayload(BaseModel):
 
 class TeamStatusPayload(BaseModel):
     is_team_member: bool
+
+
+class DeparturePayload(BaseModel):
+    # 最后在职日；传 null 表示撤销离职
+    left_at: Optional[date] = None
 
 
 class DisplayNamePayload(BaseModel):
@@ -77,6 +83,18 @@ def update_user_role(user_id: int, payload: UserRoleUpdatePayload, current_user=
 def update_user_team_status(user_id: int, payload: TeamStatusPayload, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
     ensure_admin(current_user)
     return UserService.update_team_status(db, user_id, payload.is_team_member, actor_id=current_user.id)
+
+
+@router.get("/users/{user_id}/pending-work")
+def get_user_pending_work(user_id: int, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+    ensure_admin(current_user)
+    return UserService.pending_work(db, user_id)
+
+
+@router.put("/users/{user_id}/departure")
+def update_user_departure(user_id: int, payload: DeparturePayload, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+    ensure_admin(current_user)
+    return UserService.set_departure(db, user_id, payload.left_at, actor_id=current_user.id)
 
 
 @router.put("/users/{user_id}/display-name")

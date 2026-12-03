@@ -26,6 +26,7 @@ from app.models import (
 from app.services.audit_service import audit
 from app.services.permission_service import has_tab_access
 from app.services.sse_service import sse_publish
+from app.services.staff_scope import in_service_clause
 from app.utils.time_utils import local_now
 
 
@@ -91,12 +92,15 @@ class TaskBoardService:
             raise ValidationFailed("任务不存在")
         return task
 
-    def _validate_assignee(self, assignee_id: int | None) -> User | None:
+    def _validate_assignee(self, assignee_id: int | None, keep_id: int | None = None) -> User | None:
         if assignee_id is None:
             return None
         user = self.db.query(User).filter(User.id == assignee_id).first()
         if not user:
             raise ValidationFailed("指派对象不存在")
+        # 原指派人保持不变时放行，避免离职员工名下的历史任务无法编辑
+        if user.left_at is not None and assignee_id != keep_id:
+            raise ValidationFailed(f"{user.shown_name} 已离职，不能再指派任务")
         return user
 
     def _resolve_target_label(self, target_type: str | None, target_id: int | None) -> str | None:
@@ -295,7 +299,7 @@ class TaskBoardService:
     def list_team_candidates(self) -> list[dict[str, Any]]:
         rows = (
             self.db.query(User)
-            .filter(User.is_team_member.is_(True))
+            .filter(User.is_team_member.is_(True), in_service_clause())
             .order_by(User.id.asc())
             .all()
         )
@@ -414,7 +418,7 @@ class TaskBoardService:
 
         if "assignee_id" in patch:
             new_assignee = patch["assignee_id"]
-            self._validate_assignee(new_assignee)
+            self._validate_assignee(new_assignee, keep_id=old_assignee_id)
             task.assignee_id = new_assignee
             if new_assignee and new_assignee != old_assignee_id:
                 task.assigner_id = actor.id

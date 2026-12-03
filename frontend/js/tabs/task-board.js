@@ -426,6 +426,7 @@ export function closeModal() {
 function resetForm() {
   document.getElementById('taskBoardFormTitle').value = '';
   document.getElementById('taskBoardFormDescription').value = '';
+  document.getElementById('taskBoardFormAssignee').querySelectorAll('option[data-departed]').forEach((o) => o.remove());
   document.getElementById('taskBoardFormAssignee').value = '';
   document.getElementById('taskBoardFormPriority').value = 'normal';
   document.getElementById('taskBoardFormBoardDate').value = state.date || todayISO();
@@ -687,7 +688,17 @@ export async function openEdit(taskId) {
     if (kicker) kicker.textContent = `平台任务 #${detail.id} · ${STATUS_META[detail.status]?.label || STATUS_LABEL_EXTRA[detail.status] || detail.status || ''}`;
     document.getElementById('taskBoardFormTitle').value = detail.title || '';
     document.getElementById('taskBoardFormDescription').value = detail.description || '';
-    document.getElementById('taskBoardFormAssignee').value = detail.assignee_id ? String(detail.assignee_id) : '';
+    const assigneeSel = document.getElementById('taskBoardFormAssignee');
+    assigneeSel.querySelectorAll('option[data-departed]').forEach((o) => o.remove());
+    // 原指派人已离职（不在候选里）：临时补一项，避免保存时被悄悄清空
+    if (detail.assignee_id && !state.candidates.some((u) => Number(u.id) === Number(detail.assignee_id))) {
+      const opt = document.createElement('option');
+      opt.value = String(detail.assignee_id);
+      opt.dataset.departed = '1';
+      opt.textContent = `${detail.assignee_name || '#' + detail.assignee_id}(已离职)`;
+      assigneeSel.appendChild(opt);
+    }
+    assigneeSel.value = detail.assignee_id ? String(detail.assignee_id) : '';
     document.getElementById('taskBoardFormPriority').value = detail.priority || 'normal';
     document.getElementById('taskBoardFormBoardDate').value = detail.board_date || todayISO();
     document.getElementById('taskBoardFormDueAt').value = detail.due_at ? detail.due_at.slice(0, 16) : '';

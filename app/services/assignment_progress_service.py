@@ -12,6 +12,7 @@ from app.models.final_test_record import FinalTestRecord
 from app.models.user import User
 from app.models.task_board import TaskBoardTask
 from app.models.zentao_task_mirror import ZentaoTaskMirror
+from app.services.staff_scope import in_service_clause
 from app.services.workbench_link_service import WorkbenchLinkService
 from app.services.workbench_service import WorkbenchService
 from app.utils.time_utils import local_now
@@ -288,7 +289,7 @@ class AssignmentProgressService:
         states = {(r.user_id, r.requirement_id): r for r in records}
         # Include team members who have not started, plus existing participants.
         users = self.db.query(User).filter(or_(
-            (User.is_active.is_(True) & User.is_team_member.is_(True)),
+            (User.is_active.is_(True) & User.is_team_member.is_(True) & in_service_clause()),
             User.id.in_({r.user_id for r in records}),
         )).all()
         owners = []

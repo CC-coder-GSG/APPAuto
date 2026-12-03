@@ -27,6 +27,7 @@ from app.models import (
     LearningQuizStatus as QuizStatus,
     User,
 )
+from app.services.staff_scope import present_since_clause
 from app.utils.office_convert import convert_to_pdf
 
 
@@ -902,7 +903,16 @@ def create_learning_router(current_user_dependency: Callable) -> APIRouter:
             .filter(LearningSubmission.quiz_id == quiz.id, LearningSubmission.is_preview.is_(False))
             .all()
         )
-        expected = db.query(User).filter(User.is_team_member.is_(True), User.id != quiz.creator_id).count()
+        # 应答人数：出题时仍在职的组员（之后离职的保留，之前离职的不算）
+        expected = (
+            db.query(User)
+            .filter(
+                User.is_team_member.is_(True),
+                User.id != quiz.creator_id,
+                present_since_clause(quiz.created_at),
+            )
+            .count()
+        )
         answer_map = {q.id: [] for q in quiz.questions}
         for submission in submissions:
             for answer in submission.answers:

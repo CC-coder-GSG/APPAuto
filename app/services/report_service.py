@@ -26,6 +26,7 @@ from app.models import (
     Version,
     VersionType,
 )
+from app.services.staff_scope import present_since_clause
 from app.utils.time_utils import local_now
 
 
@@ -882,7 +883,14 @@ class ReportService:
         }
         if all_users_mode:
             team = []
-            all_users = self.db.query(User).filter(User.is_team_member.is_(True)).order_by(User.id.asc()).all()
+            # 团队合计（team_ids）仍含离职员工的历史数据；对比栏只列在职期与查询区间
+            # 有重叠的人，离职早于区间起点的员工不再占一栏。
+            all_users = (
+                self.db.query(User)
+                .filter(User.is_team_member.is_(True), present_since_clause(start_date))
+                .order_by(User.id.asc())
+                .all()
+            )
             for u in all_users:
                 m = metrics_for_user(u.id)
                 team.append({"user_id": u.id, "username": u.shown_name, **m})

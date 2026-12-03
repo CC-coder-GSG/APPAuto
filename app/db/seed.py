@@ -330,6 +330,7 @@ def ensure_user_schema_compat(db: Session) -> None:
         ("account_type", "VARCHAR(20) NOT NULL DEFAULT 'internal'"),
         ("is_active", "BOOLEAN NOT NULL DEFAULT 1"),
         ("expires_at", "DATETIME"),
+        ("left_at", "DATE"),
     ):
         if column not in cols:
             db.execute(text(f"ALTER TABLE users ADD COLUMN {column} {ddl}"))

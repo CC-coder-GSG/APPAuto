@@ -295,7 +295,8 @@ class RequirementService:
             r[0]
             for r in self.db.query(Requirement.zentao_req_id).filter(Requirement.major_version_id == target_major_version_id).all()
         }
-        valid_user_ids = {u[0] for u in self.db.query(User.id).all()}
+        # 关联到新大版本时，离职员工不再继承负责人
+        valid_user_ids = {u[0] for u in self.db.query(User.id).filter(User.left_at.is_(None)).all()}
 
         created_count = 0
         skipped_count = 0

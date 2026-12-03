@@ -42,7 +42,8 @@ def validate_selection(db: Session, major_id: int, requirement_ids: list[int]) -
 
 
 def validate_assignments(db: Session, major_id: int, assignments: list[dict]) -> list[dict]:
-    validate_selection(db, major_id, [a["requirement_id"] for a in assignments])
+    _, reqs = validate_selection(db, major_id, [a["requirement_id"] for a in assignments])
+    current_owner = {r.id: r.owner_id for r in reqs}
     by_id: dict[int, dict] = {}
     for item in assignments:
         rid = item["requirement_id"]
@@ -50,7 +51,12 @@ def validate_assignments(db: Session, major_id: int, assignments: list[dict]) ->
             raise HTTPException(400, f"需求 #{rid} 包含冲突的负责人设置")
         by_id[rid] = item
     owner_ids = {a["owner_id"] for a in by_id.values() if a.get("owner_id") is not None}
-    known = {u.id for u in db.query(User).filter(User.id.in_(owner_ids)).all()} if owner_ids else set()
-    if owner_ids - known:
+    owners = {u.id: u for u in db.query(User).filter(User.id.in_(owner_ids)).all()} if owner_ids else {}
+    if owner_ids - set(owners):
         raise HTTPException(400, "所选负责人账号不存在，请重新加载后选择")
+    # 离职员工不能接新需求；原负责人保持不变时放行
+    for rid, item in by_id.items():
+        owner = owners.get(item.get("owner_id"))
+        if owner is not None and owner.left_at is not None and current_owner.get(rid) != owner.id:
+            raise HTTPException(400, f"{owner.shown_name} 已离职，不能再指派为负责人")
     return list(by_id.values())

@@ -356,7 +356,10 @@ export function renderDataOverview() {
             ${dmBtn('重命名', `renameUserDisplayName(${u.id}, '${safeDisplayName}', '${safeUsername}')`)}
             ${dmBtn('禅道账号', `editUserZentaoAccount(${u.id}, '${safeZentaoAcc}', '${safeUsername}')`, { icon: 'plug' })}
             ${dmBtn(`设为${u.role === 'admin' ? '普通用户' : '管理员'}`, `toggleRole(${u.id},'${u.role}')`)}
-            ${dmBtn(u.is_team_member ? '设为编外' : '设为组员', `toggleTeamMember(${u.id}, ${u.is_team_member ? false : true})`)}
+            ${dmBtn(u.is_team_member ? '设为编外' : '设为组员', `toggleTeamMember(${u.id}, ${u.is_team_member ? false : true})`, { title: '编外：从不计入团队统计（如同步机器人、外部协作）。员工离职请用「办理离职」' })}
+            ${u.left_at
+              ? dmBtn('撤销离职', `undoDepartUser(${u.id}, '${safeDisplayName}')`)
+              : dmBtn('办理离职', `departUser(${u.id}, '${safeDisplayName}')`, { title: '保留历史统计，不再出现在指派下拉，报表对比栏按在职期显示，并禁止登录' })}
             ${dmBtn('重置密码', `resetUserPassword(${u.id}, '${safeUsername}')`)}
             ${dmBtn('删除', `removeUser(${u.id}, '${safeUsername}')`, { kind: 'danger' })}
           </div>` : '';
@@ -367,6 +370,7 @@ export function renderDataOverview() {
             <div class="dm-user-tags">
               ${u.role === 'admin' ? dmChip('管理员', 'warn') : dmChip('普通用户', 'outline')}
               ${u.is_team_member ? dmChip('组员', 'ok') : dmChip('编外', 'muted')}
+              ${u.left_at ? dmChip(`已离职 ${escapeHtmlData(u.left_at)}`, 'warn', '最后在职日；历史数据仍计入团队统计') : ''}
               ${perms}
               ${u.zentao_account ? dmChip(`禅道 ${escapeHtmlData(u.zentao_account)}`, 'info') : dmChip('未绑定禅道', 'muted')}
             </div>
@@ -614,6 +618,63 @@ export async function toggleTeamMember(userId, targetStatus) {
     await window.loadUsers();
   } catch (err) {
     window.showMessage && window.showMessage(err.message || '组员状态更新失败', 'error');
+  }
+}
+
+function todayISODate() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export async function departUser(userId, name) {
+  let pending = null;
+  try {
+    pending = await (await api(`/users/${userId}/pending-work`)).json();
+  } catch (_) { /* 统计失败不阻塞办理 */ }
+  const left = [];
+  if (pending?.requirements) left.push(`未测完的负责需求 ${pending.requirements} 条`);
+  if (pending?.feedbacks) left.push(`待处理反馈 ${pending.feedbacks} 条`);
+  if (pending?.tasks) left.push(`未完成看板任务 ${pending.tasks} 个`);
+  const message = [
+    '离职后：历史数据仍计入团队统计；不再出现在指派下拉和缺考名单；报表团队对比只在查询区间与在职期重叠时显示；账号禁止登录并立即下线。',
+    left.length ? `
+名下还有：${left.join('、')}，建议先转交给其他同事。` : '',
+  ].join('');
+  const values = await formDialog({
+    icon: 'i-user',
+    title: '办理离职',
+    sub: name,
+    message,
+    okText: '确认离职',
+    fields: [{
+      name: 'left_at',
+      label: '最后在职日',
+      value: todayISODate(),
+      placeholder: 'YYYY-MM-DD',
+      maxlength: 10,
+      validate: (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? '' : '请输入有效日期，格式 YYYY-MM-DD'),
+    }],
+  });
+  if (!values) return;
+  try {
+    await api(`/users/${userId}/departure`, { method: 'PUT', headers: window.H, body: { left_at: values.left_at } });
+    window.showMessage && window.showMessage(`${name} 已办理离职`, 'success');
+    await loadDataOverview();
+    await window.loadUsers();
+  } catch (err) {
+    window.showMessage && window.showMessage(err.message || '办理离职失败', 'error');
+  }
+}
+
+export async function undoDepartUser(userId, name) {
+  if (!(await confirmDialog({ icon: 'i-user', title: '撤销离职', sub: name, message: '清除离职日期并恢复登录，重新出现在指派下拉和报表中。', okText: '撤销离职' }))) return;
+  try {
+    await api(`/users/${userId}/departure`, { method: 'PUT', headers: window.H, body: { left_at: null } });
+    window.showMessage && window.showMessage(`已撤销 ${name} 的离职`, 'success');
+    await loadDataOverview();
+    await window.loadUsers();
+  } catch (err) {
+    window.showMessage && window.showMessage(err.message || '撤销离职失败', 'error');
   }
 }
 
@@ -1268,6 +1329,8 @@ window.OmniQADataTab = {
   renderDataOverview,
   toggleRole,
   toggleTeamMember,
+  departUser,
+  undoDepartUser,
   removeUser,
   renameUserDisplayName,
   editUserZentaoAccount,

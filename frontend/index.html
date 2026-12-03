@@ -11,7 +11,7 @@
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261202-as-2"></script>
+  <script type="module" src="/static/js/app.js?v=20261203-dep-1"></script>
   <script src="/static/js/weave-motion.js?v=20261127-rpt-1" defer></script>
   <script src="/static/js/shell.js?v=20261127-rpt-1" defer></script>
   <script>
@@ -2722,6 +2722,20 @@ async function init(){
   await showTab(automationLink && canOpenAutomation ? 'testcase-center' : getDefaultVisibleTab());
 }
 
+// 离职员工（left_at 非空）：筛选下拉归到底部「已离职」分组，历史仍可查；
+// 指派类下拉用 assignableUsers 排除，只保留当前已选中的那位（显示「(已离职)」）。
+function _userOptEsc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+window.userPickLabel=function(u){return (u.display_name||u.username)+(u.left_at?'(已离职)':'')};
+window.userFilterOptions=function(list,label){
+  const name=label||(u=>u.display_name||u.username);
+  const opt=u=>`<option value="${u.id}">${_userOptEsc(name(u))}</option>`;
+  const active=(list||[]).filter(u=>!u.left_at), gone=(list||[]).filter(u=>u.left_at);
+  return active.map(opt).join('')+(gone.length?`<optgroup label="已离职">${gone.map(opt).join('')}</optgroup>`:'');
+};
+window.assignableUsers=function(list,keepId){
+  return (list||[]).filter(u=>!u.left_at||(keepId!=null&&keepId!==''&&Number(u.id)===Number(keepId)));
+};
+
 async function loadUsers(){
   users=await (await api('/users')).json();
   window.users = users;
@@ -2731,7 +2745,7 @@ async function loadUsers(){
   if(window.OmniQAState) window.OmniQAState.users = users;
   fillReportUsers();
   if(document.getElementById('feedbackAssigneeSelect')) {
-    document.getElementById('feedbackAssigneeSelect').innerHTML = '<option value=\"\">全部</option>' + users.map(u=>'<option value=\"'+u.id+'\">'+(u.display_name||u.username)+'</option>').join('');
+    document.getElementById('feedbackAssigneeSelect').innerHTML = '<option value="">全部</option>' + window.userFilterOptions(users);
   }
 }
 
@@ -2781,7 +2795,7 @@ async function onSoftwareChange(){
     if(visible==='assign') await loadAssignBoard();
   }
 }
-function fillReportUsers(){const s=document.getElementById('reportUserSelect');if(!s) return; const allOpt=currentUser&&currentUser.role==='admin'?'<option value="0">全员</option>':''; s.innerHTML=allOpt+users.map(u=>`<option value="${u.id}">${u.display_name||u.username}${u.is_team_member===false?'(编外)':''}</option>`).join('');adjustReportChartVisibility()}
+function fillReportUsers(){const s=document.getElementById('reportUserSelect');if(!s) return; const allOpt=currentUser&&currentUser.role==='admin'?'<option value="0">全员</option>':''; s.innerHTML=allOpt+window.userFilterOptions(users,u=>(u.display_name||u.username)+(u.is_team_member===false?'(编外)':''));adjustReportChartVisibility()}
 
 async function loadVersions(){
   const sid = getCurrentSoftwareId();
@@ -3184,7 +3198,7 @@ async function pushTest(){return window.OmniQAMineTab.pushTest()}
 async function ensureFeedbackTab(){
   if(window.OmniQAFeedbackTab) return window.OmniQAFeedbackTab;
   try{
-    await import('/static/js/tabs/feedback.js?v=20261202-fbt-2');
+    await import('/static/js/tabs/feedback.js?v=20261203-dep-1');
   }catch(_e){}
   if(!window.OmniQAFeedbackTab){
     showMessage('反馈模块未加载，请按 Ctrl+F5 强制刷新页面后重试', 'error');
@@ -3580,6 +3594,14 @@ async function toggleRole(userId, currentRole){
 
 async function toggleTeamMember(userId, targetStatus){
   return window.OmniQADataTab.toggleTeamMember(userId, targetStatus);
+}
+
+async function departUser(userId, name){
+  return window.OmniQADataTab.departUser(userId, name);
+}
+
+async function undoDepartUser(userId, name){
+  return window.OmniQADataTab.undoDepartUser(userId, name);
 }
 
 async function removeUser(userId, username){

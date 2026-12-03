@@ -155,7 +155,7 @@ class ZentaoBackgroundSyncService:
         fallback = (
             self.db.query(User)
             .join(UserZentaoBinding, UserZentaoBinding.user_id == User.id)
-            .filter(UserZentaoBinding.base_url.isnot(None))
+            .filter(UserZentaoBinding.base_url.isnot(None), User.left_at.is_(None))
             .order_by(User.id.asc())
             .first()
         )

@@ -484,7 +484,7 @@ export async function openFeedbackDetail(feedbackId) {
   const bugsHtml = (detail.bugs || []).map((b) => `<span class="fbk-bug">${renderBugLink(b)}
       <button type="button" class="fbk-x" onclick="unlinkFeedbackBug(${detail.id}, ${b.id})" aria-label="解除关联 ${esc(b.bug_id)}" title="解除关联">×</button></span>`).join('');
   const users = window.users || [];
-  const assigneeOpts = users.map((u) => `<option value="${u.id}" ${Number(detail.assignee_id) === Number(u.id) ? 'selected' : ''}>${esc(u.display_name || u.username)}</option>`).join('');
+  const assigneeOpts = window.assignableUsers(users, detail.assignee_id).map((u) => `<option value="${u.id}" ${Number(detail.assignee_id) === Number(u.id) ? 'selected' : ''}>${esc(window.userPickLabel(u))}</option>`).join('');
 
   const timelineHtml = (timeline || []).map((t) => `
       <li class="fbk-tl-item">

@@ -276,6 +276,8 @@ class FeedbackService:
         user = self.db.query(User).filter(User.id == assignee_id).first()
         if not user:
             raise HTTPException(status_code=404, detail="处理人不存在")
+        if user.left_at is not None and assignee_id != row.assignee_id:
+            raise HTTPException(status_code=400, detail=f"{user.shown_name} 已离职，不能再指派")
         row.assignee_id = assignee_id
         target_status = status or FeedbackStatus.PROCESSING
         self._assert_status_transition(row.status, target_status, actor)

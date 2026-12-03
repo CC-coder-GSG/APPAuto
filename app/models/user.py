@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
 
 from passlib.context import CryptContext
-from sqlalchemy import Boolean, DateTime, Enum as SAEnum, Integer, String, Text
+from sqlalchemy import Boolean, Date, DateTime, Enum as SAEnum, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -27,6 +27,9 @@ class User(Base):
     account_type: Mapped[str] = mapped_column(String(20), default="internal", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    # 离职日期（最后在职日）。离职员工保留组员身份让历史数据照常计入团队统计，
+    # 但不再出现在选人下拉、缺考名单，团队对比栏只在查询区间与在职期重叠时显示。
+    left_at: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     session_token: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     # 移动端会话令牌，与 web 端 session_token 独立，实现"不同终端并存、相同终端互斥"。
     session_token_mobile: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
@@ -46,6 +49,10 @@ class User(Base):
 
     def verify_password(self, raw_password: str) -> bool:
         return pwd_context.verify(raw_password, self.password_hash)
+
+    @property
+    def is_departed(self) -> bool:
+        return self.left_at is not None
 
     @property
     def shown_name(self) -> str:

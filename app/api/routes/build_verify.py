@@ -134,5 +134,5 @@ def comment_item(item_id: int, payload: CommentPayload, current_user: User = Dep
 @router.get("/users")
 def assignable_users(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """指派下拉框：启用中的用户。"""
-    rows = db.query(User).filter(User.is_active.is_(True)).order_by(User.id).all()
+    rows = db.query(User).filter(User.is_active.is_(True), User.left_at.is_(None)).order_by(User.id).all()
     return {"items": [{"id": u.id, "name": u.shown_name} for u in rows]}

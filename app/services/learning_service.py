@@ -22,6 +22,7 @@ from app.models import (
 )
 from app.services.audit_service import audit
 from app.services.sse_service import sse_publish
+from app.services.staff_scope import present_since_clause
 from app.utils.office_convert import CONVERTIBLE_EXTS, convert_to_pdf
 from app.utils.time_utils import local_now
 
@@ -624,9 +625,13 @@ class LearningService:
             )
         people.sort(key=lambda p: p["total_score"], reverse=True)
 
-        # 未参与（缺考）的团队成员（排除出题人）
+        # 未参与（缺考）的团队成员（排除出题人；考核发起前已离职的不算缺考）
         absent = []
-        team = self.db.query(User).filter(User.is_team_member.is_(True)).all()
+        team = (
+            self.db.query(User)
+            .filter(User.is_team_member.is_(True), present_since_clause(a.created_at))
+            .all()
+        )
         for u in team:
             if u.id == a.author_id or u.id in submitted_user_ids:
                 continue

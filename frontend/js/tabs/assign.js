@@ -213,7 +213,7 @@ export async function loadAssignBoard(options = {}) {
           <select id='o_${r.id}' aria-label="负责人">
             <option value=''>未分配</option>
             ${(r.owner_id && !users.some((u) => Number(u.id) === Number(r.owner_id))) ? `<option value='${r.owner_id}' selected>原负责人(账号不存在 #${r.owner_id})</option>` : ''}
-            ${users.map((u) => `<option value='${u.id}' ${u.id === r.owner_id ? 'selected' : ''}>${escapeHtml(u.display_name || u.username)}</option>`).join('')}
+            ${window.assignableUsers(users, r.owner_id).map((u) => `<option value='${u.id}' ${u.id === r.owner_id ? 'selected' : ''}>${escapeHtml(window.userPickLabel(u))}</option>`).join('')}
           </select>
         </td>
         <td class="assign-task-dates"><div class="as-task">${task}<button type="button" class="as-task-edit" title="选择关联任务并修改" aria-label="选择关联任务并修改" onclick="openAssignLinkedTasks(${Number(r.id)})"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>修改</span></button></div></td>

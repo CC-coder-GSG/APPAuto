@@ -632,7 +632,7 @@ export function openNewIssue() {
 async function openEditIssue() {
   const data = state.issue;
   if (!data) return;
-  const people = (window.users || []).filter((u) => u.account_type !== 'external');
+  const people = window.assignableUsers((window.users || []).filter((u) => u.account_type !== 'external'), data.owner_id);
   const d = openDrawer({
     key: 'bugly-issue-edit',
     size: 'md',
@@ -641,7 +641,7 @@ async function openEditIssue() {
       <label class="sd-field"><span class="sd-label">问题标题<em>*</em></span><input name="title" maxlength="500" value="${esc(data.title)}"></label>
       <div class="sd-grid2">
         <label class="sd-field"><span class="sd-label">处理状态</span><select name="status">${Object.entries(STATUS).map(([k, m]) => `<option value="${k}" ${data.status === k ? 'selected' : ''}>${m.text}</option>`).join('')}</select></label>
-        <label class="sd-field"><span class="sd-label">负责人</span><select name="owner_id"><option value="">暂不指定</option>${people.map((u) => `<option value="${u.id}" ${Number(data.owner_id) === Number(u.id) ? 'selected' : ''}>${esc(u.display_name || u.username)}</option>`).join('')}</select></label>
+        <label class="sd-field"><span class="sd-label">负责人</span><select name="owner_id"><option value="">暂不指定</option>${people.map((u) => `<option value="${u.id}" ${Number(data.owner_id) === Number(u.id) ? 'selected' : ''}>${esc(window.userPickLabel(u))}</option>`).join('')}</select></label>
         <label class="sd-field"><span class="sd-label">Bugly 问题编号${data.source_issue_id ? '<small>已关联，不能更换</small>' : '<small>尚无编号时可后续补充</small>'}</span><input name="source_issue_id" maxlength="100" value="${esc(data.source_issue_id || '')}" ${data.source_issue_id ? 'readonly' : ''}></label>
         <label class="sd-field"><span class="sd-label">异常类型</span><input name="exception_type" maxlength="100" value="${esc(data.exception_type || '')}"></label>
       </div>
