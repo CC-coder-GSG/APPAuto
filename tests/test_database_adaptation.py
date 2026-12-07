@@ -72,6 +72,18 @@ def test_postgresql_startup_only_checks_schema(monkeypatch):
     assert checked == [engine]
 
 
+def test_schema_revision_is_the_migration_head():
+    """新增迁移时必须同步 SCHEMA_REVISION，否则 PostgreSQL 升级后服务拒绝启动。"""
+    from pathlib import Path
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from app.db.schema_version import SCHEMA_REVISION
+    root = Path(__file__).resolve().parents[1]
+    cfg = Config()
+    cfg.set_main_option('script_location', str(root / 'migrations'))
+    assert ScriptDirectory.from_config(cfg).get_heads() == [SCHEMA_REVISION]
+
+
 def test_rehearsal_startup_can_disable_all_background_jobs(monkeypatch):
     import app.main as module
     initialized = []
