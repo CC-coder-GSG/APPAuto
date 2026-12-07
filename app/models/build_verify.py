@@ -54,6 +54,7 @@ class BuildVerifyItem(Base):
     bug_tracking_id: Mapped[Optional[int]] = mapped_column(ForeignKey("bug_tracking.id", ondelete="SET NULL"), nullable=True)
 
     # 验证人：auto（按禅道指派人/提单人）| claim（自己领用）| assign（管理员指派）
+    # 日志条目（note）没有管理员指派时是共同确认制：不领用，确认人记在 build_verify_confirmations
     verifier_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     assign_mode: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     assigned_by_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -83,4 +84,21 @@ class BuildVerifyItem(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=local_now, onupdate=local_now, nullable=False)
 
 
-__all__ = ["BuildVerifyItem"]
+class BuildVerifyConfirmation(Base):
+    """日志条目（无编号）的共同确认：没有指派验证人时，每个人都可以确认一次。
+
+    有人确认即算这条已验证（local_state = passed），确认人全部列在条目上，并按人统计。
+    """
+
+    __tablename__ = "build_verify_confirmations"
+    __table_args__ = (
+        UniqueConstraint("item_id", "user_id", name="uq_build_verify_confirm_item_user"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("build_verify_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=local_now, nullable=False)
+
+
+__all__ = ["BuildVerifyConfirmation", "BuildVerifyItem"]

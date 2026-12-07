@@ -81,6 +81,13 @@ def claim_item(item_id: int, release: bool = Query(False), current_user: User = 
     return BuildVerifyService(db).claim(item_id, current_user, release=release)
 
 
+@router.post("/items/{item_id}/confirm")
+def confirm_item(item_id: int, undo: bool = Query(False), current_user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    """日志条目共同确认：没有指派验证人时每个人都可以确认一次（undo=true 撤销我的确认）。"""
+    return BuildVerifyService(db).confirm(item_id, current_user, undo=undo)
+
+
 @router.post("/items/assign")
 def assign_items(payload: AssignPayload, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return BuildVerifyService(db).assign(payload.item_ids, payload.verifier_id, current_user)

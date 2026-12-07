@@ -29,12 +29,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.models import BugTracking, BuildRecord, Requirement, User, Version
-from app.models.build_verify import BuildVerifyItem
+from app.models.build_verify import BuildVerifyConfirmation, BuildVerifyItem
 from app.models.enums import VersionType
 from app.models.user_zentao_binding import UserZentaoBinding
 from app.services.build_changelog_parser import LogEntry, parse_changelog, similarity, text_key
@@ -89,6 +90,11 @@ def _set_flags(item: BuildVerifyItem, flags: set[str]) -> None:
 
 def _is_admin(user: User | None) -> bool:
     return bool(user) and getattr(user.role, "value", user.role) == "admin"
+
+
+def is_shared(item: BuildVerifyItem) -> bool:
+    """日志条目（无编号）没有管理员指派验证人时是共同确认制：不领用，每个人都可以确认，有人确认即算已验证。"""
+    return item.kind == "note" and item.assign_mode != "assign"
 
 
 def item_status(item: BuildVerifyItem, live_status: str | None = None) -> str:
@@ -345,6 +351,7 @@ class BuildVerifyService:
         prev_by_key, prev_by_text = self._previous_items(minor)
         now = local_now()
         created: list[BuildVerifyItem] = []
+        carried: list[tuple[BuildVerifyItem, BuildVerifyItem]] = []
         for c in cands.values():
             item = existing.get(c.key)
             is_new = item is None
@@ -400,6 +407,7 @@ class BuildVerifyService:
                         item.verified_by_id = prev.verified_by_id
                         item.verified_at = prev.verified_at
                         item.comment = prev.comment or "上一包已验证"
+                        carried.append((item, prev))
             _set_flags(item, flags)
             if c.kind != "focus":
                 found = None
@@ -408,6 +416,7 @@ class BuildVerifyService:
                 self._apply_dev_info(item, found)
 
         self.db.flush()
+        self._carry_confirmations(carried)
         items = list(existing.values()) + created
         self._dedupe_notes(items)
         self._assign_verifiers(minor, items)
@@ -425,6 +434,20 @@ class BuildVerifyService:
             self._notify(minor, record, items)
         sse_publish("build_verify_updated", {"minor_id": minor.id, "summary": summary}, channels=["global"])
         return result
+
+    def _carry_confirmations(self, carried: list[tuple[BuildVerifyItem, BuildVerifyItem]]) -> None:
+        """上一包已验证过的日志条目：确认人一起带过来（新条目刚 flush，还没有确认记录）。"""
+        for item, prev in carried:
+            if item.kind != "note":
+                continue
+            rows = self.db.query(BuildVerifyConfirmation).filter(BuildVerifyConfirmation.item_id == prev.id).all()
+            uids = [(r.user_id, r.created_at) for r in rows]
+            if not uids and prev.verified_by_id:
+                uids = [(prev.verified_by_id, prev.verified_at or local_now())]
+            for uid, at in uids:
+                self.db.add(BuildVerifyConfirmation(item_id=item.id, user_id=uid, created_at=at))
+        if carried:
+            self.db.flush()
 
     @staticmethod
     def _read_build_bugs(client, build_id: int) -> list[dict]:
@@ -633,8 +656,9 @@ class BuildVerifyService:
         record = record or self.record_for_minor(minor)
         major = self.db.get(Version, minor.parent_id) if minor.parent_id else None
         live = self._live_status(items)
-        users = self._user_names(items)
-        serialized = [self._serialize(it, live.get(it.id), users) for it in items]
+        confirms = self._confirmations(items)
+        users = self._user_names(items, confirms)
+        serialized = [self._serialize(it, live.get(it.id), users, confirms.get(it.id)) for it in items]
         serialized.sort(key=lambda x: (KIND_ORDER.get(x["kind"], 9), x["line_no"] or 10 ** 6, x["id"]))
         self._apply_closures(serialized, items)
         base = self._zentao_base()
@@ -648,6 +672,7 @@ class BuildVerifyService:
             },
             "record": self._record_brief(record),
             "summary": self._summary(items, live, current_user),
+            "confirm_stats": self._confirm_stats(items, confirms, users, current_user),
             "items": serialized,
             "is_admin": _is_admin(current_user),
             "refresh_error": refresh_error,
@@ -727,6 +752,8 @@ class BuildVerifyService:
 
     def claim(self, item_id: int, user: User, *, release: bool = False) -> dict:
         item = self._item(item_id)
+        if is_shared(item):
+            raise AppError("日志条目不用领用，每个人都可以直接确认", status_code=409)
         if release:
             if item.verifier_id != user.id and not _is_admin(user):
                 raise AppError("只能放弃自己领用的条目", status_code=409)
@@ -766,6 +793,8 @@ class BuildVerifyService:
         item = self._item(item_id)
         if item.kind == "bug":
             raise AppError("Bug 的验证结果以禅道状态为准，请在禅道或测试工作台关闭 / 激活")
+        if is_shared(item):
+            return self._verify_shared(item, state, comment, user)
         if item.verifier_id and item.verifier_id != user.id and not _is_admin(user):
             raise AppError("该条目由其他人验证，如需接手请联系管理员改派", status_code=409)
         if not item.verifier_id:
@@ -777,6 +806,104 @@ class BuildVerifyService:
             item.comment = comment.strip()[:2000] or None
         self.db.commit()
         return self._after_change(item, user)
+
+    # ------------------------------------------------------------------
+    # 日志条目共同确认（2026-12-07）
+    #   没有管理员指派时：每个人都可以确认一次，有人确认即算已验证（local_state = passed，
+    #   verified_by = 最早的确认人）；确认人全部挂在条目上，另按人统计确认了多少条。
+    #   未通过：任何人都可以标记（覆盖已确认），由标记人或管理员撤销；撤销后有确认记录则回到已验证。
+    # ------------------------------------------------------------------
+    def confirm(self, item_id: int, user: User, *, undo: bool = False) -> dict:
+        item = self._item(item_id)
+        if not is_shared(item):
+            raise AppError("该条目已指派验证人，由验证人给出结果", status_code=409)
+        if item.merged_into_id:
+            raise AppError("已归并的日志条目随归并目标一起验证，不用单独确认", status_code=409)
+        mine = (self.db.query(BuildVerifyConfirmation)
+                .filter(BuildVerifyConfirmation.item_id == item.id, BuildVerifyConfirmation.user_id == user.id).first())
+        if undo:
+            if mine is not None:
+                self.db.delete(mine)
+                self.db.flush()
+        else:
+            if item.local_state == "failed":
+                raise AppError("这条已被标记为未通过，先撤销未通过再确认", status_code=409)
+            if mine is None:
+                try:
+                    with self.db.begin_nested():  # 连点两次 / 两个窗口同时点：唯一约束兜底，算已确认
+                        self.db.add(BuildVerifyConfirmation(item_id=item.id, user_id=user.id, created_at=local_now()))
+                except IntegrityError:
+                    pass
+        self._sync_shared_state(item)
+        self.db.commit()
+        return self._after_change(item, user)
+
+    def _sync_shared_state(self, item: BuildVerifyItem) -> None:
+        """未通过以外：有确认 = 已验证（验证人取最早的确认），没有确认 = 待验证。"""
+        if item.local_state == "failed":
+            return
+        first = (self.db.query(BuildVerifyConfirmation).filter(BuildVerifyConfirmation.item_id == item.id)
+                 .order_by(BuildVerifyConfirmation.created_at, BuildVerifyConfirmation.id).first())
+        if first is None:
+            item.local_state, item.verified_by_id, item.verified_at = "pending", None, None
+        else:
+            item.local_state, item.verified_by_id, item.verified_at = "passed", first.user_id, first.created_at
+
+    def _verify_shared(self, item: BuildVerifyItem, state: str, comment: str | None, user: User) -> dict:
+        if state == "passed":
+            out = self.confirm(item.id, user)
+            if comment is not None:
+                out = self.set_comment(item.id, comment, user)
+            return out
+        if state == "failed":
+            item.local_state, item.verified_by_id, item.verified_at = "failed", user.id, local_now()
+        elif item.local_state == "failed":
+            if item.verified_by_id != user.id and not _is_admin(user):
+                raise AppError("未通过由其他人标记，如需撤销请联系标记人或管理员", status_code=409)
+            item.local_state = "pending"
+            self._sync_shared_state(item)
+        else:
+            # 已验证（有人确认）时「撤销」= 撤销我的确认
+            return self.confirm(item.id, user, undo=True)
+        if comment is not None:
+            item.comment = comment.strip()[:2000] or None
+        self.db.commit()
+        return self._after_change(item, user)
+
+    def _confirmations(self, items: list[BuildVerifyItem]) -> dict[int, list[BuildVerifyConfirmation]]:
+        ids = [it.id for it in items if it.kind == "note"]
+        if not ids:
+            return {}
+        out: dict[int, list[BuildVerifyConfirmation]] = {}
+        rows = (self.db.query(BuildVerifyConfirmation).filter(BuildVerifyConfirmation.item_id.in_(ids))
+                .order_by(BuildVerifyConfirmation.created_at, BuildVerifyConfirmation.id).all())
+        for r in rows:
+            out.setdefault(r.item_id, []).append(r)
+        return out
+
+    @staticmethod
+    def _confirm_stats(items: list[BuildVerifyItem], confirms: dict[int, list[BuildVerifyConfirmation]],
+                       names: dict[int, str], current_user: User | None) -> dict:
+        """日志条目按人统计：共同确认的条目里，每个人确认了几条（条目只要有人确认就算已验证，这里另看个人）。"""
+        shared = [it for it in items if is_shared(it) and not it.merged_into_id]
+        per: dict[int, dict] = {}
+        for it in shared:
+            for r in confirms.get(it.id, []):
+                e = per.setdefault(r.user_id, {"id": r.user_id, "name": names.get(r.user_id, f"用户{r.user_id}"),
+                                               "confirmed": 0, "last_at": None})
+                e["confirmed"] += 1
+                at = _iso(r.created_at)
+                if at and (e["last_at"] is None or at > e["last_at"]):
+                    e["last_at"] = at
+        users = sorted(per.values(), key=lambda e: (-e["confirmed"], e["name"]))
+        me = current_user.id if current_user else None
+        return {
+            "total": len(shared),
+            "confirmed": sum(1 for it in shared if confirms.get(it.id)),
+            "failed": sum(1 for it in shared if it.local_state == "failed"),
+            "users": users,
+            "mine": per.get(me, {}).get("confirmed", 0) if me else 0,
+        }
 
     def merge(self, item_id: int, target_id: int | None, user: User) -> dict:
         item = self._item(item_id)
@@ -940,8 +1067,9 @@ class BuildVerifyService:
         items = self.db.query(BuildVerifyItem).filter(BuildVerifyItem.minor_version_id == item.minor_version_id).all()
         summary = self._summary(items, self._live_status(items))
         sse_publish("build_verify_updated", {"minor_id": item.minor_version_id, "summary": summary}, channels=["global"])
-        users = self._user_names([item])
-        row = self._serialize(item, None, users)
+        confirms = self._confirmations([item])
+        users = self._user_names([item], confirms)
+        row = self._serialize(item, None, users, confirms.get(item.id))
         self._apply_closures([row], [item])
         return {"item": row, "summary": self._summary(items, None, user), "count": count}
 
@@ -991,8 +1119,11 @@ class BuildVerifyService:
         names = self._user_names(pending)
         per_user: dict[str, int] = {}
         unclaimed = 0
+        shared = 0
         for it in pending:
-            if it.verifier_id:
+            if is_shared(it):
+                shared += 1
+            elif it.verifier_id:
                 name = names.get(it.verifier_id, f"用户{it.verifier_id}")
                 per_user[name] = per_user.get(name, 0) + 1
             else:
@@ -1015,6 +1146,8 @@ class BuildVerifyService:
             lines.append("> 验证人：" + "、".join(f"{n} {c}" for n, c in sorted(per_user.items(), key=lambda x: -x[1])))
         if unclaimed:
             lines.append(f"> 待领用：<font color=\"warning\">{unclaimed}</font> 条")
+        if shared:
+            lines.append(f"> 日志条目 {shared} 条无需领用，每个人都可以确认")
         active = [f"b#{it.ref_id}" for it in items if it.kind == "bug" and "logged_but_active" in _flags(it)]
         if active:
             lines.append(f"> <font color=\"warning\">日志写了修复但禅道未解决：{'、'.join(active[:10])}</font>")
@@ -1062,9 +1195,10 @@ class BuildVerifyService:
             if st == "pending":
                 k["pending"] += 1
                 pending += 1
-                if current_user and it.verifier_id == current_user.id:
+                shared = is_shared(it)
+                if current_user and not shared and it.verifier_id == current_user.id:
                     mine += 1
-                if not it.verifier_id:
+                if not shared and not it.verifier_id:
                     unclaimed += 1
             elif st == "passed":
                 k["passed"] += 1
@@ -1073,9 +1207,11 @@ class BuildVerifyService:
         return {"total": total, "pending": pending, "done": total - pending, "mine_pending": mine,
                 "unclaimed": unclaimed, "by_kind": by_kind}
 
-    def _user_names(self, items: list[BuildVerifyItem]) -> dict[int, str]:
+    def _user_names(self, items: list[BuildVerifyItem],
+                    confirms: dict[int, list[BuildVerifyConfirmation]] | None = None) -> dict[int, str]:
         ids = {uid for it in items for uid in (it.verifier_id, it.suggested_verifier_id, it.verified_by_id,
                                                 it.assigned_by_id) if uid}
+        ids |= {r.user_id for rows in (confirms or {}).values() for r in rows}
         if not ids:
             return {}
         return {u.id: u.shown_name for u in self.db.query(User).filter(User.id.in_(ids)).all()}
@@ -1098,10 +1234,12 @@ class BuildVerifyService:
         }
 
     @staticmethod
-    def _serialize(it: BuildVerifyItem, live_status: str | None, names: dict[int, str]) -> dict:
+    def _serialize(it: BuildVerifyItem, live_status: str | None, names: dict[int, str],
+                   confirms: list[BuildVerifyConfirmation] | None = None) -> dict:
         def user(uid):
             return {"id": uid, "name": names.get(uid, f"用户{uid}")} if uid else None
 
+        shared = is_shared(it)
         return {
             "id": it.id, "kind": it.kind, "ref_id": it.ref_id, "text": it.text, "zt_title": it.zt_title,
             "status": item_status(it, live_status), "zt_status": live_status or it.zt_status,
@@ -1110,7 +1248,9 @@ class BuildVerifyService:
             "severity": it.zt_severity, "pri": it.zt_pri, "resolution": it.zt_resolution,
             "resolved_by": it.zt_resolved_by, "resolved_at": _iso(it.zt_resolved_at),
             "opened_by": it.zt_opened_by, "assigned_to": it.zt_assigned_to,
-            "verifier": user(it.verifier_id), "assign_mode": it.assign_mode,
+            "verifier": None if shared else user(it.verifier_id), "assign_mode": it.assign_mode,
+            "shared": shared,
+            "confirmations": [{**user(r.user_id), "at": _iso(r.created_at)} for r in confirms or []],
             "suggested_verifier": user(it.suggested_verifier_id),
             "local_state": it.local_state, "verified_by": user(it.verified_by_id), "verified_at": _iso(it.verified_at),
             "comment": it.comment, "followup_bug_id": it.followup_bug_id,
@@ -1183,4 +1323,4 @@ def run_build_verify_in_background(record_id: int) -> None:
         db.close()
 
 
-__all__ = ["BuildVerifyService", "item_status", "run_build_verify_in_background"]
+__all__ = ["BuildVerifyService", "is_shared", "item_status", "run_build_verify_in_background"]

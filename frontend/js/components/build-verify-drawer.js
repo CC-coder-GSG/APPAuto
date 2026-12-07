@@ -1,7 +1,9 @@
 // 新包待验证清单（2026-11-30）：右侧抽屉。
 // 数据：GET /build-verify/minors/{id}?refresh=1（打开时后端按需刷新禅道状态，60 秒内只刷一次）。
 // 四类条目：重点测试项（构建目的）/ Bug（禅道构建关联 ∪ 日志 b#）/ 任务（日志 t#）/ 日志条目（无编号）。
-// Bug 的验证结果以禅道状态为准；其余三类在这里领用 → 通过 / 未通过，未通过可直接提禅道 Bug 并关联。
+// Bug 的验证结果以禅道状态为准；重点测试项 / 任务在这里领用 → 通过 / 未通过，未通过可直接提禅道 Bug 并关联。
+// 日志条目没有管理员指派时是共同确认制（2026-12-07）：每个人都可以确认，有人确认即算已验证，
+// 确认人以小标签挂在条目上，分区标题下按人统计确认了几条。
 // 入口：测试工作台「待验证清单」、构建记录、企业微信消息链接 #build-verify=<小版本 id>、SSE 提醒。
 import { api } from '../api.js';
 import { escapeHtml } from '../utils.js';
@@ -37,7 +39,7 @@ const FLAG = {
 const RESOLUTION = { fixed: '已修复', bydesign: '设计如此', duplicate: '重复', external: '外部原因', notrepro: '无法重现', willnotfix: '不予解决', postponed: '延期', tostory: '转需求' };
 // 分区内排序：要处理的在前（禅道未解决 → 未通过 → 待验证），已完成的沉底
 const STATUS_ORDER = { unresolved: 0, failed: 1, pending: 2, passed: 3, wontfix: 4, invalid: 5, merged: 6 };
-const FILTERS = [['all', '全部'], ['mine', '我的'], ['unclaimed', '待领用'], ['pending', '待验证'], ['flagged', '有提示']];
+const FILTERS = [['all', '全部'], ['mine', '我的'], ['unclaimed', '待领用'], ['unconfirmed', '待我确认'], ['pending', '待验证'], ['flagged', '有提示']];
 
 const S = { minorId: 0, data: null, filter: 'all', dev: '', users: null, loading: false, showLog: false };
 
@@ -90,9 +92,14 @@ function peekBtn(it) {
   return `<button type="button" class="bv-peek" data-bv-peek="${it.kind}" data-ref="${Number(it.ref_id)}" title="预览${what}内容，不跳转禅道">${EYE}预览</button>`;
 }
 
+const confirmedByMe = (it) => (it.confirmations || []).some((c) => c.id === me());
+
 function whoHtml(it) {
   const parts = [];
-  if (it.verifier) {
+  if (it.shared) {
+    const n = (it.confirmations || []).length;
+    parts.push(`<span class="bv-who is-shared" title="日志条目不用领用，每个人都可以确认；有人确认即算已验证">${ic('i-user')}共同确认${n ? `<em>${n} 人</em>` : ''}</span>`);
+  } else if (it.verifier) {
     const mode = { auto: '提单人', claim: '已领用', assign: '指派' }[it.assign_mode] || '';
     parts.push(`<span class="bv-who${it.verifier.id === me() ? ' is-me' : ''}">${ic('i-user')}${escapeHtml(it.verifier.name)}${mode ? `<em>${mode}</em>` : ''}</span>`);
   } else if (it.kind !== 'bug') {
@@ -113,7 +120,8 @@ function metaHtml(it) {
   } else if (it.kind === 'task' && it.zt_status) {
     m.push(`禅道任务 ${escapeHtml(it.zt_status)}`);
   }
-  if (it.verified_by && it.kind !== 'bug' && it.local_state !== 'pending') m.push(`${escapeHtml(it.verified_by.name)} ${fmt(it.verified_at)}`);
+  if (it.shared && it.local_state === 'failed' && it.verified_by) m.push(`${escapeHtml(it.verified_by.name)} 标记未通过 ${fmt(it.verified_at)}`);
+  else if (it.verified_by && it.kind !== 'bug' && it.local_state !== 'pending' && !it.shared) m.push(`${escapeHtml(it.verified_by.name)} ${fmt(it.verified_at)}`);
   if (it.verified_by && it.kind === 'bug' && it.status === 'passed') m.push(`${escapeHtml(it.verified_by.name)} 闭环确认${it.verified_at ? ` ${fmt(it.verified_at)}` : ''}`);
   if (it.followup_bug_id) m.push(`已提 <a href="javascript:void(0)" data-bv-bug="${Number(it.followup_bug_id)}">Bug #${Number(it.followup_bug_id)}</a>`);
   return m.length ? `<div class="bv-meta">${m.join('<i>·</i>')}</div>` : '';
@@ -130,6 +138,14 @@ function devHtml(it) {
   return `<div class="bv-devs"><span class="bv-devs-k">研发</span>${chips}</div>`;
 }
 
+// 共同确认：谁已确认（小标签，悬停看确认时间）
+function confirmsHtml(it) {
+  const list = it.confirmations || [];
+  if (!list.length) return '';
+  const chips = list.map((c) => `<span class="bv-cf${c.id === me() ? ' is-me' : ''}" title="${escapeHtml(`${c.name} 确认于 ${fmt(c.at)}`)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>${escapeHtml(c.name)}</span>`).join('');
+  return `<div class="bv-confirms"><span class="bv-devs-k">已确认</span>${chips}</div>`;
+}
+
 function devAccounts(it) {
   const set = new Set((it.devs || []).map((d) => d.account));
   if (it.kind === 'bug' && it.resolved_by) set.add(it.resolved_by);
@@ -140,7 +156,16 @@ function actionsHtml(it, d) {
   const mine = it.verifier && it.verifier.id === me();
   const btn = (act, label, cls = 'secondary') => `<button type="button" class="${cls} bv-act" data-act="${act}" data-id="${it.id}">${label}</button>`;
   const out = [];
-  if (it.kind !== 'bug' && it.status !== 'merged') {
+  if (it.shared && it.status !== 'merged') {
+    // 日志条目共同确认：每个人都能确认 / 撤销自己的确认；未通过由标记人或管理员撤销
+    if (it.local_state === 'failed') {
+      if (d.is_admin || it.verified_by?.id === me()) out.push(btn('undo', '撤销未通过'));
+    } else {
+      out.push(confirmedByMe(it) ? btn('unconfirm', '撤销我的确认') : btn('confirm', '确认', 'bv-act--ok'));
+      out.push(btn('fail', '未通过', 'secondary bv-act--bad'));
+    }
+    out.push(btn('comment', it.comment ? '改备注' : '备注'));
+  } else if (it.kind !== 'bug' && it.status !== 'merged') {
     if (!it.verifier) out.push(btn('claim', '领用'));
     if (mine || (d.is_admin && it.verifier)) {
       if (it.local_state === 'pending') {
@@ -184,6 +209,7 @@ function itemHtml(it, d, byId, merged) {
         ${sub}
         ${flagChips(it, byId)}
         ${devHtml(it)}
+        ${confirmsHtml(it)}
         ${metaHtml(it)}
         ${it.comment ? `<div class="bv-comment">${ic('i-edit')}${escapeHtml(it.comment)}</div>` : ''}
         ${children}
@@ -196,7 +222,8 @@ function passFilter(it) {
   if (S.dev && !devAccounts(it).has(S.dev)) return false;
   switch (S.filter) {
     case 'mine': return it.verifier && it.verifier.id === me();
-    case 'unclaimed': return !it.verifier && it.status === 'pending';
+    case 'unclaimed': return !it.shared && !it.verifier && it.status === 'pending';
+    case 'unconfirmed': return it.shared && it.local_state !== 'failed' && !confirmedByMe(it);
     case 'pending': return it.status === 'pending' || it.status === 'unresolved';
     case 'flagged': return (it.flags || []).some((f) => f !== 'prev_listed') || !!it.dup_hint_id;
     default: return true;
@@ -247,6 +274,17 @@ function logHtml(d, byId) {
     </section>`;
 }
 
+// 日志条目按人统计：条目只要有人确认就算已验证，这里另看每个人确认了几条
+function confirmStatsHtml(d) {
+  const cs = d.confirm_stats;
+  if (!cs || !cs.total) return '';
+  const users = cs.users || [];
+  const meIn = users.some((u) => u.id === me());
+  const chips = users.map((u) => `<span class="bv-cstat${u.id === me() ? ' is-me' : ''}" title="${escapeHtml(`${u.name} 确认了 ${u.confirmed} / ${cs.total} 条${u.last_at ? `，最近 ${fmt(u.last_at)}` : ''}`)}">${escapeHtml(u.name)}<b>${u.confirmed}</b>/${cs.total}</span>`);
+  if (!meIn) chips.push(`<span class="bv-cstat is-me is-zero">我<b>0</b>/${cs.total}</span>`);
+  return `<div class="bv-cstats"><span class="bv-devs-k">共同确认 ${cs.confirmed}/${cs.total}${cs.failed ? `，未通过 ${cs.failed}` : ''}</span>${chips.join('')}</div>`;
+}
+
 function render({ keepScroll = true } = {}) {
   const d = S.data;
   if (!d) return;
@@ -281,6 +319,7 @@ function render({ keepScroll = true } = {}) {
     return `
       <section class="sd-sec bv-sec">
         <h4 class="sd-sec-title">${ic(icon)}${label}<span class="sd-count">${b.pending}/${b.total}</span></h4>
+        ${k === 'note' ? confirmStatsHtml(d) : ''}
         ${shown.length ? `<div class="bv-list">${shown.map((it) => itemHtml(it, d, byId, merged)).join('')}</div>` : '<span class="sd-empty">当前筛选下没有条目</span>'}
       </section>`;
   }).join('');
@@ -364,6 +403,8 @@ async function onClick(ev) {
     if (act === 'claim') await post(`/build-verify/items/${id}/claim`);
     else if (act === 'release') await post(`/build-verify/items/${id}/claim?release=true`);
     else if (act === 'pass') await post(`/build-verify/items/${id}/verify`, { state: 'passed' });
+    else if (act === 'confirm') await post(`/build-verify/items/${id}/confirm`);
+    else if (act === 'unconfirm') await post(`/build-verify/items/${id}/confirm?undo=true`);
     else if (act === 'undo') await post(`/build-verify/items/${id}/verify`, { state: 'pending' });
     else if (act === 'fail') await fail(it);
     else if (act === 'comment') await comment(it);

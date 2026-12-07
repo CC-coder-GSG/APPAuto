@@ -9675,6 +9675,18 @@ section.card button.brc-verify.is-done { color: #15803d !important; border-color
 .bv-dev { display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 7px; border-radius: 6px; background: rgba(124, 58, 237, 0.08); color: #6d28d9; font-size: 12px; font-weight: 600; cursor: help; }
 .bv-dev em { font-style: normal; font-weight: 400; font-size: 11px; color: rgba(109, 40, 217, 0.7); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 
+/* R30 补充：日志条目共同确认（2026-12-07）——已确认人小标签 + 分区下按人统计 */
+.bv-who.is-shared { color: #0f766e; }
+.bv-confirms, .bv-cstats { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.bv-cf { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 6px; background: rgba(5, 150, 105, 0.09); color: #047857; font-size: 12px; font-weight: 600; cursor: help; }
+.bv-cf svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.bv-cf.is-me { background: rgba(5, 150, 105, 0.16); box-shadow: inset 0 0 0 1px rgba(5, 150, 105, 0.35); }
+.bv-cstats { margin: -2px 0 8px; }
+.bv-cstat { display: inline-flex; align-items: baseline; gap: 2px; padding: 1px 8px; border-radius: 999px; background: rgba(28, 25, 23, 0.05); color: var(--w-ink-soft); font-size: 12px; cursor: help; }
+.bv-cstat b { margin-left: 4px; color: #047857; font-weight: 700; }
+.bv-cstat.is-me { color: var(--w-accent-ink); box-shadow: inset 0 0 0 1px rgba(28, 25, 23, 0.12); }
+.bv-cstat.is-zero b { color: var(--w-ink-faint); }
+
 /* R30 补充：清单条目「预览」按钮（不跳转禅道看 Bug / 任务内容） */
 .bv-peek {
   flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px !important; min-height: 0 !important;

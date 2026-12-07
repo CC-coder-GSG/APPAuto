@@ -853,6 +853,19 @@ def ensure_build_verify_schema_compat(db: Session) -> None:
     if "dev_info" not in cols:
         db.execute(text("ALTER TABLE build_verify_items ADD COLUMN dev_info TEXT"))
         db.commit()
+    # 日志条目改为共同确认制（20261207_01）：已通过的补一条确认记录、放开领用；只在确认表为空时做一次
+    has_confirm = db.execute(text(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='build_verify_confirmations'")).first()
+    if has_confirm and db.execute(text("SELECT COUNT(*) FROM build_verify_confirmations")).scalar() == 0:
+        db.execute(text(
+            "INSERT INTO build_verify_confirmations (item_id, user_id, created_at) "
+            "SELECT id, verified_by_id, COALESCE(verified_at, updated_at) FROM build_verify_items "
+            "WHERE kind = 'note' AND local_state = 'passed' AND verified_by_id IS NOT NULL "
+            "AND (assign_mode IS NULL OR assign_mode <> 'assign')"))
+        db.execute(text(
+            "UPDATE build_verify_items SET verifier_id = NULL, assign_mode = NULL, assigned_by_id = NULL "
+            "WHERE kind = 'note' AND assign_mode = 'claim'"))
+        db.commit()
 
 
 def ensure_cad_schema_compat(db: Session) -> None:

@@ -592,3 +592,88 @@ def test_checklist_note_is_the_closure_note(world, zt_writer):
     assert rec.comment == "补充：平板也看过"
     assert _row(svc, minor.id, u["tester1"], 34058)["comment"] == "补充：平板也看过"
     assert zt_writer.calls[-1] == ("close", 34058, "横屏竖屏都确认修复")   # 禅道关闭备注只在关闭时写一次
+
+
+# ---------------------------------------------------------------------------
+# 日志条目共同确认（2026-12-07）
+# ---------------------------------------------------------------------------
+
+def _note(world, text="增加俄语翻译"):
+    world["svc"].generate_for_minor(world["minor"].id)
+    return next(it for it in _items(world["db"], world["minor"].id).values() if it.text == text)
+
+
+def test_notes_are_confirmed_by_everyone_and_count_once(world):
+    db, svc, u, minor = world["db"], world["svc"], world["users"], world["minor"]
+    note = _note(world)
+    with pytest.raises(AppError):
+        svc.claim(note.id, u["tester1"])                      # 日志条目不领用
+    before = svc.checklist(minor.id, u["tester1"])
+    row = next(r for r in before["items"] if r["id"] == note.id)
+    assert row["shared"] and row["verifier"] is None and row["confirmations"] == []
+    assert before["summary"]["unclaimed"] == before["summary"]["by_kind"]["task"]["pending"] + \
+        before["summary"]["by_kind"].get("focus", {}).get("pending", 0)   # 日志条目不算待领用
+
+    svc.confirm(note.id, u["tester1"])
+    svc.confirm(note.id, u["tester1"])                        # 重复点不重复记
+    out = svc.verify(note.id, "passed", None, u["tester2"])   # 通过 = 确认
+    db.refresh(note)
+    assert note.local_state == "passed" and note.verified_by_id == u["tester1"].id
+    assert [c["name"] for c in out["item"]["confirmations"]] == ["TESTER1", "TESTER2"]
+
+    after = svc.checklist(minor.id, u["tester1"])
+    k_before, k_after = before["summary"]["by_kind"]["note"], after["summary"]["by_kind"]["note"]
+    assert k_after["passed"] == k_before["passed"] + 1        # 两个人确认，只算一条已验证
+    assert after["summary"]["done"] == before["summary"]["done"] + 1
+    stats = after["confirm_stats"]
+    assert stats["confirmed"] == 1 and stats["mine"] == 1
+    assert {s["name"]: s["confirmed"] for s in stats["users"]} == {"TESTER1": 1, "TESTER2": 1}
+
+    svc.confirm(note.id, u["tester1"], undo=True)             # 最早的确认人撤销 → 验证人换成下一位
+    db.refresh(note)
+    assert note.local_state == "passed" and note.verified_by_id == u["tester2"].id
+    svc.verify(note.id, "pending", None, u["tester2"])        # 撤销 = 撤销我的确认，没人确认了 → 待验证
+    db.refresh(note)
+    assert note.local_state == "pending" and note.verified_by_id is None
+
+
+def test_shared_note_failure_and_admin_assignment(world):
+    db, svc, u = world["db"], world["svc"], world["users"]
+    note = _note(world)
+    svc.confirm(note.id, u["tester1"])
+    svc.verify(note.id, "failed", "俄语有截断", u["tester2"])  # 任何人都能标记未通过
+    db.refresh(note)
+    assert note.local_state == "failed" and note.verified_by_id == u["tester2"].id and note.verifier_id is None
+    with pytest.raises(AppError):
+        svc.confirm(note.id, u["boss"])                       # 未通过时先撤销再确认
+    with pytest.raises(AppError):
+        svc.verify(note.id, "pending", None, u["tester1"])    # 只有标记人 / 管理员能撤销未通过
+    svc.verify(note.id, "pending", None, u["tester2"])
+    db.refresh(note)
+    assert note.local_state == "passed" and note.verified_by_id == u["tester1"].id  # 还有确认 → 回到已验证
+
+    svc.assign([note.id], u["tester2"].id, u["boss"])         # 管理员指派后回到单人验证
+    with pytest.raises(AppError):
+        svc.confirm(note.id, u["tester1"])
+    row = svc.checklist(world["minor"].id, u["tester2"])
+    item = next(r for r in row["items"] if r["id"] == note.id)
+    assert not item["shared"] and item["verifier"]["id"] == u["tester2"].id
+    svc.assign([note.id], None, u["boss"])                    # 清空指派 → 又是共同确认
+    svc.confirm(note.id, u["boss"])
+
+
+def test_previous_package_carries_note_confirmations(world):
+    db, svc, u = world["db"], world["svc"], world["users"]
+    from app.models.build_verify import BuildVerifyConfirmation
+
+    prev = BuildVerifyItem(minor_version_id=world["prev_minor"].id, kind="note", item_key="x", text="增加俄语翻译",
+                           text_key="俄语翻译", sources="log", flags="", local_state="passed",
+                           verified_by_id=u["tester1"].id, merge_locked=False)
+    db.add(prev)
+    db.flush()
+    db.add_all([BuildVerifyConfirmation(item_id=prev.id, user_id=u["tester1"].id),
+                BuildVerifyConfirmation(item_id=prev.id, user_id=u["tester2"].id)])
+    db.commit()
+    note = _note(world)
+    rows = db.query(BuildVerifyConfirmation).filter(BuildVerifyConfirmation.item_id == note.id).all()
+    assert {r.user_id for r in rows} == {u["tester1"].id, u["tester2"].id}

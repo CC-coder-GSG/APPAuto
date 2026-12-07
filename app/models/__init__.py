@@ -3,7 +3,7 @@ from __future__ import annotations
 from app.models.audit import AuditLog
 from app.models.browser_sync_event import BrowserSyncEvent
 from app.models.build_record import BuildRecord
-from app.models.build_verify import BuildVerifyItem
+from app.models.build_verify import BuildVerifyConfirmation, BuildVerifyItem
 from app.models.bug import BugTracking
 from app.models.bugly import (
     BuglyApplication, BuglyIssue, BuglyReport, BuglyReportRevision,
@@ -96,6 +96,7 @@ __all__ = [
     "AuditLog",
     "BrowserSyncEvent",
     "BuildRecord",
+    "BuildVerifyConfirmation",
     "BuildVerifyItem",
     "BugSourceType",
     "BugStage5Record",
