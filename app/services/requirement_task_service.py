@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from collections import defaultdict
 
 from fastapi import HTTPException
-from sqlalchemy import or_
+from sqlalchemy import and_, false, func, or_
 
 from app.models import FinalTestRecord, Requirement, RequirementChangeRetest, User, Version
 from app.models.zentao_task_mirror import ZentaoTaskMirror
@@ -63,11 +63,33 @@ class RequirementTaskService:
 
     @staticmethod
     def belongs_to_user(row, user, *, include_finished=True):
+        """任务是否算「我的」。
+
+        include_finished=True（工作台归属）：已完成 / 已关闭的任务按完成人算——禅道完成任务后
+        会把指派人转给任务创建者，按指派人算会让派发任务的人在工作台看到别人测完的需求。
+        完成人缺失时才退回指派人。include_finished=False（能否操作）仍按当前指派人。
+        """
         account = (user.zentao_account or "").strip().lower()
-        return (row.assignee_user_id == user.id or
-                bool(account and (row.assigned_to or "").strip().lower() == account) or
-                bool(include_finished and row.status in RequirementTaskService.DONE and account
-                     and (row.finished_by or "").strip().lower() == account))
+        assigned = (row.assignee_user_id == user.id or
+                    bool(account and (row.assigned_to or "").strip().lower() == account))
+        finished_by = (row.finished_by or "").strip().lower()
+        if include_finished and row.status in RequirementTaskService.DONE and finished_by:
+            return bool(account) and finished_by == account
+        return assigned
+
+    @staticmethod
+    def owned_by_clause(user):
+        """belongs_to_user(include_finished=True) 的 SQL 版本，用于工作台查询。"""
+        account = (user.zentao_account or "").strip().lower()
+        assigned = or_(ZentaoTaskMirror.assignee_user_id == user.id,
+                       ZentaoTaskMirror.assigned_to == account if account else false())
+        done = ZentaoTaskMirror.status.in_(RequirementTaskService.DONE)
+        no_finisher = or_(ZentaoTaskMirror.finished_by.is_(None), ZentaoTaskMirror.finished_by == "")
+        return or_(
+            and_(or_(ZentaoTaskMirror.status.is_(None), ~done), assigned),
+            and_(done, func.lower(ZentaoTaskMirror.finished_by) == account) if account else false(),
+            and_(done, no_finisher, assigned),
+        )
 
     def describe(self, reqs, user=None, *, task_rows=None):
         from app.services.zentao_task_mirror_service import ZentaoTaskMirrorService

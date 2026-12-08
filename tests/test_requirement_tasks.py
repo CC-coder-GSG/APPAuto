@@ -267,6 +267,34 @@ def test_workbench_exposes_own_manual_tasks_on_another_owners_requirement(env):
     assert not rows[0]['all_linked_test_tasks_completed']
 
 
+def test_finished_task_reassigned_to_creator_stays_with_the_finisher(env):
+    """禅道完成任务后指派人转给创建者（派发人）：需求不能因此出现在派发人的工作台。"""
+    e = env
+    db = e['db']
+    e['req'].owner_id = e['bob'].id
+    for tid in (101, 102):
+        row = db.get(ZentaoTaskMirror, tid)
+        row.status, row.finished_by = 'done', 'alice'
+        row.assigned_to, row.assignee_user_id = 'admin', e['admin'].id
+    db.commit()
+    svc = WorkbenchService(db)
+    assert svc.get_my_workbench(current_user=e['admin'], major_version_id=e['major'].id) == []
+    rows = svc.get_my_workbench(current_user=e['alice'], major_version_id=e['major'].id)
+    assert [r['id'] for r in rows] == [e['req'].id]
+    assert all(t['assigned_to_me'] for t in rows[0]['test_tasks'])
+    # 完成人缺失（旧镜像）时退回按指派人算
+    for tid in (101, 102):
+        db.get(ZentaoTaskMirror, tid).finished_by = None
+    db.commit()
+    assert [r['id'] for r in svc.get_my_workbench(current_user=e['admin'], major_version_id=e['major'].id)] == [e['req'].id]
+    # 进行中的任务仍按当前指派人
+    db.get(ZentaoTaskMirror, 101).status = 'doing'
+    db.get(ZentaoTaskMirror, 102).finished_by = 'alice'
+    db.commit()
+    assert [r['id'] for r in svc.get_my_workbench(current_user=e['admin'], major_version_id=e['major'].id)] == [e['req'].id]
+    assert svc.get_my_workbench(current_user=e['alice'], major_version_id=e['major'].id)[0]['id'] == e['req'].id
+
+
 def test_all_pending_includes_new_tasks_even_if_original_requirement_was_completed(env):
     e = env
     e['req'].test_completed = True

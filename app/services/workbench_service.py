@@ -182,7 +182,9 @@ class WorkbenchService:
             query = query.filter(Requirement.major_version_id == major_version_id)
         else:
             from app.models.zentao_task_mirror import ZentaoTaskMirror
-            account = (current_user.zentao_account or "").strip().lower()
+            from app.services.requirement_task_service import RequirementTaskService
+            # 已完成的任务按完成人归属：禅道完成后指派人会转给任务创建者（派发人），
+            # 按指派人算会把别人测完的需求塞进派发人的工作台。
             own_tasks = self.db.query(ZentaoTaskMirror.task_id).join(
                 Version, Version.zentao_execution_id == ZentaoTaskMirror.execution_id,
             ).filter(
@@ -191,8 +193,7 @@ class WorkbenchService:
                     ZentaoTaskMirror.story == Requirement.zentao_story_id),
                 ZentaoTaskMirror.type == "test", ZentaoTaskMirror.is_parent == 0,
                 ZentaoTaskMirror.status != "cancel",
-                or_(ZentaoTaskMirror.assignee_user_id == current_user.id,
-                    ZentaoTaskMirror.assigned_to == account if account else False),
+                RequirementTaskService.owned_by_clause(current_user),
             ).exists()
             query = query.filter(or_(Requirement.owner_id == current_user.id, own_tasks))
             if mode == "version" and major_version_id:
