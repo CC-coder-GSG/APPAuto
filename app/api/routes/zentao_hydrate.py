@@ -57,6 +57,8 @@ from app.services.zentao_normalizer import (
     normalize_story,
     normalize_story_detail,
     normalize_testcase_detail,
+    story_label_gaps,
+    story_plan_label,
 )
 from app.services.zentao_task_status import effective_task_status, task_story_change_pending
 
@@ -256,6 +258,39 @@ async def hydrate_stories(
     return response
 
 
+def _story_label_sources(client: ZentaoClient, story_id: int, raw: dict) -> tuple[dict | None, dict[int, str]]:
+    """v2 需求详情的模块 / 计划只有内部编号时，补名称（尽力而为，取不到就不显示编号）。
+
+    模块路径与计划名取需求页面 JSON（story-view-{id}.json，与禅道网页显示一致）；
+    页面里仍没有计划名时，按编号读计划详情（productplans/{id}）。
+    """
+    story = raw.get("story") if isinstance(raw.get("story"), dict) else raw
+    module_gap, plan_ids = story_label_gaps(story)
+    if not module_gap and not plan_ids:
+        return None, {}
+    page = None
+    try:
+        got = client.get_page(f"story-view-{int(story_id)}.json")
+        if isinstance(got, dict) and str((got.get("story") or {}).get("id")) == str(story_id):
+            page = got
+    except Exception as exc:  # noqa: BLE001
+        logger.info("story %s label page unavailable: %s", story_id, exc)
+    page_story = page.get("story") if page else None
+    titles: dict[int, str] = {}
+    if plan_ids and not story_plan_label(story, page_story):
+        for pid in plan_ids[:5]:
+            try:
+                plan = client.get(f"productplans/{pid}")
+            except Exception as exc:  # noqa: BLE001
+                logger.info("plan %s title unavailable: %s", pid, exc)
+                continue
+            if isinstance(plan, dict):
+                plan = plan.get("plan") if isinstance(plan.get("plan"), dict) else plan
+                if str(plan.get("title") or "").strip():
+                    titles[pid] = str(plan["title"]).strip()
+    return page, titles
+
+
 @router.get("/story/{story_id}/detail")
 def get_story_detail(
     story_id: int,
@@ -298,7 +333,8 @@ def get_story_detail(
             return {"error": "not_found", "message": f"禅道中找不到需求 s#{story_id}"}
         return {"error": "fetch_failed", "message": "拉取禅道需求详情失败"}
 
-    detail = normalize_story_detail(raw, base_url=base_url)
+    page, plan_titles = _story_label_sources(client, story_id, raw)
+    detail = normalize_story_detail(raw, base_url=base_url, page=page, plan_titles=plan_titles)
     detail["spec"] = _rewrite_file_urls(detail.get("spec"))
     detail["verify"] = _rewrite_file_urls(detail.get("verify"))
     return detail

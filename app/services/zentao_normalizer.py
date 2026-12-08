@@ -280,12 +280,96 @@ def normalize_story(raw: dict) -> dict:
     }
 
 
-def normalize_story_detail(raw: dict, base_url: str = "") -> dict:
+def _is_id_like(val: Any) -> bool:
+    """禅道内部编号：数字或「,591,」这种逗号分隔的编号串。"""
+    text = str(val or "").strip().strip(",")
+    return bool(text) and all(part.strip().isdigit() for part in text.split(","))
+
+
+def _id_list(val: Any) -> list[int]:
+    if isinstance(val, dict):
+        val = ",".join(str(k) for k in val.keys())
+    if isinstance(val, (list, tuple)):
+        val = ",".join(str(v) for v in val)
+    return [int(p) for p in str(val or "").split(",") if p.strip().isdigit() and int(p) > 0]
+
+
+def _module_path_label(path: Any) -> str:
+    """禅道页面的 modulePath（父 → 子的模块列表）→「一级模块 / 二级模块」。"""
+    if isinstance(path, dict):
+        path = list(path.values())
+    if not isinstance(path, list):
+        return ""
+    names = [str(m.get("name") or "").strip() for m in path if isinstance(m, dict)]
+    return " / ".join(n for n in names if n)
+
+
+def story_module_label(story: dict, page: dict | None = None) -> str:
+    """需求所属模块的显示名（禅道网页上看到的模块路径），取不到名称时为空。
+
+    v2 详情的 module 只有内部编号；名称优先取 moduleTitle，其次是需求页面 JSON 的 modulePath。
+    """
+    title = story.get("moduleTitle")
+    if title and not _is_id_like(title):
+        return _extract_simple_value(title)
+    label = _module_path_label((page or {}).get("modulePath"))
+    if label:
+        return label
+    module = story.get("module")
+    if isinstance(module, dict):
+        return _extract_simple_value(module)
+    if module and not _is_id_like(module):
+        return str(module)
+    return ""
+
+
+def story_plan_label(story: dict, page_story: dict | None = None, plan_titles: dict[int, str] | None = None) -> str:
+    """需求所属计划的显示名。planTitle（{编号: 名称}）→ plan 字典 → 按编号查到的计划名。"""
+    for src in (story, page_story or {}):
+        pt = src.get("planTitle")
+        if isinstance(pt, dict):
+            names = [str(v).strip() for v in pt.values() if v and not _is_id_like(v)]
+            if names:
+                return "、".join(names)
+        elif isinstance(pt, list):
+            names = [_extract_simple_value(v) for v in pt if v]
+            names = [n for n in names if n and not _is_id_like(n)]
+            if names:
+                return "、".join(names)
+        elif pt and not _is_id_like(pt):
+            return str(pt)
+    plan = story.get("plan")
+    if isinstance(plan, dict):
+        names = [str(v).strip() for v in plan.values() if v and not _is_id_like(v)]
+        if names:
+            return "、".join(names)
+    if plan and not isinstance(plan, (dict, list)) and not _is_id_like(plan):
+        return str(plan)
+    titles = plan_titles or {}
+    names = [titles[i] for i in _id_list(plan) if titles.get(i)]
+    return "、".join(names)
+
+
+def story_label_gaps(story: dict) -> tuple[bool, list[int]]:
+    """v2 详情里模块 / 计划是否只有编号：(模块要补名称, 要补名称的计划编号)。"""
+    if not isinstance(story, dict):
+        return False, []
+    module_gap = not story_module_label(story) and bool(_id_list(story.get("module")))
+    plan_ids = [] if story_plan_label(story) else _id_list(story.get("plan"))
+    return module_gap, plan_ids
+
+
+def normalize_story_detail(raw: dict, base_url: str = "", *, page: dict | None = None,
+                           plan_titles: dict[int, str] | None = None) -> dict:
     """Normalize a full Zentao story payload for preview dialogs.
 
     Returns the same fields as ``normalize_story`` plus ``spec`` / ``verify``
     (HTML strings — caller must sanitize before injecting) and editor /
     timestamp metadata useful for the preview panel header.
+
+    ``page`` is the optional ``story-view-{id}.json`` page payload and
+    ``plan_titles`` maps plan id → title; both only fill module / plan names
+    the v2 detail returns as internal ids.
     """
     if not raw or not isinstance(raw, dict):
         return {}
@@ -315,9 +399,10 @@ def normalize_story_detail(raw: dict, base_url: str = "") -> dict:
         "opened_date": story.get("openedDate") or "",
         "last_edited_by": _extract_person_name(story.get("lastEditedBy")),
         "last_edited_date": story.get("lastEditedDate") or "",
-        "module": _extract_simple_value(story.get("moduleTitle") or story.get("module")),
+        "module": story_module_label(story, page),
         "product": _extract_simple_value(story.get("productName") or story.get("product")),
-        "plan": _extract_plan_name(story.get("plan")),
+        "plan": story_plan_label(story, (page or {}).get("story") if isinstance((page or {}).get("story"), dict) else None,
+                                 plan_titles),
         "category": _extract_simple_value(story.get("category")),
         "type": _extract_simple_value(story.get("type")),
         "keywords": _extract_simple_value(story.get("keywords")),
