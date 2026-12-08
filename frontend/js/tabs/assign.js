@@ -19,6 +19,61 @@ let loadSequence = 0;
 let boardLoading = false;
 let assignBusy = false;
 let lastBatchResult = null;
+// 需求来源筛选（2026-12-08）：all | new（本版本新增）| earlier（来自之前版本，同一禅道需求在更早的大版本出现过）
+let originFilter = 'all';
+
+const isEarlier = (r) => Array.isArray(r.earlier_versions) && r.earlier_versions.length > 0;
+function visibleReqs() {
+  const rows = Array.isArray(state.assignReqs) ? state.assignReqs : [];
+  if (originFilter === 'all') return rows;
+  return rows.filter((r) => (originFilter === 'earlier') === isEarlier(r));
+}
+
+// 来源标签：最近的那个更早版本；悬停列出全部出现过的版本
+function originTag(r, mixed) {
+  const list = r.earlier_versions || [];
+  if (!list.length) return !mixed ? '' : '<span class="as-origin is-new" title="之前的大版本里没有这个需求">本版本</span>';
+  const names = list.map((v) => v.version_no);
+  const last = names[names.length - 1];
+  const tip = `这个需求在之前的版本出现过：${names.join('、')}`;
+  return `<span class="as-origin is-earlier" title="${escapeHtml(tip)}">来自 ${escapeHtml(last)}${names.length > 1 ? `<em>+${names.length - 1}</em>` : ''}</span>`;
+}
+
+function renderOriginBar() {
+  const bar = document.getElementById('assignOriginBar');
+  if (!bar) return;
+  const rows = Array.isArray(state.assignReqs) ? state.assignReqs : [];
+  const earlier = rows.filter(isEarlier).length;
+  if (!rows.length || !earlier) {
+    originFilter = 'all';
+    bar.hidden = true;
+    bar.innerHTML = '';
+    return;
+  }
+  const opts = [['all', '全部', rows.length], ['new', '本版本新增', rows.length - earlier], ['earlier', '来自之前版本', earlier]];
+  bar.innerHTML = `<span class="as-origin-k">需求来源</span>${opts.map(([k, label, n]) => `<button type="button" class="as-origin-opt${originFilter === k ? ' is-on' : ''}" data-origin-filter="${k}" aria-pressed="${originFilter === k}">${label}<b>${n}</b></button>`).join('')}<span class="as-origin-hint">同一禅道需求在更早的大版本出现过即算来自之前版本</span>`;
+  bar.hidden = false;
+}
+
+function applyOriginFilter() {
+  const shown = new Set(visibleReqs().map((r) => Number(r.id)));
+  document.querySelectorAll('#assignTable tr[data-req-row]').forEach((tr) => { tr.hidden = !shown.has(Number(tr.dataset.reqRow)); });
+  // 隐藏的需求不能还留在「已选」里被批量操作
+  selectedRequirements = new Set([...selectedRequirements].filter((id) => shown.has(id)));
+  document.querySelectorAll('#assignTable [data-assign-id]').forEach((el) => { el.checked = selectedRequirements.has(Number(el.dataset.assignId)); });
+  renderOriginBar();
+  updateAssignSelectionUI();
+}
+
+export function setAssignOriginFilter(value) {
+  originFilter = ['new', 'earlier'].includes(value) ? value : 'all';
+  applyOriginFilter();
+}
+
+document.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('[data-origin-filter]');
+  if (btn) setAssignOriginFilter(btn.dataset.originFilter);
+});
 
 // ── 空状态 / 加载骨架（2026-11-24 排版 v2）：进入页面不再只剩一行表头 ──
 const AS_ICON = {
@@ -27,6 +82,8 @@ const AS_ICON = {
   alert: '<path d="m21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
 };
 function renderAssignState(kind, message = '') {
+  const originBar = document.getElementById('assignOriginBar');
+  if (originBar && kind !== 'loading') originBar.hidden = true;
   const table = document.getElementById('assignTable');
   if (!table) return;
   if (kind === 'loading') {
@@ -73,7 +130,7 @@ function currentAssignContext() {
 }
 
 function updateAssignSelectionUI() {
-  const rows = Array.isArray(state.assignReqs) ? state.assignReqs : [];
+  const rows = visibleReqs();
   const ready = !assignBusy && !boardLoading && loadedContext === currentAssignContext()
     && !!Number(document.getElementById('assignMajorSelect')?.value || 0);
   const all = document.getElementById('assignSelectAll');
@@ -91,8 +148,8 @@ function updateAssignSelectionUI() {
 
 export function toggleAssignSelectAll(checked) {
   if (assignBusy || boardLoading || loadedContext !== currentAssignContext()) return;
-  selectedRequirements = new Set(checked ? (state.assignReqs || []).map(r => Number(r.id)) : []);
-  document.querySelectorAll('#assignTable [data-assign-id]').forEach(el => { el.checked = checked; });
+  selectedRequirements = new Set(checked ? visibleReqs().map(r => Number(r.id)) : []);
+  document.querySelectorAll('#assignTable [data-assign-id]').forEach(el => { el.checked = selectedRequirements.has(Number(el.dataset.assignId)); });
   updateAssignSelectionUI();
 }
 
@@ -149,6 +206,7 @@ export async function loadAssignBoard(options = {}) {
   if (!sameContext) {
     document.getElementById('assignLinkedTasksDialog')?.close();
     selectedRequirements.clear();
+    originFilter = 'all';
     boardContext = context;
     const result = document.getElementById('assignBatchResult');
     if (result) result.hidden = true;
@@ -184,12 +242,15 @@ export async function loadAssignBoard(options = {}) {
     const countEl = document.getElementById('assignReqCount');
     if (countEl) {
       const total = Array.isArray(state.assignReqs) ? state.assignReqs.length : 0;
-      countEl.textContent = majorId ? `共 ${total} 个需求` : `全部版本共 ${total} 个需求`;
+      const earlier = (state.assignReqs || []).filter(isEarlier).length;
+      countEl.textContent = (majorId ? `共 ${total} 个需求` : `全部版本共 ${total} 个需求`) + (earlier ? ` · 来自之前版本 ${earlier}` : '');
     }
 
     const assignTable = document.getElementById('assignTable');
     if (!assignTable) return;
     const users = getUsers();
+    // 只有一部分需求来自之前版本时才给「本版本」打标签，全是新需求的版本不加噪音
+    const mixed = state.assignReqs.some(isEarlier);
     if (!state.assignReqs.length) renderAssignState('empty');
     else assignTable.innerHTML = state.assignReqs.map((r) => {
       const sid = String(r.zentao_req_id || '').replace(/\D/g, '');
@@ -206,9 +267,9 @@ export async function loadAssignBoard(options = {}) {
         ? `<span class="as-task-id">#${Number(r.zentao_task_id)}</span>${dates}`
         : '<span class="as-task-none">未创建子任务</span>';
       return `
-      <tr>
+      <tr data-req-row="${Number(r.id)}">
         <td><input type="checkbox" data-assign-id="${r.id}" aria-label="选择需求 ${escapeHtml(r.zentao_req_id || r.id)}" ${selectedRequirements.has(Number(r.id)) ? 'checked' : ''} onchange="toggleAssignRequirement(${r.id}, this.checked)"></td>
-        <td><div class="as-req"><span class="as-req-id">${idHtml}</span><span class="as-req-title" title="${escapeHtml(r.title || '')}">${escapeHtml(r.title || '')}</span>${ztSlot}${renderPreviewBtn('story', sid)}${aiSlot}</div></td>
+        <td><div class="as-req"><span class="as-req-id">${idHtml}</span>${originTag(r, mixed)}<span class="as-req-title" title="${escapeHtml(r.title || '')}">${escapeHtml(r.title || '')}</span>${ztSlot}${renderPreviewBtn('story', sid)}${aiSlot}</div></td>
         <td>
           <select id='o_${r.id}' aria-label="负责人">
             <option value=''>未分配</option>
@@ -223,6 +284,7 @@ export async function loadAssignBoard(options = {}) {
       const select = document.getElementById('o_' + id);
       if (select && value !== undefined && Array.from(select.options).some(o => o.value === value)) select.value = value;
     });
+    applyOriginFilter();
     window.OmniQAStoryAI?.refreshSlots?.(assignTable);
     window.OmniQAZentao?.hydrateContainer?.(assignTable);
 
@@ -566,6 +628,7 @@ window.OmniQAAssignTab = {
   updateZentaoTaskDates,
   toggleAssignSelectAll,
   toggleAssignRequirement,
+  setAssignOriginFilter,
   openAssignBatchResult,
   syncAssignRequirementsFromZentao,
   loadLinkCandidates,

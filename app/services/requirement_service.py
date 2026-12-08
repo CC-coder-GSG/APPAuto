@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from fastapi import HTTPException
@@ -16,6 +17,26 @@ from app.services.zentao_client_service import ZentaoAPIError, ZentaoClient
 from app.utils.time_utils import local_now
 from app.utils.state_machine import ensure_requirement_transition
 from app.utils.validators import validate_req_id
+
+
+_VERSION_NUMBER = re.compile(r"(\d+(?:\.\d+){2,})")
+_JOB_STYLE = re.compile(r"^[sS](\d{3,})")
+
+
+def _version_order(version: Version) -> tuple:
+    """大版本先后：优先按名称里的版本号（V4.0.4.11 / s4024(V4.0.2.4) / s40411），否则按创建时间与 id。"""
+    name = version.version_no or ""
+    m = _VERSION_NUMBER.search(name)
+    parts = None
+    if m:
+        parts = tuple(int(x) for x in m.group(1).split("."))
+    else:
+        j = _JOB_STYLE.match(name.strip())
+        if j:
+            d = j.group(1)
+            parts = (int(d[0]), int(d[1]), int(d[2])) + ((int(d[3:]),) if d[3:] else (0,))
+    created = version.created_at or datetime.min
+    return (0, parts, created, version.id) if parts else (1, (), created, version.id)
 
 
 class RequirementService:
@@ -240,6 +261,44 @@ class RequirementService:
             )
 
         return {"message": "导入成功", "count": len(new_reqs)}
+
+    def earlier_versions_map(self, rows: list[Requirement]) -> dict[int, list[dict]]:
+        """需求 id → 同一禅道需求出现过的更早大版本（同软件，按版本号从早到晚）。
+
+        版本合并时（如 V4.0.4.11 / V4.0.4.12 的需求并入 V4.0.5.0）禅道需求编号不变，
+        所以同编号在更早的大版本里出现过 = 来自之前的版本；没有出现过 = 本版本新增。
+        「更早」按版本号比较（V4.0.4.11 < V4.0.5.0），解析不出版本号时退回创建先后。
+        """
+        req_ids = {r.zentao_req_id for r in rows if r.zentao_req_id}
+        if not req_ids:
+            return {}
+        hits = (
+            self.db.query(Requirement.zentao_req_id, Version)
+            .join(Version, Requirement.major_version_id == Version.id)
+            .filter(Requirement.zentao_req_id.in_(req_ids))
+            .all()
+        )
+        majors = {v.id: v for _, v in hits}
+        for r in rows:
+            if r.major_version_id not in majors and r.major_version is not None:
+                majors[r.major_version_id] = r.major_version
+        by_req: dict[str, set[int]] = {}
+        for req_id, v in hits:
+            by_req.setdefault(req_id, set()).add(v.id)
+        out: dict[int, list[dict]] = {}
+        for r in rows:
+            cur = majors.get(r.major_version_id)
+            if cur is None:
+                continue
+            earlier = [
+                majors[mid] for mid in by_req.get(r.zentao_req_id, ())
+                if mid != cur.id and (cur.software_id is None or majors[mid].software_id in (None, cur.software_id))
+                and _version_order(majors[mid]) < _version_order(cur)
+            ]
+            if earlier:
+                earlier.sort(key=_version_order)
+                out[r.id] = [{"id": v.id, "version_no": v.version_no} for v in earlier]
+        return out
 
     def list_requirements_for_link(self, source_major_version_id: int, target_major_version_id: int) -> list[dict]:
         self.ensure_major_version_exists(source_major_version_id)

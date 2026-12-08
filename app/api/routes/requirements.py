@@ -168,6 +168,7 @@ def admin_list_requirements(
         q = q.join(Version, Requirement.major_version_id == Version.id).filter(Version.software_id == software_id)
 
     rows = q.all()
+    earlier = RequirementService(db).earlier_versions_map(rows)
     task_ids = {r.zentao_task_id for r in rows if r.zentao_task_id}
     mirrors = {m.task_id: m for m in db.query(ZentaoTaskMirror).filter(ZentaoTaskMirror.task_id.in_(task_ids)).all()} if task_ids else {}
     return [
@@ -189,6 +190,8 @@ def admin_list_requirements(
             "case_ids": [c.zentao_case_id for c in r.test_cases],
             "major_version_id": r.major_version_id,
             "major_version_name": r.major_version.version_no if r.major_version else "未知",
+            # 同一禅道需求出现过的更早大版本（从早到晚）；为空 = 本版本新增
+            "earlier_versions": earlier.get(r.id, []),
         }
         for r in rows
     ]

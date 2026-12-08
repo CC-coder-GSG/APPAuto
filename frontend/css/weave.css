@@ -4431,6 +4431,20 @@ html.epv-locked.epv-gutter { scrollbar-gutter: stable; }
   font-weight: 600;
   color: var(--w-accent-ink);
 }
+/* 需求来源（2026-12-08）：来自之前版本 / 本版本新增 */
+#tab-assign .as-origin { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600; white-space: nowrap; cursor: help; }
+#tab-assign .as-origin.is-earlier { background: rgba(124, 58, 237, 0.09); color: #6d28d9; }
+#tab-assign .as-origin.is-earlier em { font-style: normal; font-weight: 500; color: rgba(109, 40, 217, 0.7); }
+#tab-assign .as-origin.is-new { background: rgba(5, 150, 105, 0.08); color: #047857; }
+#tab-assign .as-origin-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; }
+#tab-assign .as-origin-bar[hidden] { display: none !important; }
+#tab-assign .as-origin-k { font-size: 12.5px; color: var(--w-ink-soft); margin-right: 2px; }
+#tab-assign .as-origin-opt { display: inline-flex !important; align-items: center; gap: 5px; height: 28px !important; min-height: 0 !important; padding: 0 11px !important; margin: 0 !important; border-radius: 999px !important; border: 1px solid var(--w-hairline) !important; background: transparent !important; color: var(--w-ink-soft) !important; font-size: 12.5px !important; font-weight: 500 !important; box-shadow: none !important; }
+#tab-assign .as-origin-opt b { font-weight: 700; color: var(--w-ink); }
+#tab-assign .as-origin-opt.is-on { background: rgba(var(--w-accent-rgb), 0.1) !important; border-color: rgba(var(--w-accent-rgb), 0.35) !important; color: var(--w-accent-ink) !important; }
+#tab-assign .as-origin-opt.is-on b { color: var(--w-accent-ink); }
+#tab-assign .as-origin-hint { font-size: 11.5px; color: var(--w-ink-faint); margin-left: 4px; }
+#tab-assign table.assign-requirements tbody tr[hidden] { display: none !important; }
 #tab-assign .as-req-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; color: var(--w-ink); }
 #tab-assign .as-req .qa-preview-btn { flex: 0 0 auto; margin-left: 0; }
 #tab-assign .as-req .zt-story-slot, #tab-assign .as-req .ai-result-slot { flex: 0 0 auto; }
