@@ -6,18 +6,23 @@ import json
 import logging
 import re
 import uuid
+from collections import Counter
 from datetime import timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
+from app.models.bug import BugTracking
+from app.models.software import SoftwareProduct
 from app.models.story_ai_result import StoryAIResult
+from app.models.testcase import TestCase
 from app.models.user_zentao_binding import UserZentaoBinding
 from app.models.zentao_ai_case import AICaseDraft, AICasePushBatch, AICasePushItem, AICaseWorkspace
+from app.models.zentao_testcase_mirror import ZentaoTestCaseMirror
 from app.schemas.zentao_ai_case import CaseContent
 from app.services import zentao_ai_service
 from app.services.zentao_client_service import ZentaoAPIError
@@ -119,6 +124,98 @@ def remote_call(db: Session, user_id: int, fn):
         raise HTTPException(code, f"禅道访问失败：{exc.message}") from exc
 
 
+_PRODUCT_PLACEHOLDER = re.compile(r"^产品\s*#?\s*\d+$")
+
+
+def readable_product_name(value: Any, product_id: Any = None) -> str:
+    """产品显示名；空值、纯编号、「产品 15」这类占位名都视为没有名称。"""
+    if isinstance(value, dict):
+        value = value.get("name") or value.get("title")
+    text = str(value or "").strip()
+    if not text or text.isdecimal() or text == str(product_id or "").strip() or _PRODUCT_PLACEHOLDER.match(text):
+        return ""
+    return text
+
+
+def _meta_product_name(meta: Any, product_id: int) -> str:
+    """建用例页面 JSON 里的产品名：product 对象 / productName / products 下拉（{编号: 名称} 或列表）。"""
+    if not isinstance(meta, dict):
+        return ""
+    for src in (meta, meta.get("data") if isinstance(meta.get("data"), dict) else {}):
+        product = src.get("product")
+        if isinstance(product, dict) and str(product.get("id")) == str(product_id):
+            name = readable_product_name(product, product_id)
+            if name:
+                return name
+        name = readable_product_name(src.get("productName"), product_id)
+        if name:
+            return name
+        products = src.get("products")
+        if isinstance(products, dict):
+            name = readable_product_name(products.get(str(product_id), products.get(product_id)), product_id)
+        elif isinstance(products, list):
+            name = next((readable_product_name(p, product_id) for p in products
+                         if isinstance(p, dict) and str(p.get("id", p.get("value"))) == str(product_id)), "")
+        if name:
+            return name
+    return ""
+
+
+def _remote_product_name(client, product_id: int) -> str:
+    """按编号读禅道产品详情（products/{id}）取名称，尽力而为。"""
+    try:
+        got = client.get(f"products/{int(product_id)}")
+    except ZentaoAPIError as exc:
+        if exc.status_code == 401:
+            raise
+        logger.info("AI case product name unavailable product=%s", product_id)
+        return ""
+    if isinstance(got, dict):
+        product = got.get("product") if isinstance(got.get("product"), dict) else got
+        if str(product.get("id", product_id)) == str(product_id):
+            return readable_product_name(product, product_id)
+    return ""
+
+
+def local_product_name(db: Session, product_id: int) -> str:
+    """本地已同步数据里的产品名：软件产品绑定的禅道产品名优先，其次按用例 / Bug / 用例镜像里出现最多的名称。"""
+    for (cached,) in db.query(SoftwareProduct.zentao_product_name_cache).filter(
+            SoftwareProduct.zentao_product_id == int(product_id)).all():
+        name = readable_product_name(cached, product_id)
+        if name:
+            return name
+    votes: Counter[str] = Counter()
+    for model, key in ((TestCase, str(product_id)), (BugTracking, str(product_id)), (ZentaoTestCaseMirror, int(product_id))):
+        rows = (db.query(model.zentao_product_name, func.count()).filter(model.zentao_product_id == key,
+                                                                         model.zentao_product_name.isnot(None))
+                .group_by(model.zentao_product_name).all())
+        for name, count in rows:
+            name = readable_product_name(name, product_id)
+            if name:
+                votes[name] += int(count or 0)
+    return votes.most_common(1)[0][0] if votes else ""
+
+
+def refresh_product_name(db: Session, row: AICaseWorkspace) -> None:
+    """旧草稿缓存的是「产品 15」这类占位名：打开时补成禅道产品名（取不到就保持原样，不影响打开）。"""
+    ctx = loads(row.context_json, {})
+    if not isinstance(ctx, dict) or readable_product_name(ctx.get("product_name"), row.product_id):
+        return
+    name = local_product_name(db, row.product_id)
+    if not name:
+        try:
+            name = remote_call(db, row.user_id, lambda client: _meta_product_name(
+                client.get_create_testcase_meta(row.product_id), row.product_id)
+                or _remote_product_name(client, row.product_id))
+        except Exception as exc:  # noqa: BLE001 - name lookup must never block the editor
+            logger.info("AI case product name refresh failed product=%s: %s", row.product_id, exc)
+            return
+    if name:
+        ctx["product_name"] = name
+        row.context_json = dump(ctx)
+        db.commit()
+
+
 def context(db: Session, user_id: int, story_id: int) -> dict:
     def fetch(client):
         raw = client.get_story(story_id)
@@ -127,12 +224,16 @@ def context(db: Session, user_id: int, story_id: int) -> dict:
         story = zentao_ai_service._normalize_story_detail(raw)
         if story.get("id") != story_id or not story.get("product"):
             raise HTTPException(400, "无法确定需求所属产品，请检查禅道返回数据")
+        raw_story = raw.get("story") if isinstance(raw.get("story"), dict) else raw
+        product_name = (readable_product_name(story.get("product_name"), story["product"])
+                        or readable_product_name(raw_story.get("productName"), story["product"]))
         options = {0: "根模块"}
         if story.get("module"):
             options[story["module"]] = story.get("module_name") or f"需求模块 {story['module']}"
         complete = False
         try:
             meta = client.get_create_testcase_meta(story["product"]) or {}
+            product_name = product_name or _meta_product_name(meta, story["product"])
             field_meta = meta.get("data") if isinstance(meta.get("data"), dict) else meta
             menu = field_meta.get("moduleOptionMenu") or field_meta.get("modules")
             if isinstance(menu, dict):
@@ -148,12 +249,16 @@ def context(db: Session, user_id: int, story_id: int) -> dict:
             if exc.status_code == 401:
                 raise
             logger.info("AI case module metadata unavailable product=%s", story["product"])
+        product_name = product_name or _remote_product_name(client, story["product"])
         return {"story_id": story_id, "story_title": story["title"], "product_id": story["product"],
-                "product_name": story.get("product_name") or f"产品 {story['product']}",
+                "product_name": product_name,
                 "module_id": story.get("module") or 0,
                 "modules": [{"id": key, "name": name} for key, name in options.items()],
                 "module_options_complete": complete, "types": TYPES, "stages": STAGES}
-    return remote_call(db, user_id, fetch)
+    ctx = remote_call(db, user_id, fetch)
+    if not ctx["product_name"]:
+        ctx["product_name"] = local_product_name(db, ctx["product_id"])
+    return ctx
 
 
 def get_workspace(db: Session, user_id: int, workspace_id: str) -> AICaseWorkspace:
@@ -181,6 +286,8 @@ def open_workspace(db: Session, user_id: int, result_id: int) -> dict:
         except IntegrityError:
             db.rollback()
             row = db.query(AICaseWorkspace).filter_by(user_id=user_id, result_id=result_id, base_url=base_url).one()
+    else:
+        refresh_product_name(db, row)
     return workspace_view(db, row)
 
 
@@ -197,6 +304,8 @@ def workspace_view(db: Session, row: AICaseWorkspace) -> dict:
     drafts = db.query(AICaseDraft).filter_by(workspace_id=row.id, active=True).order_by(AICaseDraft.position, AICaseDraft.created_at, AICaseDraft.id).all()
     result = db.get(StoryAIResult, row.result_id)
     ctx = loads(row.context_json, {})
+    # 旧草稿缓存的「产品 15」不当名称输出，前端会统一显示为「产品 #15」
+    ctx["product_name"] = readable_product_name(ctx.get("product_name"), row.product_id)
     return {"id": row.id, "result_id": row.result_id, "revision": row.revision, "base_url": row.base_url,
             "context": ctx,
             "sources": [{"index": i, "content": normalize_case(case, ctx.get("module_id", 0))} for i, case in enumerate(source_cases(result))],

@@ -378,3 +378,67 @@ def test_user_verified_not_created_can_restore_only_unknown_item(db_session, set
     with pytest.raises(HTTPException):
         svc.draft_action(db_session, row, row.revision, succeeded["id"], "confirm-not-created")
     db_session.rollback()
+
+
+class _NameClient:
+    """禅道 v2 需求详情只带产品编号，名称要从别处补。"""
+
+    def __init__(self, meta=None, product=None):
+        self.meta, self.product, self.calls = meta or {}, product, []
+
+    def get_story(self, story_id):
+        return {"id": story_id, "title": "需求", "product": 15, "module": 0}
+
+    def get_create_testcase_meta(self, product_id):
+        self.calls.append(f"meta/{product_id}")
+        return self.meta
+
+    def get(self, path, params=None):
+        self.calls.append(path)
+        if self.product is None:
+            raise ZentaoAPIError(404, "not found")
+        return self.product
+
+
+def _use_client(monkeypatch, client):
+    monkeypatch.setattr(svc.zentao_ai_service, "_call_with_401_retry", lambda user_id, db, fn: fn(client))
+
+
+@pytest.mark.parametrize("meta,product,expected", [
+    ({"products": {"15": "SurveyMaster", "16": "其他"}, "moduleOptionMenu": {"0": "/"}}, None, "SurveyMaster"),
+    ({"data": {"product": {"id": 15, "name": "SurveyMaster"}}}, None, "SurveyMaster"),
+    ({}, {"id": 15, "name": "SurveyMaster"}, "SurveyMaster"),
+])
+def test_context_shows_zentao_product_name_not_id(db_session, monkeypatch, meta, product, expected):
+    _use_client(monkeypatch, _NameClient(meta, product))
+    assert svc.context(db_session, 1, 42)["product_name"] == expected
+
+
+def test_context_falls_back_to_local_product_name_and_never_placeholder(db_session, monkeypatch):
+    from app.models.software import SoftwareProduct
+
+    _use_client(monkeypatch, _NameClient({"products": {"15": "15"}}, {"id": 15, "name": "产品 15"}))
+    assert svc.context(db_session, 1, 42)["product_name"] == ""
+    db_session.add(SoftwareProduct(name="SM", zentao_product_id=15, zentao_product_name_cache="SurveyMaster"))
+    db_session.commit()
+    assert svc.context(db_session, 1, 42)["product_name"] == "SurveyMaster"
+
+
+def test_reopening_old_workspace_replaces_cached_product_placeholder(db_session, setup_cases, monkeypatch):
+    user, result, row, ctx = setup_cases
+    row.context_json = json.dumps({**ctx, "product_name": "产品 7"}, ensure_ascii=False)
+    db_session.commit()
+    client = _NameClient({"products": {"7": "SurveyMaster"}})
+    _use_client(monkeypatch, client)
+    assert svc.open_workspace(db_session, user.id, result.id)["context"]["product_name"] == "SurveyMaster"
+    calls = len(client.calls)
+    assert svc.open_workspace(db_session, user.id, result.id)["context"]["product_name"] == "SurveyMaster"
+    assert len(client.calls) == calls  # 补过一次就不再请求禅道
+
+
+def test_unresolvable_cached_placeholder_is_not_shown_as_name(db_session, setup_cases, monkeypatch):
+    user, result, row, ctx = setup_cases
+    row.context_json = json.dumps({**ctx, "product_name": "产品 7"}, ensure_ascii=False)
+    db_session.commit()
+    _use_client(monkeypatch, _NameClient())
+    assert svc.open_workspace(db_session, user.id, result.id)["context"]["product_name"] == ""

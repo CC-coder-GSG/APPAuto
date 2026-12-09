@@ -17,6 +17,8 @@ const message = (text, level = 'error') => window.showMessage?.(text, level);
 const requestId = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (Number(c) ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> Number(c) / 4).toString(16));
 const icon = (id) => `<svg class="ui-ic" aria-hidden="true"><use href="#${id}"/></svg>`;
 const dis = (off) => (off ? 'disabled' : '');
+// 产品名取不到时（旧草稿 / 禅道没返回）才退回编号
+const productName = (ctx) => ctx.product_name || `产品 #${ctx.product_id}`;
 
 async function json(path, method = 'GET', body) {
   return (await api(`/zentao/ai/${path}`, { method, ...(body ? { body } : {}) })).json();
@@ -234,7 +236,7 @@ function renderPreview() {
     <div class="ace-preview-body">
       <dl class="ace-target">
         <div><dt>目标禅道</dt><dd title="${esc(w.base_url)}">${esc(w.base_url)}</dd></div>
-        <div><dt>产品</dt><dd>${esc(w.context.product_name)} <small>#${esc(w.context.product_id)}</small></dd></div>
+        <div><dt>产品</dt><dd>${esc(productName(w.context))}${w.context.product_name ? ` <small>#${esc(w.context.product_id)}</small>` : ''}</dd></div>
         <div><dt>关联需求</dt><dd>${esc(w.context.story_title)} <small>#${esc(w.context.story_id)}</small></dd></div>
       </dl>
       <p class="ace-hint">将创建 ${drafts.length} 条新用例并关联上述需求。成功的用例会保留禅道编号；失败的可以修改后重新提交；超时的需要先在禅道里核实。</p>
@@ -264,7 +266,7 @@ function render({ resetSourceScroll = false } = {}) {
       <span class="atl-icon" aria-hidden="true"><svg><use href="#i-sparkles"/></svg></span>
       <div class="ace-head-text">
         <h2>整理 AI 用例并提交禅道</h2>
-        <div class="ace-ctx"><span>${esc(w.context.product_name)}</span><span>需求 #${esc(w.context.story_id)} ${esc(w.context.story_title)}</span><span class="ace-ctx-tip">保存后可以关闭或刷新，下次继续整理</span></div>
+        <div class="ace-ctx"><span>${esc(productName(w.context))}</span><span>需求 #${esc(w.context.story_id)} ${esc(w.context.story_title)}</span><span class="ace-ctx-tip">保存后可以关闭或刷新，下次继续整理</span></div>
       </div>
       ${stepper()}
       <button type="button" class="ace-close" data-action="close" aria-label="关闭" title="关闭" ${dis(state.busy)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
