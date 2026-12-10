@@ -4954,6 +4954,7 @@ section.card .fb-check:has(input:checked) {
   color: var(--w-accent-ink) !important;
 }
 section.card .fb-check input { width: 14px; height: 14px; margin: 0 !important; }
+section.card .fb-check .fb-count { opacity: .6; font-variant-numeric: tabular-nums; }
 
 section.card .fb-sep { flex: 0 0 auto; width: 1px; height: 22px; background: var(--w-hairline-strong); }
 section.card .fb-actions {

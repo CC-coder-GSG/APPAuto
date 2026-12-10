@@ -74,6 +74,9 @@ def v2_params(path: str, params: dict | None) -> dict:
     return result
 
 
+_NOT_FOUND_RE = re.compile(r"does not exist|not found|不存在", re.IGNORECASE)
+
+
 def decode_v2(response, *, write: bool = False) -> dict:
     status = response.status_code
     if not 200 <= status < 300:
@@ -95,6 +98,11 @@ def decode_v2(response, *, write: bool = False) -> dict:
             code = int(code)
         except (TypeError, ValueError):
             code = 422 if rejected else 502
+            # IPD5.6 对已删除/不存在的对象回 200 + {"status":"fail","message":"Bug does not exist."}，
+            # 按 404 处理，读路径才会回退页面 JSON（页面仍返回已删除对象且带 deleted=1）。
+            raw_message = payload.get("message")
+            if rejected and isinstance(raw_message, str) and _NOT_FOUND_RE.search(raw_message):
+                code = 404
         if code not in {400, 401, 403, 404, 409, 422}:
             code = 422
         message = {401: '禅道认证已失效', 403: '禅道拒绝访问，请检查当前账号权限',

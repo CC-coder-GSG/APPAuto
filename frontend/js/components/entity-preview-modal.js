@@ -454,7 +454,8 @@ function _renderBugFiles(files) {
 
 function _renderBug(data) {
   _setHeader('bug', data, [
-    chip(data.status_zh || data.status, _BUG_TONE[data.status] || ''),
+    data.deleted ? chip('禅道已删除', 'bad') : '',
+    chip(data.status_zh || data.status, data.deleted ? 'muted' : (_BUG_TONE[data.status] || '')),
     data.severity ? chip(`严重 S${data.severity}`, Number(data.severity) <= 2 ? 'bad' : 'warn') : '',
     data.pri ? chip(`P${data.pri}`, Number(data.pri) <= 1 ? 'bad' : '') : '',
     chip(data.type_zh || data.type),

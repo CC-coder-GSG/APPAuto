@@ -67,7 +67,8 @@ def _coerce_str_id(value) -> str | None:
         return text or None
 
 # Allowed status tokens for the overview `statuses` filter
-_ALLOWED_STATUSES = {"active", "closed", "resolved", "local"}
+# deleted 不是禅道状态，而是「禅道已删除」筛选开关：默认不展示已删除 Bug，勾选后才展示。
+_ALLOWED_STATUSES = {"active", "closed", "resolved", "local", "deleted"}
 
 
 def _normalize_statuses(raw: str | list[str] | None) -> list[str]:
@@ -228,12 +229,22 @@ class OverallTestService:
         base_ready_rate = 100 if base_total == 0 else round(base_closed_count * 100 / base_total)
 
         # Apply server-side filters (status + keyword) before building the payload。
-        # 筛选时排除禅道已删除的 Bug：它们没有有效状态、也不应混入搜索结果；
-        # 无筛选的默认视图仍会展示（前端用红色「已删除」标记）。
-        if status_filter:
-            bugs = [b for b in bugs if not bool(b.zentao_deleted) and _bug_effective_status(b) in status_filter]
+        # 禅道已删除的 Bug 默认不展示（也不参与状态筛选和搜索），只有勾选「已删除」
+        # 筛选时才出现；只勾「已删除」= 只看已删除，和其他状态一起勾 = 并集。
+        deleted_count = sum(1 for b in bugs if bool(b.zentao_deleted))
+        show_deleted = "deleted" in status_filter
+        live_statuses = [s for s in status_filter if s != "deleted"]
+
+        def _keep(b: BugTracking) -> bool:
+            if bool(b.zentao_deleted):
+                return show_deleted
+            if live_statuses:
+                return _bug_effective_status(b) in live_statuses
+            return not show_deleted
+
+        bugs = [b for b in bugs if _keep(b)]
         if norm_keyword:
-            bugs = [b for b in bugs if not bool(b.zentao_deleted) and _bug_matches_keyword(b, norm_keyword)]
+            bugs = [b for b in bugs if _bug_matches_keyword(b, norm_keyword)]
         # 新包待验证：只留该小版本清单里的 Bug
         if verify_bug_ids is not None:
             bugs = [b for b in bugs if str(b.zentao_bug_id or "") in verify_bug_ids]
@@ -318,6 +329,7 @@ class OverallTestService:
                 "closed": base_closed_count,
                 "pending": base_pending_count,
                 "ready_rate": base_ready_rate,
+                "deleted": deleted_count,
             },
             "filtered_stats": {
                 "total": filtered_total,

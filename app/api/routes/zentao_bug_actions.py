@@ -875,6 +875,23 @@ def search_bug_source_cases(
     return {"items": [{"value": str(r[0]), "text": f"{r[0]}:{r[1] or ''}", "hint": r[2] or ""} for r in rows]}
 
 
+def _mark_local_bug_deleted(db: Session, zt_id: int, message: str = "禅道已删除（预览核对）") -> None:
+    """把本地对应的 Bug 记录标记为禅道已删除（不物理删除，保留历史验证数据）。"""
+    try:
+        rows = (db.query(BugTracking)
+                .filter(BugTracking.zentao_bug_id == str(zt_id), BugTracking.zentao_deleted.isnot(True))
+                .all())
+        for row in rows:
+            row.zentao_deleted = True
+            row.zentao_sync_message = message
+            row.updated_at = local_now()
+        if rows:
+            db.commit()
+    except Exception as e:  # noqa: BLE001 — 标记失败不影响主流程
+        logger.warning("mark local bug %s deleted failed: %s", zt_id, e)
+        db.rollback()
+
+
 @router.get("/bugs/{zt_id}/preview")
 def get_bug_preview(
     zt_id: int,
@@ -913,6 +930,9 @@ def get_bug_preview(
     preview = normalize_bug_detail(raw, base_url=base_url)
     if not preview:
         raise HTTPException(status_code=502, detail="禅道 Bug 详情解析失败")
+
+    if preview.get("deleted"):
+        _mark_local_bug_deleted(db, zt_id)
 
     # 发现 / 解决版本常只给构建编号（如 5432），翻译成构建版本名；原编号另存供悬停提示
     opened_ref = preview.get("opened_build") or ""
@@ -1682,16 +1702,7 @@ def delete_zentao_bug(
         else:
             raise HTTPException(status_code=exc.status_code or 502, detail=f"禅道删除失败: {exc.message}")
 
-    # Soft-mark local row
-    try:
-        rows = db.query(BugTracking).filter(BugTracking.zentao_bug_id == str(zt_id)).all()
-        for row in rows:
-            row.zentao_deleted = True
-            row.updated_at = local_now()
-        db.commit()
-    except Exception as e:
-        logger.warning("delete_zentao_bug: local update failed: %s", e)
-        db.rollback()
+    _mark_local_bug_deleted(db, zt_id, "禅道已删除（平台内删除）")
 
     audit(db, action="zentao_bug.delete", target_type="bug", actor_id=current_user.id,
           target_id=str(zt_id), detail="soft-deleted in zentao")

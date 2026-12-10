@@ -97,17 +97,122 @@ _BUG_TYPE_ZH: dict[str, str] = {
 }
 
 
+# 禅道流转记录的 action 代码（统一按小写匹配），文案参照禅道中文语言包。
 _BUG_ACTION_ZH: dict[str, str] = {
     "opened": "提交",
     "created": "提交",
+    "batchcreated": "批量提交",
     "confirmed": "确认",
+    "bugconfirmed": "确认",
     "assigned": "指派",
     "resolved": "解决",
     "closed": "关闭",
     "activated": "激活",
+    "reactivated": "重新激活",
     "edited": "编辑",
+    "changed": "变更",
     "commented": "备注",
+    "deleted": "删除",
+    "undeleted": "还原",
+    "erased": "彻底删除",
+    "hidden": "隐藏",
+    "restored": "还原",
+    "moved": "移动",
+    "copied": "复制",
+    "imported": "导入",
+    "exported": "导出",
+    "archived": "归档",
+    "deletedfile": "删除附件",
+    "editfile": "编辑附件",
+    "uploadfile": "上传附件",
+    "fromfeedback": "由反馈转化",
+    "fromticket": "由工单转化",
+    "fromcase": "由用例转化",
+    "fromlib": "从用例库导入",
+    "frombug": "由 Bug 转化",
+    "fromstory": "由需求转化",
+    "tostory": "转需求",
+    "totask": "转任务",
+    "converttotask": "转任务",
+    "totodo": "转待办",
+    "toticket": "转工单",
+    "tofeedback": "转反馈",
+    "recordestimate": "记录工时",
+    "recordworkhour": "记录工时",
+    "editestimate": "编辑工时",
+    "deleteestimate": "删除工时",
+    "started": "开始",
+    "restarted": "继续",
+    "paused": "暂停",
+    "finished": "完成",
+    "canceled": "取消",
+    "cancelled": "取消",
+    "blocked": "阻塞",
+    "delayed": "延期",
+    "suspended": "挂起",
+    "verified": "验收",
+    "reviewed": "评审",
+    "submitreview": "提交评审",
+    "recalled": "撤回",
+    "retracted": "撤销",
+    "run": "执行",
+    "linked2plan": "关联计划",
+    "unlinkedfromplan": "移出计划",
+    "linked2build": "关联版本",
+    "unlinkedfrombuild": "移出版本",
+    "linked2release": "关联发布",
+    "unlinkedfromrelease": "移出发布",
+    "linked2execution": "关联执行",
+    "unlinkedfromexecution": "移出执行",
+    "linked2project": "关联项目",
+    "unlinkedfromproject": "移出项目",
+    "linked2story": "关联需求",
+    "unlinkedfromstory": "取消关联需求",
+    "linked2bug": "关联 Bug",
+    "unlinkedfrombug": "取消关联 Bug",
+    "linked2revision": "关联代码提交",
+    "unlinkedfromrevision": "取消关联代码提交",
+    "linkrelatedbug": "关联相关 Bug",
+    "unlinkrelatedbug": "移除相关 Bug",
+    "linkrelatedobject": "关联对象",
+    "unlinkrelatedobject": "移除关联对象",
+    "svncommited": "提交代码",
+    "gitcommited": "提交代码",
+    "createdbranch": "创建分支",
+    "mergedbranch": "合并分支",
+    "createmr": "创建合并请求",
+    "syncprogram": "同步",
+    "managed": "维护",
 }
+
+# 字典里没有的代码按前缀兜底翻译，避免英文原样露出。
+_BUG_ACTION_PREFIX_ZH: tuple[tuple[str, str], ...] = (
+    ("unlinkedfrom", "移出"),
+    ("linked2", "关联"),
+    ("from", "由{}转化"),
+    ("to", "转"),
+)
+_ACTION_OBJECT_ZH: dict[str, str] = {
+    "bug": "Bug", "story": "需求", "requirement": "用户需求", "epic": "业务需求", "task": "任务",
+    "case": "用例", "testcase": "用例", "feedback": "反馈", "ticket": "工单", "plan": "计划",
+    "build": "版本", "release": "发布", "execution": "执行", "project": "项目", "todo": "待办",
+    "issue": "问题", "risk": "风险", "doc": "文档", "testtask": "测试单", "revision": "代码提交",
+}
+
+
+def bug_action_zh(action_code: str) -> str:
+    """禅道 action 代码 → 中文；未收录的按前缀兜底，最后统一显示「其他操作」。"""
+    code = (action_code or "").strip().lower()
+    if not code:
+        return "操作"
+    if code in _BUG_ACTION_ZH:
+        return _BUG_ACTION_ZH[code]
+    for prefix, template in _BUG_ACTION_PREFIX_ZH:
+        rest = code[len(prefix):]
+        if code.startswith(prefix) and rest in _ACTION_OBJECT_ZH:
+            noun = _ACTION_OBJECT_ZH[rest]
+            return template.format(noun) if "{}" in template else f"{template}{noun}"
+    return "其他操作"
 
 
 def normalize_bug_detail(raw: dict, base_url: str = "") -> dict:
@@ -183,7 +288,7 @@ def normalize_bug_detail(raw: dict, base_url: str = "") -> dict:
                 "date": item.get("date") or item.get("createdDate") or "",
                 "actor": _extract_person_name(item.get("actor") or item.get("actionBy") or item.get("createdBy")),
                 "action": action_code,
-                "action_zh": _BUG_ACTION_ZH.get(action_code, action_code or "操作"),
+                "action_zh": bug_action_zh(action_code),
                 "comment": item.get("comment") or item.get("extra") or "",
             }
         )
@@ -224,6 +329,7 @@ def normalize_bug_detail(raw: dict, base_url: str = "") -> dict:
         "zentao_url": zentao_url,
         "files": files,
         "actions": actions,
+        "deleted": str(bug.get("deleted") or "").strip().lower() in {"1", "true", "yes"},
     }
 
 

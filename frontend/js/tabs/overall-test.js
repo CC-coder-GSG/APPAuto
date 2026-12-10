@@ -118,6 +118,7 @@ function collectS5FilterParams() {
   if (document.getElementById('s5FilterStatusResolved')?.checked) statuses.push('resolved');
   if (document.getElementById('s5FilterStatusClosed')?.checked) statuses.push('closed');
   if (document.getElementById('s5FilterStatusLocal')?.checked) statuses.push('local');
+  if (document.getElementById('s5FilterStatusDeleted')?.checked) statuses.push('deleted');
   const keyword = (document.getElementById('s5FilterKeyword')?.value || '').trim();
   // 本包待验证：只看「当前验证子版本」待验证清单里的 Bug
   const verifyMinorId = document.getElementById('s5FilterVerifyMinor')?.checked
@@ -135,7 +136,7 @@ export function applyS5Filters() {
 }
 
 export function resetS5Filters() {
-  ['s5FilterStatusActive', 's5FilterStatusResolved', 's5FilterStatusClosed', 's5FilterStatusLocal', 's5FilterVerifyMinor'].forEach((id) => {
+  ['s5FilterStatusActive', 's5FilterStatusResolved', 's5FilterStatusClosed', 's5FilterStatusLocal', 's5FilterStatusDeleted', 's5FilterVerifyMinor'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.checked = false;
   });
@@ -208,6 +209,8 @@ async function _loadOverallTestImpl(options = {}) {
   document.getElementById('s5ClosedBugs').innerText = closed;
   document.getElementById('s5PendingBugs').innerText = pending;
   document.getElementById('s5ReadyRate').innerText = rate + '%';
+  const deletedCountEl = document.getElementById('s5DeletedCount');
+  if (deletedCountEl) deletedCountEl.textContent = Number(stats.deleted) > 0 ? ` ${Number(stats.deleted)}` : '';
   renderS5();
   window.scheduleWorkbenchViewportResize?.();
   deferClearOverallUnread();
