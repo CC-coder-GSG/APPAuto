@@ -23,6 +23,12 @@ class RequirementTaskService:
         from app.services.workbench_link_service import _load_matching
 
         ids = {r.zentao_task_id for r in reqs if r.zentao_task_id}
+        # 多人负责：协同负责人各自的子任务按 id 直接归到需求（需求没绑 story 时也不丢）
+        # 一次批量查询，避免逐个需求懒加载 co_owners（工作台查询数有上限测试）
+        from app.services.requirement_owner_service import co_owner_map
+        co_rows = co_owner_map(self.db, [r.id for r in reqs])
+        co_tasks = {rid: {c.zentao_task_id for c in rows if c.zentao_task_id} for rid, rows in co_rows.items()}
+        ids.update(t for group in co_tasks.values() for t in group)
         req_ids = {r.id for r in reqs}
         self.change_records = [c for c in _load_matching(self.db.query(RequirementChangeRetest).join(
             Requirement, Requirement.id == RequirementChangeRetest.requirement_id),
@@ -48,6 +54,10 @@ class RequirementTaskService:
             primary = by_id.get(req.zentao_task_id)
             if primary and primary.execution_id == execution_id:
                 matches[primary.task_id] = primary
+            for tid in co_tasks.get(req.id, ()):
+                co = by_id.get(tid)
+                if co and co.execution_id == execution_id:
+                    matches[co.task_id] = co
             for change in change_rows:
                 if change.requirement_id != req.id:
                     continue

@@ -84,6 +84,9 @@ class Requirement(Base):
     test_cases = relationship("TestCase", back_populates="requirement", cascade="all, delete-orphan")
     test_executions = relationship("TestExecution", back_populates="requirement", cascade="all, delete-orphan")
     bug_tracks = relationship("BugTracking", back_populates="requirement", cascade="all, delete-orphan")
+    # 协同负责人（主负责人之外的其余负责人，按 position 排序）
+    co_owners = relationship("RequirementAssignee", back_populates="requirement", cascade="all, delete-orphan",
+                             order_by="RequirementAssignee.position")
 
 
 __all__ = ["Requirement"]

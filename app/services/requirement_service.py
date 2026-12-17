@@ -6,7 +6,7 @@ from datetime import datetime
 from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import BugSourceType, BugTracking, Requirement, RequirementStatus, RequirementStatusHistory, TestCase, TestExecution, TestResultStatus, User, UserRole, Version, VersionType, ZentaoTestCaseMirror
 from app.models.user_zentao_binding import UserZentaoBinding
@@ -684,7 +684,8 @@ class RequirementService:
         req = self.db.query(Requirement).filter(Requirement.id == requirement_id).first()
         if not req:
             raise HTTPException(status_code=404, detail="需求不存在")
-        if current_user.role != UserRole.ADMIN and req.owner_id != current_user.id:
+        from app.services.requirement_owner_service import is_owner
+        if current_user.role != UserRole.ADMIN and not is_owner(req, current_user.id):
             raise HTTPException(status_code=403, detail="只有负责人可以操作该需求的任务")
         return req
 
@@ -723,7 +724,8 @@ class RequirementService:
             if self._is_task_assignee(req, current_user):
                 return req
             raise HTTPException(status_code=403, detail="该禅道任务未指派给你，无法操作")
-        if req.owner_id == current_user.id:
+        from app.services.requirement_owner_service import is_owner
+        if is_owner(req, current_user.id):
             return req
         raise HTTPException(status_code=403, detail="只有负责人或任务指派人可以操作该任务")
 
@@ -980,30 +982,45 @@ class RequirementService:
         return {"message": "Requirement deleted"}
 
     def assign_and_publish(self, major_version_id: int, assignments: list[dict], users_map: dict[int, str], actor_id: int | None = None) -> dict:
-        req_map = {r.id: r for r in self.db.query(Requirement).filter(Requirement.major_version_id == major_version_id).all()}
+        """按分配清单落本地负责人（支持多人负责，owner_ids 第一个为主负责人）。"""
+        from app.services.assignment_validation import normalize_owner_ids
+        from app.services.requirement_owner_service import apply_owners
+
+        req_map = {r.id: r for r in self.db.query(Requirement).options(selectinload(Requirement.co_owners))
+                   .filter(Requirement.major_version_id == major_version_id).all()}
         change_msgs: list[str] = []
+        orphaned: list[dict] = []
+        names = lambda ids: "、".join(f"@{users_map.get(i, '未知')}" for i in ids)  # noqa: E731
 
         for item in assignments:
             req = req_map.get(item["requirement_id"])
             if not req:
                 continue
-
-            old_owner_id = req.owner_id
-            new_owner_id = item.get("owner_id")
-            if old_owner_id == new_owner_id:
+            outcome = apply_owners(self.db, req, normalize_owner_ids(item))
+            if not outcome["changed"]:
                 continue
+            old_ids, new_ids = outcome["old_ids"], outcome["new_ids"]
+            primary_removed = bool(old_ids) and old_ids[0] not in new_ids
+            if primary_removed or not new_ids:
+                # 原主负责人移交出去：沿用单人换负责人的语义，全部完成状态重置
+                req.case_completed = False
+                req.test_completed = False
+                req.retest_completed = False
+                self.recalculate_requirement_status(req, actor_id=actor_id)
+            elif outcome["added"]:
+                # 新加入的人还没测：需求回到待测试（用例完成保留）
+                self.reopen_after_task_reactivation(req, actor_id=actor_id)
+            else:
+                self.recalculate_requirement_status(req, actor_id=actor_id)
 
-            req.owner_id = new_owner_id
-            req.case_completed = False
-            req.test_completed = False
-            req.retest_completed = False
-            self.recalculate_requirement_status(req, actor_id=actor_id)
-
-            if new_owner_id:
-                old_name = users_map.get(old_owner_id, "未分配")
-                new_name = users_map.get(new_owner_id, "未知")
-                if old_owner_id:
-                    change_msgs.append(f"> **{req.zentao_req_id}** ({req.title}) 已从 @{old_name} 移交给了 @{new_name}")
+            if old_ids and new_ids:
+                if len(old_ids) == 1 and len(new_ids) == 1:
+                    change_msgs.append(f"> **{req.zentao_req_id}** ({req.title}) 已从 {names(old_ids)} 移交给了 {names(new_ids)}")
+                elif set(old_ids) != set(new_ids):
+                    change_msgs.append(f"> **{req.zentao_req_id}** ({req.title}) 负责人：{names(old_ids)} → {names(new_ids)}")
+            for o in outcome["orphaned"]:
+                orphaned.append({"requirement_id": req.id, "zentao_req_id": req.zentao_req_id, "title": req.title,
+                                 "task_id": o["task_id"], "owner_name": users_map.get(o["user_id"], "未知")})
 
             audit(
                 self.db,
@@ -1011,11 +1028,11 @@ class RequirementService:
                 target_type="requirement",
                 actor_id=actor_id,
                 target_id=str(req.id),
-                detail=f"{old_owner_id}->{new_owner_id}",
+                detail=f"{','.join(map(str, old_ids)) or None}->{','.join(map(str, new_ids)) or None}",
             )
 
         self.db.commit()
-        return {"message": "Assignments updated", "change_msgs": change_msgs}
+        return {"message": "Assignments updated", "change_msgs": change_msgs, "orphaned_tasks": orphaned}
 
     def patch_requirement_status(
         self,
@@ -1028,7 +1045,8 @@ class RequirementService:
         requirement = self.db.query(Requirement).filter(Requirement.id == requirement_id).first()
         if not requirement:
             raise HTTPException(status_code=404, detail="Requirement not found")
-        if requirement.owner_id and requirement.owner_id != current_user.id and current_user.role.value != "admin":
+        from app.services.requirement_owner_service import is_owner
+        if requirement.owner_id and not is_owner(requirement, current_user.id) and current_user.role.value != "admin":
             raise HTTPException(status_code=403, detail="Only owner can update status")
 
         if case_completed is not None:
@@ -1190,7 +1208,8 @@ class RequirementService:
         if not requirement:
             raise HTTPException(status_code=404, detail="需求不存在")
         actor = self.db.query(User).filter(User.id == actor_id).first() if actor_id else None
-        if requirement.owner_id and actor and requirement.owner_id != actor.id and actor.role.value != "admin":
+        from app.services.requirement_owner_service import is_owner
+        if requirement.owner_id and actor and not is_owner(requirement, actor.id) and actor.role.value != "admin":
             raise HTTPException(status_code=403, detail="仅需求负责人或管理员可提交测试执行记录")
 
         minor_version = self.db.query(Version).filter(Version.id == minor_version_id).first()
@@ -1248,6 +1267,7 @@ class RequirementService:
         }
 
     def build_case_progress_message(self, major_version_id: int, current_user: User) -> str:
+        from app.services.requirement_owner_service import owned_clause
         major = self.db.query(Version).filter(Version.id == major_version_id).first()
         major_name = major.version_no if major else f"ID:{major_version_id}"
 
@@ -1260,13 +1280,13 @@ class RequirementService:
         )
         req_case_pending = (
             self.db.query(func.count(Requirement.id))
-            .filter(Requirement.major_version_id == major_version_id, Requirement.owner_id == current_user.id, Requirement.case_completed.is_(False))
+            .filter(Requirement.major_version_id == major_version_id, owned_clause(current_user.id), Requirement.case_completed.is_(False))
             .scalar()
             or 0
         )
         req_case_done = (
             self.db.query(func.count(Requirement.id))
-            .filter(Requirement.major_version_id == major_version_id, Requirement.owner_id == current_user.id, Requirement.case_completed.is_(True))
+            .filter(Requirement.major_version_id == major_version_id, owned_clause(current_user.id), Requirement.case_completed.is_(True))
             .scalar()
             or 0
         )
@@ -1282,6 +1302,7 @@ class RequirementService:
         )
 
     def build_test_progress_message(self, major_version_id: int, minor_version_id: int, current_user: User) -> str:
+        from app.services.requirement_owner_service import owned_clause
         major = self.db.query(Version).filter(Version.id == major_version_id).first()
         minor = self.db.query(Version).filter(Version.id == minor_version_id).first()
         major_name = major.version_no if major else f"ID:{major_version_id}"
@@ -1289,13 +1310,13 @@ class RequirementService:
 
         req_test_done = (
             self.db.query(func.count(Requirement.id))
-            .filter(Requirement.major_version_id == major_version_id, Requirement.owner_id == current_user.id, Requirement.test_completed.is_(True))
+            .filter(Requirement.major_version_id == major_version_id, owned_clause(current_user.id), Requirement.test_completed.is_(True))
             .scalar()
             or 0
         )
         req_test_pending = (
             self.db.query(func.count(Requirement.id))
-            .filter(Requirement.major_version_id == major_version_id, Requirement.owner_id == current_user.id, Requirement.test_completed.is_(False))
+            .filter(Requirement.major_version_id == major_version_id, owned_clause(current_user.id), Requirement.test_completed.is_(False))
             .scalar()
             or 0
         )

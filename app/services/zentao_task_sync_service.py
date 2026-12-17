@@ -24,7 +24,7 @@ from datetime import date, datetime
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models import Requirement, User, Version
 from app.models.zentao_task_mirror import ZentaoTaskMirror
@@ -104,6 +104,13 @@ def _task_account(t: dict) -> Optional[str]:
 # 已取消/已关闭的父任务都不能继续挂载新的子任务。
 _RECREATE_CHILD_TASK_STATUSES = {"cancel"}
 _UNUSABLE_PARENT_TASK_STATUSES = {"cancel", "closed"}
+
+
+def _finished_account(t: dict) -> str:
+    f = t.get("finishedBy")
+    if isinstance(f, dict):
+        f = f.get("account")
+    return str(f or "").strip().lower()
 
 
 def _task_status(t: dict) -> str:
@@ -328,9 +335,11 @@ class ZentaoTaskSyncService:
         req_ids = [a.get("requirement_id") for a in assignments if a.get("requirement_id")]
         req_map = {
             r.id: r
-            for r in self.db.query(Requirement).filter(Requirement.id.in_(req_ids), Requirement.major_version_id == major_version_id).all()
+            for r in self.db.query(Requirement).options(selectinload(Requirement.co_owners))
+            .filter(Requirement.id.in_(req_ids), Requirement.major_version_id == major_version_id).all()
         }
         owner_ids = {a.get("owner_id") for a in assignments if a.get("owner_id")}
+        owner_ids |= {c.user_id for r in req_map.values() for c in r.co_owners}
         user_map = {
             u.id: u for u in self.db.query(User).filter(User.id.in_(owner_ids)).all()
         } if owner_ids else {}
@@ -340,6 +349,30 @@ class ZentaoTaskSyncService:
         #   - 本地已关联且禅道侧任务已取消 → 清除关联并重新创建
         #   - 其他已关联任务 → 改派；未关联任务 → 按 story 认领或新建
         by_id, existing_by_story = self._index_existing_test_tasks(client, exec_id)
+        # 多人负责：同一 story 下会有多条测试子任务，各自归属一位负责人。已被本地任何负责人
+        # 绑定的任务不能再被别的负责人认领/改派（否则会抢走协同负责人的任务）。
+        claimed: set[int] = {
+            int(tid) for r in self.db.query(Requirement).options(selectinload(Requirement.co_owners))
+            .filter(Requirement.major_version_id == major_version_id).all()
+            for tid in [r.zentao_task_id, *(c.zentao_task_id for c in r.co_owners)] if tid
+        }
+        story_candidates: dict[int, list[dict]] = {}
+        for t in by_id.values():
+            sid, tid = _coerce_int(t.get("story")), _coerce_int(t.get("id"))
+            if sid and tid and not _should_recreate_child_task(t) and t.get("isParent") not in (True, 1, "1"):
+                story_candidates.setdefault(sid, []).append(t)
+        for rows in story_candidates.values():
+            rows.sort(key=lambda t: (0 if _is_closed_task(t) else 1, _coerce_int(t.get("id")) or 0), reverse=True)
+
+        def _pick_story_task(story_id, account, *, any_owner: bool):
+            """同 story 下挑一条未被绑定的任务：优先指派/完成人是本人的；any_owner 时可退而取任意一条。"""
+            rows = [t for t in story_candidates.get(story_id or 0, []) if _coerce_int(t.get("id")) not in claimed]
+            acc = (account or "").strip().lower()
+            mine = [t for t in rows if acc and acc in {(_task_account(t) or "").strip().lower(),
+                                                       _finished_account(t)}]
+            if mine:
+                return mine[0]
+            return rows[0] if rows and any_owner else None
 
         reassign_items: list[tuple[Requirement, User]] = []  # 待改派（现有存活任务）
         pending_items: list[tuple[Requirement, User]] = []   # 需认领或新建
@@ -400,11 +433,63 @@ class ZentaoTaskSyncService:
         adopt_items: list[tuple[Requirement, User, dict]] = []
         create_new_items: list[tuple[Requirement, User]] = []
         for req, owner in pending_items:
-            t = existing_by_story.get(req.zentao_story_id) if req.zentao_story_id else None
+            t = _pick_story_task(req.zentao_story_id, owner.zentao_account, any_owner=not req.co_owners) \
+                if req.zentao_story_id else None
             if t:
+                claimed.add(_coerce_int(t.get("id")))
                 adopt_items.append((req, owner, t))
             else:
                 create_new_items.append((req, owner))
+
+        # ── 协同负责人：每人一条自己的子任务（已绑定的核对指派人，缺的认领本人名下的或新建）──
+        co_create_items: list[tuple[Requirement, object, User]] = []
+        for a in assignments:
+            req = req_map.get(a.get("requirement_id"))
+            if not req:
+                continue
+            for row in req.co_owners:
+                member = user_map.get(row.user_id)
+                if member is None:
+                    continue
+                live = by_id.get(int(row.zentao_task_id)) if row.zentao_task_id else None
+                if row.zentao_task_id and _should_recreate_child_task(live):
+                    row.zentao_task_id = None
+                    live = None
+                if row.zentao_task_id:
+                    if live is None or _is_closed_task(live):
+                        if _is_closed_task(live):
+                            out["retained_closed_tasks"].append(int(row.zentao_task_id))
+                        continue
+                    acc = self._resolve_account(member, assignable)
+                    if not acc:
+                        out["unassigned"].append({"requirement_id": req.id, "owner_name": member.shown_name})
+                        continue
+                    if (_task_account(live) or "").strip().lower() != acc.strip().lower():
+                        try:
+                            client.reassign_task(int(row.zentao_task_id), acc)
+                            out["reassigned_tasks"].append(int(row.zentao_task_id))
+                        except Exception as exc:  # noqa: BLE001
+                            logger.warning("reassign co-owner task %s -> %s failed: %s", row.zentao_task_id, acc, exc)
+                            out["errors"].append(f"改派子任务 #{row.zentao_task_id}（{req.title}）失败：{exc}")
+                    continue
+                acc = self._resolve_account(member, assignable)
+                t = _pick_story_task(req.zentao_story_id, acc, any_owner=False) if req.zentao_story_id else None
+                if t:
+                    tid = _coerce_int(t.get("id"))
+                    claimed.add(tid)
+                    row.zentao_task_id = tid
+                    out["adopted_tasks"].append(tid)
+                    out["created_tasks"].append(tid)
+                    continue
+                if not acc:
+                    out["unassigned"].append({"requirement_id": req.id, "owner_name": member.shown_name})
+                    continue
+                co_create_items.append((req, row, member))
+        try:
+            self.db.commit()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("commit co-owner tasks failed: %s", exc)
+            self.db.rollback()
 
         # 认领：写回本地 + 负责人不一致则改派。逐条提交，进度不丢。
         for req, owner, t in adopt_items:
@@ -445,7 +530,7 @@ class ZentaoTaskSyncService:
         # 增量分配（2026-07-07）：执行下已有同名存活父任务时直接复用，把本批
         # 新子任务挂进去——整个版本始终只有一个「测试任务」父任务，而不是每批一个。
         parent_id: Optional[int] = None
-        if create_new_items:
+        if create_new_items or co_create_items:
             # [测试] 前缀是 2026-07-08 起的命名规范；复用匹配时兼容之前建的
             # 无前缀父任务，避免增量分配因改名再多出一个父任务。
             legacy_parent_name = f"{major.version_no} 测试任务"
@@ -466,7 +551,7 @@ class ZentaoTaskSyncService:
             else:
                 parent_desc = (
                     f"由测试管理系统于 {local_now().strftime('%Y-%m-%d %H:%M')} 分配，"
-                    f"共 {len(create_new_items)} 个研发需求子任务。"
+                    f"共 {len(create_new_items) + len(co_create_items)} 个研发需求子任务。"
                 )
                 actor_acc = self._resolve_account(actor, assignable) if actor else None
                 try:
@@ -492,7 +577,7 @@ class ZentaoTaskSyncService:
                     if not acc:
                         out["unassigned"].append({"requirement_id": req.id, "owner_name": owner.shown_name})
                         continue
-                    child_name = ensure_test_prefix((req.title or f"需求 {req.zentao_req_id}")[:180])
+                    child_name = self._child_task_name(req, owner if req.co_owners else None)
                     child_desc = f"研发需求 {req.zentao_req_id}：{req.title}"
                     try:
                         child = client.create_execution_task(
@@ -531,9 +616,57 @@ class ZentaoTaskSyncService:
                         logger.warning("create child task for req %s failed: %s", req.id, exc)
                         out["errors"].append(f"为需求「{req.title}」创建子任务失败：{exc}")
 
+                for req, row, member in co_create_items:
+                    acc = self._resolve_account(member, assignable)
+                    try:
+                        child = client.create_execution_task(
+                            exec_id,
+                            name=self._child_task_name(req, member),
+                            assigned_to=acc,
+                            task_type="test",
+                            story=req.zentao_story_id or None,
+                            est_started=_fmt_date(start_d),
+                            deadline=_fmt_date(end_d),
+                            estimate=req.estimated_test_hours,
+                            desc=f"研发需求 {req.zentao_req_id}：{req.title}（多人负责，{member.shown_name} 的测试子任务）",
+                        ) or {}
+                        child_id = child.get("id") if isinstance(child, dict) else None
+                        if not child_id:
+                            out["errors"].append(f"{member.shown_name} 的子任务（{req.title}）创建未返回 id")
+                            continue
+                        try:
+                            client.link_task_parent(int(child_id), int(parent_id))
+                        except Exception as exc:
+                            logger.warning("link child %s -> parent %s failed: %s", child_id, parent_id, exc)
+                            out["errors"].append(f"子任务 #{child_id} 挂到父任务失败：{exc}")
+                        row.zentao_task_id = int(child_id)
+                        out["created_tasks"].append(child_id)
+                        try:
+                            self.db.commit()
+                        except Exception as exc:  # noqa: BLE001
+                            logger.warning("commit co-owner child req %s failed: %s", req.id, exc)
+                            self.db.rollback()
+                    except Exception as exc:
+                        logger.warning("create co-owner task for req %s failed: %s", req.id, exc)
+                        out["errors"].append(f"为 {member.shown_name} 创建需求「{req.title}」的子任务失败：{exc}")
+
+        # 需求一旦有多条任务，工作台按任务操作：把主任务在需求上的计时搬到任务镜像
+        from app.services.requirement_owner_service import carry_primary_timing_to_mirror
+        for req in req_map.values():
+            if any(c.zentao_task_id for c in req.co_owners):
+                carry_primary_timing_to_mirror(self.db, req)
+
         self.db.commit()
         out["ok"] = not out["errors"]
         return out
+
+    @staticmethod
+    def _child_task_name(req: Requirement, member: Optional[User]) -> str:
+        """子任务名；多人负责时带上负责人姓名，便于在禅道区分同一需求下的多条任务。"""
+        title = req.title or f"需求 {req.zentao_req_id}"
+        if member is None:
+            return ensure_test_prefix(title[:180])
+        return ensure_test_prefix(f"{title[:160]}（{member.shown_name}）")
 
     def _index_existing_test_tasks(self, client, exec_id: int) -> tuple[dict[int, dict], dict[int, dict]]:
         """索引执行下已有的 test 任务，返回 (by_id, by_story)。

@@ -1,6 +1,7 @@
-﻿import { loadAssignProgress, toggleAssignProgressPendingOnly, resetAssignProgressContext } from './assign-progress.js?v=20261126-hc-1';
+﻿import { loadAssignProgress, toggleAssignProgressPendingOnly, resetAssignProgressContext } from './assign-progress.js?v=20261217-mo-2';
 export { loadAssignProgress, toggleAssignProgressPendingOnly };
-import './assign-linked-tasks.js?v=20261126-hc-1';
+import './assign-linked-tasks.js?v=20261217-mo-2';
+import { renderOwnerCell, openOwnerPicker, closeOwnerPicker, ownerIdsFor, isOwnerDirty, resetOwnerDrafts, pruneOwnerDrafts, avatarHtml } from './assign-owners.js?v=20261217-mo-2';
 
 import { api } from '../api.js';
 import { confirmDialog } from '../components/dialog.js?v=20261130-bv-1';
@@ -191,6 +192,72 @@ export async function syncAssignRequirementsFromZentao(options = {}) {
   }
 }
 
+const TASK_STATUS = { wait: '未开始', doing: '进行中', changed: '进行中', pause: '已暂停', done: '已完成', closed: '已关闭', cancel: '已取消' };
+const taskTone = (s) => (['done', 'closed'].includes(s) ? 'done' : ['doing', 'changed'].includes(s) ? 'active' : s === 'pause' ? 'paused' : s === 'cancel' ? 'muted' : 'idle');
+const shortDate = (d) => (d ? String(d).slice(5) : '');
+
+// 禅道子任务列：单人一行（任务号 · 起止）；多人负责时每人一行，各自任务号/状态/起止
+function taskCellHtml(r) {
+  const edit = `<button type="button" class="as-task-edit" title="查看并分别修改每条关联任务" aria-label="查看并修改关联任务" onclick="openAssignLinkedTasks(${Number(r.id)})"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>${(r.owners || []).length > 1 ? '管理' : '修改'}</span></button>`;
+  const owners = r.owners || [];
+  if (owners.length <= 1) {
+    const dates = r.task_dates_synced === false
+      ? '<span class="as-task-pending">日期待同步</span>'
+      : `<span class="as-task-dates">${escapeHtml(r.task_start_date || '未设置')} → ${escapeHtml(r.task_deadline || '未设置')}</span>`;
+    const task = r.zentao_task_id
+      ? `<span class="as-task-id">#${Number(r.zentao_task_id)}</span>${dates}`
+      : '<span class="as-task-none">未创建子任务</span>';
+    return `<div class="as-task">${task}${edit}</div>`;
+  }
+  const lines = owners.map((o) => {
+    const st = o.task_status;
+    const task = o.task_id
+      ? `<span class="as-task-id">#${Number(o.task_id)}</span><span class="as-tl-st" data-tone="${taskTone(st)}">${escapeHtml(TASK_STATUS[st] || (o.task_synced ? '未知' : '待同步'))}</span>${o.task_start_date || o.task_deadline ? `<span class="as-tl-dates">${escapeHtml(shortDate(o.task_start_date) || '?')}→${escapeHtml(shortDate(o.task_deadline) || '?')}</span>` : ''}`
+      : '<span class="as-tl-none">待创建</span>';
+    const tip = `${o.name}${o.is_primary ? '（主负责人）' : ''}${o.task_id ? ` · 任务 #${o.task_id}` : ' · 尚未创建禅道子任务'}${o.task_assigned_to ? ` · 当前指派 ${o.task_assigned_to}` : ''}${o.task_start_date ? ` · ${o.task_start_date} → ${o.task_deadline || ''}` : ''}`;
+    return `<div class="as-tl${o.is_primary ? ' is-lead' : ''}" title="${escapeHtml(tip)}">${avatarHtml(o.user_id)}<span class="as-tl-name">${escapeHtml(o.name)}</span>${task}</div>`;
+  }).join('');
+  return `<div class="as-task is-multi"><div class="as-tl-list">${lines}</div>${edit}</div>`;
+}
+
+function rowHtml(r, mixed) {
+  const sid = String(r.zentao_req_id || '').replace(/\D/g, '');
+  const idHtml = sid
+    ? `<span class="qa-story-id-nohref" data-zt-story-id="${sid}">${escapeHtml(r.zentao_req_id)}</span>`
+    : escapeHtml(r.zentao_req_id || '');
+  const ztSlot = sid ? `<span class="zt-story-slot" data-zt-story-id="${sid}"></span>` : '';
+  const aiSlot = sid ? `<span class="ai-result-slot" data-story-id="${sid}"></span>` : '';
+  return `
+      <tr data-req-row="${Number(r.id)}"${(r.owners || []).length > 1 ? ' class="is-multi-owner"' : ''}>
+        <td><input type="checkbox" data-assign-id="${r.id}" aria-label="选择需求 ${escapeHtml(r.zentao_req_id || r.id)}" ${selectedRequirements.has(Number(r.id)) ? 'checked' : ''} onchange="toggleAssignRequirement(${r.id}, this.checked)"></td>
+        <td><div class="as-req"><span class="as-req-id">${idHtml}</span>${originTag(r, mixed)}<span class="as-req-title" title="${escapeHtml(r.title || '')}">${escapeHtml(r.title || '')}</span>${ztSlot}${renderPreviewBtn('story', sid)}${aiSlot}</div></td>
+        <td class="as-owner-cell">${renderOwnerCell(r)}</td>
+        <td class="assign-task-dates">${taskCellHtml(r)}</td>
+      </tr>`;
+}
+
+// 负责人草稿变化后只重绘负责人单元格，不打断浮层和其他行
+function refreshOwnerCells(ids) {
+  for (const id of ids) {
+    const r = (state.assignReqs || []).find((x) => Number(x.id) === Number(id));
+    const cell = document.querySelector(`#assignTable tr[data-req-row="${Number(id)}"] td.as-owner-cell`);
+    if (r && cell) cell.innerHTML = renderOwnerCell(r);
+  }
+  updateAssignSelectionUI();
+}
+
+document.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('#assignTable .as-owners');
+  if (!btn || btn.disabled) return;
+  if (assignBusy || boardLoading || loadedContext !== currentAssignContext()) return;
+  openOwnerPicker(btn, [Number(btn.dataset.ownerReq)], refreshOwnerCells);
+});
+
+export function openAssignBatchOwners(anchor) {
+  if (assignBusy || boardLoading || loadedContext !== currentAssignContext() || !selectedRequirements.size) return;
+  openOwnerPicker(anchor || document.getElementById('assignBatchOwnersBtn'), [...selectedRequirements], refreshOwnerCells);
+}
+
 export async function loadAssignBoard(options = {}) {
   if (assignBusy && !options.afterAction) return;
   const sequence = ++loadSequence;
@@ -199,12 +266,10 @@ export async function loadAssignBoard(options = {}) {
   const context = currentAssignContext();
   resetAssignProgressContext();
   const sameContext = boardContext === context;
-  const ownerDrafts = new Map(sameContext ? (state.assignReqs || [])
-    .map(r => [Number(r.id), document.getElementById('o_' + r.id)?.value, String(r.owner_id || '')])
-    .filter(([, value, original]) => value !== undefined && value !== original)
-    .map(([id, value]) => [id, value]) : []);
+  closeOwnerPicker();
   if (!sameContext) {
     document.getElementById('assignLinkedTasksDialog')?.close();
+    resetOwnerDrafts();
     selectedRequirements.clear();
     originFilter = 'all';
     boardContext = context;
@@ -235,6 +300,7 @@ export async function loadAssignBoard(options = {}) {
     if (sequence !== loadSequence || currentAssignContext() !== context) return;
     if (!Array.isArray(reqs)) throw new Error('需求列表返回格式错误，请重新加载');
     state.assignReqs = reqs;
+    pruneOwnerDrafts(reqs);
     loadedContext = context;
     selectedRequirements = new Set(reqs.filter(r => selectedRequirements.has(Number(r.id))).map(r => Number(r.id)));
     window.assignReqs = state.assignReqs;
@@ -248,42 +314,10 @@ export async function loadAssignBoard(options = {}) {
 
     const assignTable = document.getElementById('assignTable');
     if (!assignTable) return;
-    const users = getUsers();
     // 只有一部分需求来自之前版本时才给「本版本」打标签，全是新需求的版本不加噪音
     const mixed = state.assignReqs.some(isEarlier);
     if (!state.assignReqs.length) renderAssignState('empty');
-    else assignTable.innerHTML = state.assignReqs.map((r) => {
-      const sid = String(r.zentao_req_id || '').replace(/\D/g, '');
-      const idHtml = sid
-        ? `<span class="qa-story-id-nohref" data-zt-story-id="${sid}">${escapeHtml(r.zentao_req_id)}</span>`
-        : escapeHtml(r.zentao_req_id || '');
-      const ztSlot = sid ? `<span class="zt-story-slot" data-zt-story-id="${sid}"></span>` : '';
-      const aiSlot = sid ? `<span class="ai-result-slot" data-story-id="${sid}"></span>` : '';
-      // 子任务列固定一行：任务号 · 起止（或「日期待同步」）· 编辑图标，避免行高参差
-      const dates = r.task_dates_synced === false
-        ? '<span class="as-task-pending">日期待同步</span>'
-        : `<span class="as-task-dates">${escapeHtml(r.task_start_date || '未设置')} → ${escapeHtml(r.task_deadline || '未设置')}</span>`;
-      const task = r.zentao_task_id
-        ? `<span class="as-task-id">#${Number(r.zentao_task_id)}</span>${dates}`
-        : '<span class="as-task-none">未创建子任务</span>';
-      return `
-      <tr data-req-row="${Number(r.id)}">
-        <td><input type="checkbox" data-assign-id="${r.id}" aria-label="选择需求 ${escapeHtml(r.zentao_req_id || r.id)}" ${selectedRequirements.has(Number(r.id)) ? 'checked' : ''} onchange="toggleAssignRequirement(${r.id}, this.checked)"></td>
-        <td><div class="as-req"><span class="as-req-id">${idHtml}</span>${originTag(r, mixed)}<span class="as-req-title" title="${escapeHtml(r.title || '')}">${escapeHtml(r.title || '')}</span>${ztSlot}${renderPreviewBtn('story', sid)}${aiSlot}</div></td>
-        <td>
-          <select id='o_${r.id}' aria-label="负责人">
-            <option value=''>未分配</option>
-            ${(r.owner_id && !users.some((u) => Number(u.id) === Number(r.owner_id))) ? `<option value='${r.owner_id}' selected>原负责人(账号不存在 #${r.owner_id})</option>` : ''}
-            ${window.assignableUsers(users, r.owner_id).map((u) => `<option value='${u.id}' ${u.id === r.owner_id ? 'selected' : ''}>${escapeHtml(window.userPickLabel(u))}</option>`).join('')}
-          </select>
-        </td>
-        <td class="assign-task-dates"><div class="as-task">${task}<button type="button" class="as-task-edit" title="选择关联任务并修改" aria-label="选择关联任务并修改" onclick="openAssignLinkedTasks(${Number(r.id)})"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>修改</span></button></div></td>
-      </tr>`;
-    }).join('');
-    ownerDrafts.forEach((value, id) => {
-      const select = document.getElementById('o_' + id);
-      if (select && value !== undefined && Array.from(select.options).some(o => o.value === value)) select.value = value;
-    });
+    else assignTable.innerHTML = state.assignReqs.map((r) => rowHtml(r, mixed)).join('');
     applyOriginFilter();
     window.OmniQAStoryAI?.refreshSlots?.(assignTable);
     window.OmniQAZentao?.hydrateContainer?.(assignTable);
@@ -405,10 +439,10 @@ function selectedAssignPayload() {
   if (taskStart > taskDeadline) throw new Error('预计开始日期不能晚于预计结束日期');
   return {
     major_version_id: majorId,
-    assignments: selected.map(r => ({
-    requirement_id: r.id,
-    owner_id: Number(document.getElementById('o_' + r.id)?.value || 0) || null,
-    })),
+    assignments: selected.map((r) => {
+      const ids = ownerIdsFor(r);
+      return { requirement_id: r.id, owner_id: ids[0] || null, owner_ids: ids };
+    }),
     task_start_date: taskStart,
     task_deadline: taskDeadline,
   };
@@ -418,6 +452,14 @@ async function runAssignAction(kind) {
   let payload;
   try { payload = selectedAssignPayload(); }
   catch (err) { window.showMessage?.(err.message, 'error'); return; }
+  if (kind === 'create') {
+    // 「更新禅道任务」不改本地负责人；负责人改了没发布时先发布，避免禅道与平台负责人对不上
+    const dirty = (state.assignReqs || []).filter((r) => selectedRequirements.has(Number(r.id)) && isOwnerDirty(r));
+    if (dirty.length) {
+      window.showMessage?.(`所选需求中有 ${dirty.length} 个负责人修改尚未发布，请先点「一键发布」保存负责人`, 'error');
+      return;
+    }
+  }
   if (kind === 'publish' && !(window.confirmPush && await window.confirmPush())) return;
   const selected = (state.assignReqs || []).filter(r => selectedRequirements.has(Number(r.id)));
   const context = currentAssignContext();
@@ -435,7 +477,7 @@ async function runAssignAction(kind) {
   try {
     const data = await (await api(urls[kind], { method: 'POST', headers: window.H, body })).json();
     if (kind === 'dates') showDatesResult(data, majorName, context);
-    else showPublishResult(data.zentao, { taskOnly: kind === 'create', selected, payload, majorName, context });
+    else showPublishResult(data.zentao, { taskOnly: kind === 'create', selected, payload, majorName, context, orphaned: data.orphaned_tasks || [] });
     await loadAssignBoard({ skipSync: true, afterAction: true });
   } catch (err) {
     window.showMessage?.(err.message || '操作失败，请检查后重试', 'error');
@@ -503,10 +545,13 @@ function showPublishResult(zentao, opts = {}) {
   const noOwner = opts.payload.assignments.filter(a => !a.owner_id).map(a => opts.selected.find(r => r.id === a.requirement_id));
   if (noOwner.length) parts.push(`未设置负责人 ${noOwner.length} 个，已跳过禅道建任务`);
   if (errors.length) parts.push(`禅道异常 ${errors.length} 条`);
+  const orphaned = opts.orphaned || [];
+  if (orphaned.length) parts.push(`移出负责人后保留的禅道任务 ${orphaned.length} 条`);
   const details = `<p class="muted">${escapeHtml(opts.majorName)} · ${escapeHtml(opts.payload.task_start_date)} 至 ${escapeHtml(opts.payload.task_deadline)}</p>${!opts.taskOnly ? '<p>本地分配已更新并发布通知；禅道处理结果如下。</p>' : ''}<ul>${[
     ...errors.map(e => `<li class="assign-result-warning">${escapeHtml(e)}</li>`),
     ...unassigned.map(u => `<li>需求 #${Number(u.requirement_id)}：${escapeHtml(u.owner_name)} 缺少可用禅道账号，无法指派</li>`),
     ...noOwner.map(r => `<li>${escapeHtml(r.zentao_req_id)} ${escapeHtml(r.title)}：未设置负责人，跳过禅道任务创建</li>`),
+    ...orphaned.map(o => `<li class="assign-result-warning">${escapeHtml(o.zentao_req_id)} ${escapeHtml(o.title)}：${escapeHtml(o.owner_name)} 已不再负责，其禅道任务 #${Number(o.task_id)} 仍保留；如不再需要，请到禅道取消该任务（否则会计入需求的完成进度）</li>`),
   ].join('')}</ul>`;
   showBatchResult(lead, parts.join('；'), details, opts.context);
 }
@@ -628,6 +673,7 @@ window.OmniQAAssignTab = {
   updateZentaoTaskDates,
   toggleAssignSelectAll,
   toggleAssignRequirement,
+  openAssignBatchOwners,
   setAssignOriginFilter,
   openAssignBatchResult,
   syncAssignRequirementsFromZentao,
@@ -644,3 +690,4 @@ window.updateZentaoTaskDates = updateZentaoTaskDates;
 window.toggleAssignSelectAll = toggleAssignSelectAll;
 window.toggleAssignRequirement = toggleAssignRequirement;
 window.openAssignBatchResult = openAssignBatchResult;
+window.openAssignBatchOwners = openAssignBatchOwners;

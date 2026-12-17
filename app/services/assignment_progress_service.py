@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.models import BugTracking, Requirement, RequirementRetestRecord, Version
+from app.models import BugTracking, Requirement, RequirementAssignee, RequirementRetestRecord, Version
 from app.models.final_test_record import FinalTestRecord
 from app.models.user import User
 from app.models.task_board import TaskBoardTask
@@ -40,6 +40,7 @@ class AssignmentProgressService:
         query = self.db.query(Requirement).join(Version, Requirement.major_version_id == Version.id).options(
             joinedload(Requirement.owner), joinedload(Requirement.major_version),
             selectinload(Requirement.test_cases),
+            selectinload(Requirement.co_owners).joinedload(RequirementAssignee.user),
         )
         # Apply BOTH constraints: a stale major selection cannot escape software scope.
         if major_version_id:
@@ -150,6 +151,9 @@ class AssignmentProgressService:
             summary = {
                 "id": req.id, "zentao_req_id": req.zentao_req_id, "title": req.title,
                 "owner_id": req.owner_id, "owner_name": req.owner.shown_name if req.owner else "未分配",
+                # 多人负责：全部负责人（主负责人在前）
+                "owner_names": ([req.owner.shown_name] if req.owner else []) + [
+                    c.user.shown_name for c in req.co_owners if c.user],
                 "major_version_id": req.major_version_id, "major_version_name": req.major_version.version_no,
                 "case_completed": bool(req.case_completed), "test_completed": bool(req.test_completed),
                 "retest_completed": flags["retest_conclusion"] != "pending", **flags,
@@ -166,6 +170,7 @@ class AssignmentProgressService:
     def _tasks(self, reqs):
         story_ids = {r.zentao_story_id for r in reqs if r.zentao_story_id}
         own_ids = {task_id for r in reqs for task_id in (r.zentao_task_id, r.zentao_parent_task_id) if task_id}
+        own_ids |= {c.zentao_task_id for r in reqs for c in r.co_owners if c.zentao_task_id}
         mirrors = self.db.query(ZentaoTaskMirror).filter(or_(
             ZentaoTaskMirror.story.in_(story_ids), ZentaoTaskMirror.task_id.in_(own_ids),
         )).all() if story_ids or own_ids else []
@@ -189,6 +194,10 @@ class AssignmentProgressService:
                 if row.execution_id != req.major_version.zentao_execution_id or row.is_parent or row.task_id == req.zentao_parent_task_id:
                     continue
                 tasks[row.task_id] = row
+            for c in req.co_owners:
+                row = by_id.get(c.zentao_task_id)
+                if row is not None and not row.is_parent and row.execution_id == req.major_version.zentao_execution_id:
+                    tasks[row.task_id] = row
             if req.zentao_task_id in by_id and not by_id[req.zentao_task_id].is_parent:
                 row = by_id[req.zentao_task_id]
                 if row.execution_id == req.major_version.zentao_execution_id:
@@ -199,7 +208,8 @@ class AssignmentProgressService:
                 parent_row = by_id.get(parent)
                 items.append({
                     "id": task.task_id, "source": "zentao", "name": task.name,
-                    "type": task.type, "is_test_task": task.task_id == req.zentao_task_id,
+                    "type": task.type,
+                    "is_test_task": task.task_id == req.zentao_task_id or any(c.zentao_task_id == task.task_id for c in req.co_owners),
                     "status": task.status, "assigned_to_name": task.assigned_to_realname or task.assigned_to,
                     "finished_by_name": task.finished_by_realname or task.finished_by,
                     "start_date": _iso(task.est_started), "deadline": _iso(task.deadline),
@@ -244,6 +254,15 @@ class AssignmentProgressService:
             item = collected[req.id]["requirement"]
             owner = owners.setdefault(req.owner_id, {"owner_id": req.owner_id if req.owner_id is not None else -1, "owner_name": item["owner_name"], "requirements": [], "major_summaries": []})
             owner["requirements"].append(item)
+            # 协同负责人也按人列出这条需求；其「测试完成」看本人那条子任务
+            task_status = {t["id"]: t["status"] for t in collected[req.id]["tasks"] if t.get("source") == "zentao"}
+            for c in req.co_owners:
+                if not c.user:
+                    continue
+                group = owners.setdefault(c.user_id, {"owner_id": c.user_id, "owner_name": c.user.shown_name,
+                                                      "requirements": [], "major_summaries": []})
+                group["requirements"].append({**item, "co_owner": True,
+                                              "test_completed": task_status.get(c.zentao_task_id) in ("done", "closed")})
             if item["test_completed"] and item["retest_conclusion"] == "pending":
                 bucket = retest_by_major.setdefault(req.major_version_id, {"major_version_id": req.major_version_id, "major_version_name": item["major_version_name"], "pending_retest_count": 0})
                 bucket["pending_retest_count"] += 1

@@ -5,7 +5,7 @@
   <title>测量软件测试平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
-  <link rel="stylesheet" href="/static/css/weave.css?v=20261210-del-1">
+  <link rel="stylesheet" href="/static/css/weave.css?v=20261217-mo-2">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
@@ -351,12 +351,13 @@
           <div class="as-batch-actions assign-selection-bar">
             <span id="assignSelectionCount">已选 0 个需求</span>
             <span class="as-batch-buttons">
+              <button type="button" id="assignBatchOwnersBtn" data-assign-action class="secondary as-batch-owners" onclick="openAssignBatchOwners(this)" title="为所选需求统一设置负责人（可多人），设置后点「一键发布」生效" disabled><svg class="ui-ic" aria-hidden="true"><use href="#i-assign"/></svg>批量设置负责人</button>
               <button type="button" data-assign-action onclick="publishAssign()" disabled>一键发布（所选需求）</button>
               <button type="button" data-assign-action class="secondary" onclick="createZentaoTasks()" title="仅创建/改派所选需求的测试任务，不发送企微通知；已有任务不重复创建" disabled>更新禅道任务（所选需求）</button>
               <button type="button" data-assign-action class="secondary" onclick="updateZentaoTaskDates()" disabled>修改预计起止时间</button>
             </span>
           </div>
-          <div class="as-note">已有任务不重复创建，保留改派和取消任务重建逻辑；「一键发布」会同时发送企微通知。</div>
+          <div class="as-note">一个需求可由多人负责（第一位为主负责人），每位负责人各自生成一条禅道子任务、在工作台单独开始/完成；已有任务不重复创建，人员替换时任务自动改派。「一键发布」会同时发送企微通知。</div>
         </div>
 
         <div id="assignBatchResult" class="assign-batch-result" hidden></div>
@@ -365,7 +366,7 @@
         <div class="as-table-wrap">
           <table class="assign-requirements">
             <colgroup><col class="as-col-check"><col class="as-col-req"><col class="as-col-owner"><col class="as-col-task"></colgroup>
-            <thead><tr><th><input type="checkbox" id="assignSelectAll" aria-label="全选当前版本需求" onchange="toggleAssignSelectAll(this.checked)" disabled></th><th>需求</th><th>负责人</th><th>禅道子任务 / 预计起止</th></tr></thead>
+            <thead><tr><th><input type="checkbox" id="assignSelectAll" aria-label="全选当前版本需求" onchange="toggleAssignSelectAll(this.checked)" disabled></th><th>需求</th><th>负责人</th><th>禅道子任务（每人一条）/ 预计起止</th></tr></thead>
             <tbody id="assignTable">
               <tr class="as-state-row"><td colspan="4"><div class="as-state">
                 <svg class="as-state-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>

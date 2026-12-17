@@ -66,10 +66,10 @@ class WorkbenchService:
         else:
             from app.models.zentao_task_mirror import ZentaoTaskMirror
             account = (current_user.zentao_account or "").strip().lower()
+            from app.services.requirement_owner_service import owned_clause
             owned = self.db.query(Requirement.id).filter(
                 Requirement.major_version_id == Version.id,
-                Requirement.owner_id == current_user.id,
-                Requirement.zentao_task_id.isnot(None),
+                owned_clause(current_user.id),
             ).exists()
             assigned = self.db.query(ZentaoTaskMirror.task_id).filter(
                 ZentaoTaskMirror.execution_id == Version.zentao_execution_id,
@@ -195,7 +195,9 @@ class WorkbenchService:
                 ZentaoTaskMirror.status != "cancel",
                 RequirementTaskService.owned_by_clause(current_user),
             ).exists()
-            query = query.filter(or_(Requirement.owner_id == current_user.id, own_tasks))
+            from app.services.requirement_owner_service import owned_clause
+            # 协同负责人（多人负责）即使禅道任务还没建好/没同步到镜像，也能在工作台看到需求
+            query = query.filter(or_(owned_clause(current_user.id), own_tasks))
             if mode == "version" and major_version_id:
                 query = query.filter(Requirement.major_version_id == major_version_id)
             elif mode == "all_pending":
@@ -415,6 +417,7 @@ class WorkbenchService:
         mode: str = "version",
         software_id: int | None = None,
     ) -> list[dict]:
+        from app.services.requirement_owner_service import owned_clause
         query = (
             self.db.query(Requirement)
             .options(
@@ -427,7 +430,7 @@ class WorkbenchService:
             .filter(
                 Requirement.test_completed.is_(True),
                 Requirement.owner_id.isnot(None),
-                Requirement.owner_id != current_user.id,
+                ~owned_clause(current_user.id),
             )
         )
 

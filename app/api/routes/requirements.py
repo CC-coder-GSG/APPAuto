@@ -6,15 +6,16 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.api.deps import get_current_user, get_db
-from app.models import BugSourceType, BugTracking, Requirement, User, Version, VersionType
+from app.models import BugSourceType, BugTracking, Requirement, RequirementAssignee, User, Version, VersionType
 from app.models.zentao_task_mirror import ZentaoTaskMirror
 from app.integrations.wecom import send_markdown
 from app.services.activity_service import ActivityService
 from app.services.permission_service import ensure_admin, ensure_tab_access
 from app.services.requirement_service import RequirementService
+from app.services.requirement_owner_service import owned_clause
 from app.services.zentao_task_sync_service import ZentaoTaskSyncService
 from app.services.assignment_progress_service import AssignmentProgressService
 from app.services.assignment_validation import validate_assignments, validate_task_dates
@@ -49,6 +50,8 @@ class AddCasePayload(BaseModel):
 class AssignItemPayload(BaseModel):
     requirement_id: int
     owner_id: Optional[int] = None
+    # 多人负责（2026-12-17）：有序列表，第一个为主负责人；传了就以它为准，owner_id 仅兼容旧客户端
+    owner_ids: Optional[list[int]] = None
 
 
 class AssignPublishPayload(BaseModel):
@@ -159,7 +162,8 @@ def admin_list_requirements(
     ensure_tab_access(current_user, "assign")
     q = (
         db.query(Requirement)
-        .options(joinedload(Requirement.owner), joinedload(Requirement.retester), joinedload(Requirement.test_cases), joinedload(Requirement.major_version))
+        .options(joinedload(Requirement.owner), joinedload(Requirement.retester), joinedload(Requirement.test_cases), joinedload(Requirement.major_version),
+                 selectinload(Requirement.co_owners).joinedload(RequirementAssignee.user))
         .order_by(Requirement.major_version_id.asc(), Requirement.id.asc())
     )
     if major_version_id:
@@ -170,7 +174,30 @@ def admin_list_requirements(
     rows = q.all()
     earlier = RequirementService(db).earlier_versions_map(rows)
     task_ids = {r.zentao_task_id for r in rows if r.zentao_task_id}
-    mirrors = {m.task_id: m for m in db.query(ZentaoTaskMirror).filter(ZentaoTaskMirror.task_id.in_(task_ids)).all()} if task_ids else {}
+    task_ids |= {c.zentao_task_id for r in rows for c in r.co_owners if c.zentao_task_id}
+    mirrors = {}
+    task_id_list = list(task_ids)
+    for start in range(0, len(task_id_list), 500):
+        chunk = task_id_list[start:start + 500]
+        mirrors.update({m.task_id: m for m in db.query(ZentaoTaskMirror).filter(ZentaoTaskMirror.task_id.in_(chunk)).all()})
+
+    def _owner_rows(r):
+        """每位负责人 + 本人的禅道子任务（多人负责时每人一条，单独管理）。"""
+        slots = ([(r.owner_id, r.owner, r.zentao_task_id, True)] if r.owner_id else []) + [
+            (c.user_id, c.user, c.zentao_task_id, False) for c in sorted(r.co_owners, key=lambda c: c.position)]
+        out = []
+        for uid, user, tid, primary in slots:
+            m = mirrors.get(tid) if tid else None
+            status = m.status if m else (r.zentao_task_status_cache if primary else None)
+            out.append({
+                "user_id": uid, "name": user.shown_name if user else f"#{uid}", "is_primary": primary,
+                "task_id": tid, "task_status": status, "task_synced": m is not None,
+                "task_assigned_to": (m.assigned_to_realname or m.assigned_to) if m else None,
+                "task_start_date": m.est_started.isoformat() if m and m.est_started else None,
+                "task_deadline": m.deadline.isoformat() if m and m.deadline else None,
+            })
+        return out
+
     return [
         {
             "id": r.id,
@@ -178,6 +205,9 @@ def admin_list_requirements(
             "title": r.title,
             "owner": r.owner.shown_name if r.owner else None,
             "owner_id": r.owner_id,
+            # 多人负责：有序负责人（主负责人在前）及各自任务
+            "owners": (owners := _owner_rows(r)),
+            "owner_ids": [o["user_id"] for o in owners],
             "zentao_task_id": r.zentao_task_id,
             "task_dates_synced": r.zentao_task_id in mirrors,
             "task_start_date": mirrors[r.zentao_task_id].est_started.isoformat() if r.zentao_task_id in mirrors and mirrors[r.zentao_task_id].est_started else None,
@@ -289,7 +319,7 @@ def my_workbench(
         joinedload(Requirement.major_version),
         joinedload(Requirement.test_cases),
         joinedload(Requirement.test_notes_updated_by),
-    ).filter(Requirement.owner_id == current_user.id)
+    ).filter(owned_clause(current_user.id))
 
     if mode == "version" and major_version_id:
         query = query.filter(Requirement.major_version_id == major_version_id)
@@ -493,7 +523,8 @@ async def assign_and_publish(payload: AssignPublishPayload, current_user=Depends
         await send_markdown(md)
     else:
         await send_markdown(f"✅ 需求分配状态已更新发布\n> 大版本：**{major_text}**")
-    return {"message": result.get("message", "Assignments updated"), "zentao": zentao_result}
+    return {"message": result.get("message", "Assignments updated"), "zentao": zentao_result,
+            "orphaned_tasks": result.get("orphaned_tasks", [])}
 
 
 @router.post("/requirements/create-zentao-tasks")
@@ -562,7 +593,21 @@ def requirement_linked_tasks(requirement_id: int, refresh: bool = False,
         result = ZentaoTaskMirrorService(db).sync_one_major(req.major_version_id)
     else:
         result = None
-    return {"tasks": RequirementTaskService(db).describe([req], current_user)[req.id], "refreshed": result}
+    tasks = RequirementTaskService(db).describe([req], current_user)[req.id]
+    # 多人负责：标出每条任务归属哪位负责人（主/协同），分配台按人分别管理
+    bound = {}
+    if req.zentao_task_id and req.owner_id:
+        bound[req.zentao_task_id] = {"user_id": req.owner_id, "name": req.owner.shown_name if req.owner else None, "is_primary": True}
+    for c in req.co_owners:
+        if c.zentao_task_id:
+            bound[c.zentao_task_id] = {"user_id": c.user_id, "name": c.user.shown_name if c.user else None, "is_primary": False}
+    for t in tasks:
+        t["bound_owner"] = bound.get(t["task_id"])
+    from app.services.requirement_owner_service import task_slots
+    pending = [{"user_id": uid, "name": (db.get(User, uid).shown_name if db.get(User, uid) else f"#{uid}"),
+                "is_primary": i == 0 and uid == req.owner_id}
+               for i, (uid, tid) in enumerate(task_slots(req)) if not tid]
+    return {"tasks": tasks, "refreshed": result, "owners_without_task": pending}
 
 
 class ChangeRetestPayload(BaseModel):

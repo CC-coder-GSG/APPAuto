@@ -5,6 +5,7 @@ from datetime import date
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.services.requirement_owner_service import owned_clause
 from app.models import User
 from app.services.permission_service import get_allowed_tabs, serialize_tab_permissions
 from app.services.audit_service import audit
@@ -152,7 +153,7 @@ class UserService:
             raise HTTPException(status_code=404, detail="User not found")
         requirements = (
             db.query(Requirement)
-            .filter(Requirement.owner_id == user_id, Requirement.test_completed.is_(False))
+            .filter(owned_clause(user_id), Requirement.test_completed.is_(False))
             .count()
         )
         feedbacks = (

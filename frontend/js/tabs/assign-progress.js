@@ -51,7 +51,6 @@ export function resetAssignProgressContext() {
 function matches(req) {
   const query = filters.search.trim().toLocaleLowerCase();
   if (query && !`${req.zentao_req_id} ${req.title}`.toLocaleLowerCase().includes(query)) return false;
-  if (filters.owner && String(req.owner_id ?? -1) !== filters.owner) return false;
   if (filters.status === 'unfinished') return !(req.case_completed && req.test_completed);
   if (filters.status === 'case-pending') return !req.case_completed;
   if (filters.status === 'test-pending') return !req.test_completed;
@@ -157,20 +156,32 @@ function renderRows() {
     renderFinalTestRows(area, data, expandedOwners);
     return;
   }
-  let visible = 0;
+  // 多人负责的需求会在每位负责人名下各出现一次，计数按需求去重
+  const visibleIds = new Set();
   const groups = (data.owners || []).map(owner => {
+    // 负责人筛选按分组：多人负责的需求会同时出现在每位负责人名下
+    if (filters.owner && String(owner.owner_id ?? -1) !== filters.owner) return '';
     const reqs = (owner.requirements || []).filter(matches);
-    visible += reqs.length;
+    reqs.forEach(r => visibleIds.add(r.id));
     if (!reqs.length) return '';
     const casePending = reqs.filter(r => !r.case_completed).length;
     const testPending = reqs.filter(r => !r.test_completed).length;
     return `<details class="assign-progress-owner" data-owner-id="${h(owner.owner_id)}" ${expandedOwners.has(String(owner.owner_id)) ? 'open' : ''}><summary><span class="assign-progress-owner-name"><span class="assign-progress-owner-avatar" aria-hidden="true">${h(owner.owner_name?.slice(0, 1) || '未')}</span>${h(owner.owner_name)}</span><span class="assign-progress-owner-stats" title="当前筛选结果中，用例未完成与测试未完成的需求数量；同一需求可同时计入两项">${badge(`用例未完成 ${casePending}`, casePending ? 'case-pending' : '')}${badge(`测试未完成 ${testPending}`, testPending ? 'test-pending' : '')}</span><span class="assign-progress-group-count">${reqs.length} 个需求</span></summary>
       <div class="assign-progress-owner-body">${reqs.map(r => {
         const sid = Number(String(r.zentao_req_id || '').replace(/\D/g, ''));
+        // 协同负责的需求：在本人名下只列本人那条任务的完成情况，详情在主负责人名下展开
+        if (r.co_owner) return `<article class="assign-progress-req is-co-owned">
+          <div class="assign-progress-row">
+            <div class="assign-progress-identity"><div class="assign-progress-title">${entityLink(r.zentao_req_id, 'story', sid)}<span>${h(r.title)}</span>${renderPreviewBtn('story', sid)}</div>
+              <div class="assign-progress-row-meta"><span class="assign-progress-co-tag">协同负责</span>${badge(r.major_version_name)}${badge(r.test_completed ? '本人任务已完成' : '本人任务未完成', r.test_completed ? 'success' : 'test-pending')}<span class="assign-progress-co-lead">主负责人 ${h(r.owner_name)}</span></div>
+            </div>
+          </div>
+        </article>`;
+        const team = (r.owner_names || []).length > 1 ? `<span class="assign-progress-co-tag" title="${h(r.owner_names.join('、'))}">${r.owner_names.length} 人负责</span>` : '';
         return `<article class="assign-progress-req ${opened.has(r.id) ? 'is-open' : ''} ${r.retest_conclusion === 'failed' ? 'assign-progress-risk' : ''}">
           <div class="assign-progress-row" data-progress-row="${r.id}">
             <div class="assign-progress-identity"><div class="assign-progress-title">${entityLink(r.zentao_req_id, 'story', sid)}<span>${h(r.title)}</span>${renderPreviewBtn('story', sid)}</div>
-              <div class="assign-progress-row-meta">${badge(r.major_version_name)}${badge(r.case_completed ? '用例完成' : '用例未完成', r.case_completed ? 'success' : 'case-pending')}${badge(r.test_completed ? '测试完成' : '测试未完成', r.test_completed ? 'success' : 'test-pending')}${badge(conclusions[r.retest_conclusion] || '未处理', r.retest_conclusion === 'failed' ? 'danger' : r.retest_conclusion === 'passed' ? 'success' : '')}${r.retest_active_problem_count ? `<span class="assign-progress-danger">有效问题 ${Number(r.retest_active_problem_count)}</span>` : ''}</div>
+              <div class="assign-progress-row-meta">${team}${badge(r.major_version_name)}${badge(r.case_completed ? '用例完成' : '用例未完成', r.case_completed ? 'success' : 'case-pending')}${badge(r.test_completed ? '测试完成' : '测试未完成', r.test_completed ? 'success' : 'test-pending')}${badge(conclusions[r.retest_conclusion] || '未处理', r.retest_conclusion === 'failed' ? 'danger' : r.retest_conclusion === 'passed' ? 'success' : '')}${r.retest_active_problem_count ? `<span class="assign-progress-danger">有效问题 ${Number(r.retest_active_problem_count)}</span>` : ''}</div>
             </div>
             <div class="assign-progress-counts"><div><span>关联 Bug</span><strong>${Number(r.bug_count || 0)}</strong><small class="${r.open_bug_count ? 'assign-progress-danger' : ''}">未闭环 ${Number(r.open_bug_count || 0)}</small></div><div><span>关联任务</span><strong>${Number(r.task_done_count || 0)}<i> / ${Number(r.task_count || 0)}</i></strong><small class="${r.task_overdue_count ? 'assign-progress-warning' : ''}">${r.task_overdue_count ? `逾期 ${Number(r.task_overdue_count)}` : '已完成 / 总数'}</small></div><div><span>用例</span><strong>${Number(r.case_count || 0)}</strong><small>已关联</small></div></div>
             <button type="button" class="secondary assign-progress-expand" data-progress-action="expand" data-req-id="${r.id}" aria-expanded="${opened.has(r.id)}" aria-controls="assignProgressDetail-${r.id}">${opened.has(r.id) ? '收起详情' : '展开详情'}<span aria-hidden="true" class="assign-progress-chevron"></span></button>
@@ -180,7 +191,7 @@ function renderRows() {
       }).join('')}</div></details>`;
   }).join('');
   area.innerHTML = groups || '<div class="assign-progress-empty">当前筛选条件下暂无需求</div>';
-  document.getElementById('assignProgressCount').textContent = `显示 ${visible} / ${data.summary?.requirements || 0} 个需求`;
+  document.getElementById('assignProgressCount').textContent = `显示 ${visibleIds.size} / ${data.summary?.requirements || 0} 个需求`;
   for (const id of opened) {
     if (!document.getElementById(`assignProgressDetail-${id}`)) continue;
     if (details.has(id)) renderDetail(id); else fetchDetail(id);
@@ -245,7 +256,7 @@ function renderDetail(id) {
   const data = entry.data;
   if (!data) { area.innerHTML = html; return; }
   const req = data.requirement;
-  html += `<div class="assign-progress-summary">${badge(conclusions[req.retest_conclusion] || '未处理', req.retest_conclusion === 'failed' ? 'danger' : '')}<span>测试负责人：${h(req.owner_name)}</span></div>
+  html += `<div class="assign-progress-summary">${badge(conclusions[req.retest_conclusion] || '未处理', req.retest_conclusion === 'failed' ? 'danger' : '')}<span>测试负责人：${h((req.owner_names || []).length ? req.owner_names.join('、') : req.owner_name)}</span></div>
     <div class="assign-progress-records">复测记录：${data.retest_records.length ? data.retest_records.map(r => badge(`${r.user_name} · ${r.passed ? '通过' : '未通过（历史）'}${r.minor_version_name ? ` · ${r.minor_version_name}` : ''} · ${String(r.updated_at || '').replace('T', ' ').slice(0, 19)}`, r.passed ? 'success' : 'danger')).join('') : '<span class="muted">暂无人员提交复测结论</span>'}</div>
     ${(data.warnings || []).length ? `<div class="assign-progress-alert" role="alert">同步未全部完成，以下保留最近已知数据：${data.warnings.map(h).join('；')}</div>` : ''}
     <nav class="assign-progress-detail-nav" aria-label="需求详情区块">${[['bugs', '关联 Bug'], ['retest_bugs', '复测问题'], ['tasks', '关联任务']].map(([key, label]) => action(`${label}（${data[key].total}）`, 'jump', id, `data-section="${key}"`)).join('')}</nav>

@@ -5,6 +5,7 @@ from datetime import datetime
 from fastapi import HTTPException
 from sqlalchemy.orm import Session, joinedload
 
+from app.services.requirement_owner_service import is_owner, owned_clause
 from app.models import BugSourceType, BugTracking, Requirement, RequirementRetestRecord, User, Version, VersionType
 from app.services.audit_service import audit
 from app.services.sse_service import sse_publish
@@ -30,7 +31,7 @@ class RetestService:
             .filter(
                 Requirement.test_completed.is_(True),
                 Requirement.owner_id.isnot(None),
-                Requirement.owner_id != current_user.id,
+                ~owned_clause(current_user.id),
             )
         )
         if mode == "version":
@@ -316,7 +317,7 @@ class RetestService:
         )
         if not req:
             raise HTTPException(status_code=404, detail="Requirement not found")
-        if req.owner_id == current_user.id:
+        if is_owner(req, current_user.id):
             raise HTTPException(status_code=403, detail="Self-tested requirement cannot be cross-retested by self")
 
         # 2026-07 改版：打回按钮已下线，复测问题只通过「激活 Bug / 测后归集」记录

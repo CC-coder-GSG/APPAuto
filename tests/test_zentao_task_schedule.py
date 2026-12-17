@@ -240,7 +240,8 @@ def test_publication_passes_only_selected_deduplicated_requirements(db_session, 
     response = setup["api"].post(url, json={"major_version_id": setup["major"].id, "assignments": [assignment, assignment],
         "task_start_date": START, "task_deadline": END})
     assert response.status_code == 200
-    assert remote == [assignment]
+    # 校验后会补上规范化的 owner_ids（多人负责）
+    assert remote == [{**assignment, "owner_ids": [setup["actor"].id]}]
     db_session.refresh(setup["reqs"][2])
     assert setup["reqs"][2].owner_id == setup["owner"].id and setup["reqs"][2].test_completed
     db_session.refresh(req)

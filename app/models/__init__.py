@@ -66,6 +66,7 @@ from app.models.learning_quiz import (
     LearningSubmission,
 )
 from app.models.requirement import Requirement
+from app.models.requirement_assignee import RequirementAssignee
 from app.models.requirement_change_retest import RequirementChangeRetest
 from app.models.requirement_retest_record import RequirementRetestRecord
 from app.models.requirement_status_history import RequirementStatusHistory
@@ -148,6 +149,7 @@ __all__ = [
     "QuestionType",
     "SubmissionStatus",
     "Requirement",
+    "RequirementAssignee",
     "RequirementChangeRetest",
     "RequirementRetestRecord",
     "RequirementStatusHistory",

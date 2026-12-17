@@ -41,22 +41,38 @@ def validate_selection(db: Session, major_id: int, requirement_ids: list[int]) -
     return major, [by_id[rid] for rid in ids]
 
 
+def normalize_owner_ids(item: dict) -> list[int]:
+    """单人 owner_id 与多人 owner_ids 统一成有序去重列表（第一个为主负责人）。"""
+    raw = item.get("owner_ids")
+    if raw is None:
+        raw = [item.get("owner_id")] if item.get("owner_id") else []
+    return [int(i) for i in dict.fromkeys(i for i in raw if i)]
+
+
+MAX_OWNERS = 10
+
+
 def validate_assignments(db: Session, major_id: int, assignments: list[dict]) -> list[dict]:
     _, reqs = validate_selection(db, major_id, [a["requirement_id"] for a in assignments])
-    current_owner = {r.id: r.owner_id for r in reqs}
+    from app.services.requirement_owner_service import owner_ids as current_owner_ids
+    current_owners = {r.id: set(current_owner_ids(r)) for r in reqs}
     by_id: dict[int, dict] = {}
     for item in assignments:
         rid = item["requirement_id"]
-        if rid in by_id and by_id[rid].get("owner_id") != item.get("owner_id"):
+        ids = normalize_owner_ids(item)
+        if len(ids) > MAX_OWNERS:
+            raise HTTPException(400, f"需求 #{rid} 最多设置 {MAX_OWNERS} 位负责人")
+        if rid in by_id and by_id[rid]["owner_ids"] != ids:
             raise HTTPException(400, f"需求 #{rid} 包含冲突的负责人设置")
-        by_id[rid] = item
-    owner_ids = {a["owner_id"] for a in by_id.values() if a.get("owner_id") is not None}
+        by_id[rid] = {**item, "requirement_id": rid, "owner_ids": ids, "owner_id": ids[0] if ids else None}
+    owner_ids = {uid for a in by_id.values() for uid in a["owner_ids"]}
     owners = {u.id: u for u in db.query(User).filter(User.id.in_(owner_ids)).all()} if owner_ids else {}
     if owner_ids - set(owners):
         raise HTTPException(400, "所选负责人账号不存在，请重新加载后选择")
-    # 离职员工不能接新需求；原负责人保持不变时放行
+    # 离职员工不能接新需求；原本就是负责人的保持不变时放行
     for rid, item in by_id.items():
-        owner = owners.get(item.get("owner_id"))
-        if owner is not None and owner.left_at is not None and current_owner.get(rid) != owner.id:
-            raise HTTPException(400, f"{owner.shown_name} 已离职，不能再指派为负责人")
+        for uid in item["owner_ids"]:
+            owner = owners[uid]
+            if owner.left_at is not None and uid not in current_owners.get(rid, set()):
+                raise HTTPException(400, f"{owner.shown_name} 已离职，不能再指派为负责人")
     return list(by_id.values())

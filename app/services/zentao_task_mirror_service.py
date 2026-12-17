@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from app.services.requirement_owner_service import is_owner
 from app.core.db_lifecycle import bounded_sync, release_read_transaction
 
 import logging
@@ -498,7 +499,7 @@ class ZentaoTaskMirrorService:
             # 兼容未设 zentao_account、靠真实姓名兜底映射的用户）。
             acc = (t.get("assigned_to") or "").strip().lower()
             assigned_to_me = (t.get("assignee_user_id") == current_user.id) or (bool(my_account) and acc == my_account)
-            requirement_mine = bool(req) and req.owner_id == current_user.id
+            requirement_mine = is_owner(req, current_user.id)
             if req:
                 t["linked_requirement"] = {
                     "id": req.id,
