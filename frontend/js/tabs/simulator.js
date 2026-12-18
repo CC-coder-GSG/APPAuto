@@ -5,7 +5,7 @@
 import { api } from '../api.js';
 import { confirmDialog } from '../components/dialog.js?v=20261130-bv-1';
 
-const POLL_MS = 1000;
+const POLL_MS = 500;
 const LIST_MS = 5000;
 const LIVE_THROTTLE_MS = 120;
 const DRIVE_HEARTBEAT_MS = 100;
@@ -30,11 +30,24 @@ const S = {
   lastListAt: 0,
   renderedKey: '',
   advancedOpen: false,
-  holdUntil: {},      // groupId -> 时间戳：刚下发过，暂停用（尚未更新的）状态回填，避免拖动回跳
+  // 字段元素 id -> { value, until }：刚发出的值，状态追上（或超时）之前不用旧状态覆盖输入框
+  pendingFields: {},
+  seq: 0,
 };
 
-function hold(groupId, ms = 1500) { if (groupId) S.holdUntil[groupId] = Date.now() + ms; }
-function held(groupId) { return (S.holdUntil[groupId] || 0) > Date.now(); }
+const PENDING_FIELD_MS = 6000;
+
+// 序号只在本页面内递增，通道名带上页面随机 ID：平台按 (用户, 接收机, 通道) 记住最新序号，
+// 旧序号视为被超车的旧值丢弃。不用时钟，避免两台电脑时间不一致或系统时间回拨时误丢指令。
+const CLIENT_ID = Math.random().toString(36).slice(2, 10);
+function nextSeq() {
+  S.seq += 1;
+  return S.seq;
+}
+
+function markPending(elId, value) {
+  if (elId) S.pendingFields[elId] = { value, until: Date.now() + PENDING_FIELD_MS };
+}
 
 // 内容没变就不动 DOM：每秒刷新时不打断点击 / 悬停。
 function setHtml(el, html) {
@@ -85,8 +98,9 @@ function deepMerge(target, source) {
   return target;
 }
 
-function receivers() { return (S.state && S.state.receivers) || []; }
-function currentReceiver() { return receivers().find((r) => r.id === S.receiverId) || null; }
+// 全部接收机的摘要（列表用）；完整状态只拉当前选中的那台
+function receivers() { return (S.detail && S.detail.receivers) || []; }
+function currentReceiver() { return ((S.state && S.state.receivers) || []).find((r) => r.id === S.receiverId) || null; }
 
 function stateValue(spec, receiver) {
   if (!receiver || !spec.state) return undefined;
@@ -145,6 +159,7 @@ async function loadDetail() {
   const qs = new URLSearchParams();
   if (S.stateVersion != null) qs.set('state_version', String(S.stateVersion));
   if (S.schemaHash) qs.set('schema_hash', S.schemaHash);
+  if (S.receiverId) qs.set('receiver_id', S.receiverId);
   let res;
   try {
     res = await api(`/api/simulator/devices/${enc(S.deviceId)}?${qs}`);
@@ -158,7 +173,14 @@ async function loadDetail() {
   S.stateVersion = data.state_version;
   S.me = data.me || S.me;
   S.detail = data;
+  const before = S.receiverId;
   autoSelectReceiver();
+  // 选中的接收机变了（首次加载 / 原实例消失），或状态里还没有它：马上按新接收机再拉一次完整状态
+  if (S.receiverId && (S.receiverId !== before || !currentReceiver()) && !S._refetching) {
+    S._refetching = true;
+    S.stateVersion = null;
+    try { await loadDetail(); } finally { S._refetching = false; }
+  }
 }
 
 function autoSelectReceiver() {
@@ -221,20 +243,19 @@ export async function activate() {
 
 let takeoverPrompt = null;
 
-async function send(payload, { wait = true, quiet = false, receiverId = S.receiverId } = {}) {
+async function send(payload, { wait = true, quiet = false, receiverId = S.receiverId, slot = null } = {}) {
   if (!S.deviceId || !receiverId) { if (!quiet) toast('请先选择接收机', 'error'); return false; }
   try {
-    const res = await api(`/api/simulator/devices/${enc(S.deviceId)}/commands`, {
-      method: 'POST', body: { receiver_ids: [receiverId], payload, wait },
-    });
+    const body = { receiver_ids: [receiverId], payload, wait };
+    if (slot) { body.slot = `${CLIENT_ID}/${slot}`.slice(0, 64); body.seq = nextSeq(); }
+    const res = await api(`/api/simulator/devices/${enc(S.deviceId)}/commands`, { method: 'POST', body });
     const data = await res.json();
     if (data.ok === false) {
       if (!quiet) toast(`接收机拒绝：${data.error || '执行失败'}`, 'error');
       return false;
     }
     if (wait && data.pending && !quiet) toast('已下发，接收机确认超时，请留意状态是否变化', 'warning');
-    S.lastListAt = 0;
-    setTimeout(() => refresh().catch(() => {}), 150);
+    if (!slot) { S.lastListAt = 0; setTimeout(() => refresh().catch(() => {}), 150); }
     return true;
   } catch (err) {
     if (err.status === 409 && /正在操作/.test(err.message || '')) {
@@ -247,7 +268,7 @@ async function send(payload, { wait = true, quiet = false, receiverId = S.receiv
       takeoverPrompt = null;
       if (!ok) return false;
       if (!(await claim(true))) return false;
-      return send(payload, { wait, quiet, receiverId });
+      return send(payload, { wait, quiet, receiverId, slot });
     }
     if (!quiet) toast(err.message || '下发失败', 'error');
     return false;
@@ -281,22 +302,26 @@ async function release() {
   }
 }
 
-// 实时下发：同一 key 节流，只发最新值。
+// 实时下发（拖动滑块 / 气泡 / 摇杆）：每个通道同一时刻只有一个请求在途，期间只保留最新值。
+// 平台处理慢时，并发请求会互相超车、旧值最后生效；串行 + 序号保证接收机最终停在最后一次输入上。
 const liveSlots = new Map();
-function sendLive(slot, payload) {
+function sendLive(slot, payload, { throttleMs = LIVE_THROTTLE_MS, receiverId = S.receiverId } = {}) {
   let s = liveSlots.get(slot);
-  if (!s) { s = { timer: null, pending: null, last: 0 }; liveSlots.set(slot, s); }
+  if (!s) { s = { timer: null, pending: null, receiverId: null, inflight: false, last: 0 }; liveSlots.set(slot, s); }
   s.pending = payload;
-  const fire = () => {
-    s.timer = null;
+  s.receiverId = receiverId;
+  const pump = () => {
+    if (s.inflight || s.timer || !s.pending) return;
+    const wait = throttleMs - (Date.now() - s.last);
+    if (wait > 0) { s.timer = setTimeout(() => { s.timer = null; pump(); }, wait); return; }
     const body = s.pending; s.pending = null;
-    if (!body) return;
+    s.inflight = true;
     s.last = Date.now();
-    send(body, { wait: false, quiet: true }).then((ok) => { if (!ok) refresh().catch(() => {}); });
+    send(body, { wait: false, quiet: true, receiverId: s.receiverId, slot })
+      .then((ok) => { if (!ok) refresh().catch(() => {}); })
+      .finally(() => { s.inflight = false; pump(); });
   };
-  const wait = LIVE_THROTTLE_MS - (Date.now() - s.last);
-  if (wait <= 0 && !s.timer) fire();
-  else if (!s.timer) s.timer = setTimeout(fire, Math.max(0, wait));
+  pump();
 }
 
 // ── 渲染：外框 ───────────────────────────────────────────────────────────────
@@ -345,6 +370,8 @@ function shellHtml() {
     main = emptyHtml('模拟接收机服务未启动', `${device.service_error || ''}\n请在笔记本的模拟接收机界面点击「启动服务」。`);
   } else if (!S.schema) {
     main = emptyHtml('等待控制项描述', '代理已连接，正在上报控制项描述文件…');
+  } else if (!rec && receivers().length) {
+    main = '<div class="sim-placeholder">正在读取接收机状态…</div>';
   } else if (!rec) {
     main = emptyHtml('没有接收机实例', '模拟器里还没有虚拟接收机。手机连上 192.168.1.8 后会自动出现。');
   } else {
@@ -565,12 +592,28 @@ function syncFields() {
         const initial = stateValue(field, rec);
         writeControl(field, el, initial !== undefined ? initial : field.default);
         el.dataset.init = '1';
-      } else if (!dirty && field.state && !held(group.id)) {
-        writeControl(field, el, stateValue(field, rec));
+      } else if (!dirty && field.state) {
+        const value = stateValue(field, rec);
+        const pending = S.pendingFields[el.id];
+        if (pending) {
+          if (!sameValue(field, pending.value, value) && Date.now() < pending.until) return;
+          delete S.pendingFields[el.id];
+        }
+        writeControl(field, el, value);
       }
     });
     applyVisibility(group);
   });
+}
+
+function sameValue(field, a, b) {
+  if (typeof a === 'number' && typeof b === 'number') {
+    const tolerance = field.decimals != null ? 0.5 * 10 ** -field.decimals : 1e-6;
+    let diff = Math.abs(a - b);
+    if (fieldKeys(field).includes('heading')) diff = Math.min(diff, 360 - diff);
+    return diff <= tolerance + 1e-9;
+  }
+  return String(a) === String(b);
 }
 
 function applyVisibility(group) {
@@ -655,8 +698,10 @@ async function onClick(e) {
   if (rcv) {
     if (rcv.dataset.simReceiver !== S.receiverId) {
       stopDrive(true);
-      S.receiverId = rcv.dataset.simReceiver; S.dirty = {}; S.renderedKey = '';
+      S.receiverId = rcv.dataset.simReceiver; S.dirty = {}; S.pendingFields = {}; S.renderedKey = '';
+      S.stateVersion = null;
       render();
+      refresh().catch(() => {});
     }
     return;
   }
@@ -679,7 +724,15 @@ async function onClick(e) {
     if (error) { toast(error, 'error'); return; }
     apply.disabled = true;
     try {
-      if (await send(payload)) { S.dirty[group.id] = false; hold(group.id, 2500); toast(`${group.title || '设置'}已应用`); syncFields(); }
+      if (await send(payload)) {
+        S.dirty[group.id] = false;
+        (group.fields || []).forEach((f, i) => {
+          const el = $(fieldId(group.id, i));
+          if (el && f.state) markPending(el.id, readControl(f, el));
+        });
+        toast(`${group.title || '设置'}已应用`);
+        syncFields();
+      }
     } finally { apply.disabled = false; }
     return;
   }
@@ -755,7 +808,8 @@ function onChange(e) {
 function liveField({ group, field, index }) {
   const { payload, error } = buildPayload(group, index);
   if (error) { toast(error, 'error'); return; }
-  hold(group.id);
+  const el = $(fieldId(group.id, index));
+  markPending(el && el.id, readControl(field, el));
   sendLive(`${group.id}:${index}`, payload);
   if (group.widget === 'attitude') renderAttitude();
 }
@@ -815,7 +869,7 @@ function bindAttitude(root) {
     const v = attitudeValues();
     const i = attitudeFieldIndex(v.group, key);
     const el = i >= 0 ? $(fieldId(v.group.id, i)) : null;
-    if (el) el.value = value;
+    if (el) { el.value = value; markPending(el.id, Number(value)); }
   };
   const move = (evt) => {
     const p = svgPoint(pad, evt);
@@ -835,7 +889,7 @@ function bindAttitude(root) {
       setField('roll', roll); setField('pitch', pitch);
       sendLive('attitude:bubble', { pitch, roll });
     }
-    if (v) { hold(v.group.id); renderAttitude(); }
+    if (v) renderAttitude();
   };
   pad.addEventListener('pointerdown', (evt) => {
     const p = svgPoint(pad, evt);
@@ -868,9 +922,13 @@ function driveActive() { return !!JOY.vector || Math.abs(JOY.climb) > 0.001; }
 
 async function startDrive() {
   if (JOY.timer) return;
+  if (staticTimer) { clearTimeout(staticTimer); staticTimer = null; }
   JOY.receiverId = S.receiverId;
+  // 等通道里的回中 / 切静止指令送达，再切回摇杆模式，避免它们晚到把模式又切回静止
+  const slot = liveSlots.get('motion_drive');
+  for (let i = 0; slot && (slot.inflight || slot.pending) && i < 50; i += 1) await new Promise((r) => setTimeout(r, 20));
   const mode = getPath(currentReceiver(), 'configuration.motion.mode');
-  if (mode !== 'joystick') {
+  if (mode !== 'joystick' || Date.now() - (JOY.staticSentAt || 0) < 5000) {
     const ok = await send({ motion: { mode: 'joystick' } }, { wait: true, quiet: false, receiverId: JOY.receiverId });
     if (!ok) { stopDrive(false); return; }
   }
@@ -882,10 +940,34 @@ async function startDrive() {
     if (readout) readout.textContent = frame.omni
       ? `北 ${frame.north.toFixed(2)} · 东 ${frame.east.toFixed(2)} · 升降 ${frame.climb.toFixed(2)}`
       : `油门 ${frame.forward.toFixed(2)} · 转向 ${frame.turn.toFixed(2)} · 升降 ${frame.climb.toFixed(2)}`;
-    send({ motion_drive: frame }, { wait: false, quiet: true, receiverId: JOY.receiverId });
+    sendLive('motion_drive', { motion_drive: frame }, { throttleMs: DRIVE_HEARTBEAT_MS, receiverId: JOY.receiverId });
   };
   beat();
   JOY.timer = setInterval(beat, DRIVE_HEARTBEAT_MS);
+}
+
+// 松手后等引擎缓停到 0 再切回静止：摇杆模式下方位角归运动引擎所有，
+// 不切回去的话，之后在姿态里设的方位只会变成「目标航向」慢慢转，看起来像设置没生效。
+let staticTimer = null;
+function returnToStaticWhenStopped(receiverId) {
+  if (staticTimer) clearTimeout(staticTimer);
+  const deadline = Date.now() + 8000;
+  const check = () => {
+    staticTimer = null;
+    if (JOY.timer || S.receiverId !== receiverId) return;
+    const rec = currentReceiver();
+    const mode = getPath(rec, 'configuration.motion.mode');
+    if (mode !== 'joystick') return;
+    const speed = Math.abs(Number(getPath(rec, 'configuration.motion.speed_mps')) || 0);
+    const climb = Math.abs(Number(getPath(rec, 'configuration.motion.climb_mps')) || 0);
+    if ((speed < 0.02 && climb < 0.02) || Date.now() > deadline) {
+      JOY.staticSentAt = Date.now();
+      sendLive('motion_drive', { motion: { mode: 'static' } }, { throttleMs: 0, receiverId });
+      return;
+    }
+    staticTimer = setTimeout(check, 300);
+  };
+  staticTimer = setTimeout(check, 600);
 }
 
 function stopDrive(sendNeutral) {
@@ -901,7 +983,10 @@ function stopDrive(sendNeutral) {
   const readout = $('simJoyReadout');
   if (readout) readout.textContent = '松手自动回中';
   if (sendNeutral && wasActive && JOY.receiverId) {
-    send({ motion_drive: { forward: 0, turn: 0, climb: 0, east: 0, north: 0 } }, { wait: false, quiet: true, receiverId: JOY.receiverId });
+    // 与油门帧同一通道：保证回中帧排在最后一帧油门之后
+    sendLive('motion_drive', { motion_drive: { forward: 0, turn: 0, climb: 0, east: 0, north: 0 } },
+      { throttleMs: 0, receiverId: JOY.receiverId });
+    returnToStaticWhenStopped(JOY.receiverId);
   }
 }
 

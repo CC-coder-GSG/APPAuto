@@ -273,3 +273,43 @@ def test_admin_can_remove_device(ctx):
     assert client.delete("/api/simulator/devices/LAPTOP-1", headers=people["alice"][1]).status_code == 403
     assert client.delete("/api/simulator/devices/LAPTOP-1", headers=people["admin1"][1]).status_code == 200
     assert client.get("/api/simulator/devices", headers=people["admin1"][1]).json()["devices"] == []
+
+
+def test_out_of_order_live_values_never_win(ctx):
+    """拖动时请求可能互相超车：序号更旧的值到得晚也不能覆盖新值。"""
+    client, people, _ = ctx
+    _sync(client)
+    headers = people["alice"][1]
+    post = lambda value, seq, slot="attitude:pitch": client.post(
+        "/api/simulator/devices/LAPTOP-1/commands", headers=headers,
+        json={"receiver_ids": ["R01"], "payload": {"pitch": value}, "wait": False, "slot": slot, "seq": seq})
+    assert post(3.0, 30).json()["pending"] is True
+    late = post(2.0, 20).json()          # 旧值晚到
+    assert late["ok"] is True and late["superseded"] is True
+    assert post(2.5, 25).json()["superseded"] is True
+    post(9.0, 5, slot="attitude:roll")   # 其他通道各自计序
+    commands = client.get("/api/simulator/agent/commands?device_id=LAPTOP-1&wait=0", headers=AGENT).json()["commands"]
+    assert [c["payload"] for c in commands] == [
+        {"pitch": 3.0, "receiver_ids": ["R01"]}, {"pitch": 9.0, "receiver_ids": ["R01"]}]
+
+
+def test_queued_live_value_is_replaced_by_newer_one(ctx):
+    client, people, _ = ctx
+    _sync(client)
+    headers = people["alice"][1]
+    for seq, value in enumerate((1.0, 2.0, 3.0), start=1):
+        client.post("/api/simulator/devices/LAPTOP-1/commands", headers=headers,
+                    json={"receiver_ids": ["R01"], "payload": {"pitch": value}, "wait": False,
+                          "slot": "attitude:pitch", "seq": seq})
+    client.post("/api/simulator/devices/LAPTOP-1/commands", headers=headers,
+                json={"receiver_ids": ["R01"], "payload": {"battery_a": 5}, "wait": False})
+    commands = client.get("/api/simulator/agent/commands?device_id=LAPTOP-1&wait=0", headers=AGENT).json()["commands"]
+    assert [c["payload"].get("pitch", c["payload"].get("battery_a")) for c in commands] == [3.0, 5]
+
+
+def test_detail_can_return_only_the_selected_receiver_state(ctx):
+    client, people, _ = ctx
+    _sync(client)
+    data = client.get("/api/simulator/devices/LAPTOP-1?receiver_id=R02", headers=people["alice"][1]).json()
+    assert [r["id"] for r in data["state"]["receivers"]] == ["R02"]
+    assert [r["id"] for r in data["receivers"]] == ["R01", "R02"]

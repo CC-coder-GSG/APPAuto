@@ -119,6 +119,9 @@ class CommandPayload(BaseModel):
     receiver_ids: list[str] = Field(min_length=1, max_length=50)
     payload: dict[str, Any]
     wait: bool = True
+    # 连续控制的通道名和递增序号：平台据此丢弃被超车的旧值、合并排队中的同类指令
+    slot: Optional[str] = Field(default=None, max_length=64)
+    seq: Optional[int] = Field(default=None, ge=0)
 
 
 class ClaimPayload(BaseModel):
@@ -190,11 +193,12 @@ def list_devices(current_user: User = Depends(get_current_user)):
 def device_detail(device_id: str,
                   state_version: Optional[int] = Query(default=None),
                   schema_hash: Optional[str] = Query(default=None, max_length=128),
+                  receiver_id: Optional[str] = Query(default=None, max_length=64),
                   current_user: User = Depends(get_current_user)):
     ensure_tab_access(current_user, TAB_KEY)
     _configure_hub()
     try:
-        data = hub.detail(device_id, state_version, schema_hash)
+        data = hub.detail(device_id, state_version, schema_hash, receiver_id)
     except SimulatorError as error:
         raise _http(error)
     data["me"] = {"id": current_user.id, "name": _user_name(current_user),
@@ -211,9 +215,12 @@ async def send_command(device_id: str, body: CommandPayload,
     payload = _validate_payload(body.payload, current_user)
     try:
         receiver_ids = _check_receivers(device_id, body.receiver_ids)
-        command_id = hub.submit(device_id, receiver_ids, payload, current_user.id, _user_name(current_user))
+        command_id, immediate = hub.submit(device_id, receiver_ids, payload, current_user.id, _user_name(current_user),
+                                           slot=body.slot, seq=body.seq)
     except SimulatorError as error:
         raise _http(error)
+    if immediate is not None:
+        return {"id": command_id, **immediate}
     if not is_continuous(payload):
         _audit(db, current_user, device_id, receiver_ids, payload, command_id)
     if not body.wait:

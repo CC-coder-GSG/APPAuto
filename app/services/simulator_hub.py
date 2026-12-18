@@ -25,6 +25,8 @@ MOTION_DRIVE_MAX_AGE_SECONDS = 0.5
 MAX_QUEUE = 200
 MAX_RESULTS = 500
 MAX_LOG = 200
+MAX_SLOTS = 500
+SLOT_IDLE_SECONDS = 600.0
 LOG_MERGE_SECONDS = 5.0
 DRIVE_AXES = ("forward", "turn", "climb", "east", "north")
 
@@ -129,6 +131,8 @@ class Device:
     result_waiters: dict = field(default_factory=dict)
     claims: dict = field(default_factory=dict)
     log: deque = field(default_factory=lambda: deque(maxlen=MAX_LOG))
+    # (user_id, receivers, slot) -> 最新已受理的序号：比它旧的指令说明在路上被超车了，直接丢弃
+    slot_seq: dict = field(default_factory=dict)
 
 
 class SimulatorHub:
@@ -313,7 +317,14 @@ class SimulatorHub:
                     released.append(rid)
             return {"ok": True, "released": released}
 
-    def submit(self, device_id: str, receiver_ids: list[str], payload: dict, user_id: int, user_name: str) -> str:
+    def submit(self, device_id: str, receiver_ids: list[str], payload: dict, user_id: int, user_name: str,
+               *, slot: str | None = None, seq: int | None = None) -> tuple[str, Optional[dict]]:
+        """受理一条指令，返回 (指令 ID, 立即结果)。
+
+        slot/seq 用于连续控制（拖动滑块、气泡、摇杆）：同一用户对同一组接收机的同一 slot，
+        - 序号比已受理的旧 → 是被后发请求超车的旧值，直接丢弃（立即结果 superseded）；
+        - 队列里还有没被代理取走的同 slot 指令 → 用新值替换，网络慢时不堆积旧值。
+        """
         with self._lock:
             device = self._device(device_id)
             now = time.monotonic()
@@ -323,13 +334,26 @@ class SimulatorHub:
                 raise SimulatorError("模拟接收机服务未启动，请在笔记本上点击「启动服务」", 409)
             self._claim_locked(device, receiver_ids, user_id, user_name, takeover=False)
             command_id = f"c{next(self._ids)}"
+            if slot is None and is_drive_only(payload):
+                slot = "motion_drive"
+            slot_key = (user_id, tuple(receiver_ids), slot) if slot else None
+            if slot_key is not None and seq is not None:
+                last = device.slot_seq.get(slot_key)
+                if last is not None and seq <= last[0]:
+                    result = {"ok": True, "error": None, "superseded": True}
+                    self._store_result(device, command_id, result)
+                    return command_id, result
+                device.slot_seq[slot_key] = (seq, now)
+                if len(device.slot_seq) > MAX_SLOTS:
+                    # 页面每次打开都是新通道：丢掉长时间不用的
+                    cutoff = now - SLOT_IDLE_SECONDS
+                    device.slot_seq = {k: v for k, v in device.slot_seq.items() if v[1] >= cutoff}
             command = {"id": command_id, "receiver_ids": list(receiver_ids), "payload": payload,
-                       "created": now, "user_id": user_id}
-            if is_drive_only(payload):
-                # 只保留最新一帧油门：网络慢时不堆积旧摇杆输入。
+                       "created": now, "user_id": user_id, "slot": slot_key}
+            if slot_key is not None:
                 for index in range(len(device.queue) - 1, -1, -1):
                     old = device.queue[index]
-                    if is_drive_only(old["payload"]) and old["receiver_ids"] == command["receiver_ids"]:
+                    if old.get("slot") == slot_key:
                         del device.queue[index]
                         self._store_result(device, old["id"], {"ok": True, "error": None, "superseded": True})
                         break
@@ -342,7 +366,7 @@ class SimulatorHub:
             for waiter in device.command_waiters:
                 waiter.wake()
             device.command_waiters.clear()
-            return command_id
+            return command_id, None
 
     async def wait_result(self, device_id: str, command_id: str, timeout: float) -> Optional[dict]:
         with self._lock:
@@ -436,7 +460,8 @@ class SimulatorHub:
         views.sort(key=lambda item: (not item["online"], item["name"]))
         return views
 
-    def detail(self, device_id: str, known_state_version: int | None = None, known_schema_hash: str | None = None) -> dict:
+    def detail(self, device_id: str, known_state_version: int | None = None, known_schema_hash: str | None = None,
+               receiver_id: str | None = None) -> dict:
         with self._lock:
             device = self._device(device_id)
             now = time.monotonic()
@@ -444,7 +469,11 @@ class SimulatorHub:
             view["state_version"] = device.state_version
             view["state_at"] = device.state_wall
             if known_state_version is None or known_state_version != device.state_version:
-                view["state"] = device.state if view["online"] else None
+                state = device.state if view["online"] else None
+                if state is not None and receiver_id:
+                    # 页面只需要所选接收机的完整状态，其他接收机看 receivers 摘要即可
+                    state = {**state, "receivers": [r for r in state.get("receivers") or [] if r.get("id") == receiver_id]}
+                view["state"] = state
             view["schema_hash"] = device.schema_hash
             if known_schema_hash is None or known_schema_hash != device.schema_hash:
                 view["schema"] = device.schema
