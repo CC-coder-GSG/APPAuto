@@ -1,0 +1,275 @@
+"""模拟接收机远程控制：代理接入 / 指令转发 / 占用接管 / 审计。"""
+from __future__ import annotations
+
+import threading
+import time
+
+import pytest
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
+
+from app.api.deps import get_db
+from app.api.routes import simulator
+from app.core.config import settings
+from app.core.exceptions import AppError
+from app.models import AuditLog, User, UserRole
+from app.services.auth_service import AuthService
+from app.services.simulator_hub import hub
+
+TOKEN = "test-simulator-token"
+AGENT = {"X-Simulator-Token": TOKEN}
+
+
+def _state(*receivers):
+    return {"revision": 1, "receivers": [
+        {"id": rid, "label": f"手机 {host} · {rid}", "name": "SA2", "serial": "SIM1", "online": True,
+         "enabled": True, "last_host": host, "coordinate": {"latitude": 30.0},
+         "configuration": {"power": {"battery_a": 90}}}
+        for rid, host in receivers]}
+
+
+@pytest.fixture
+def ctx(db_session, monkeypatch):
+    monkeypatch.setattr(settings, "simulator_agent_token", TOKEN)
+    monkeypatch.setattr(settings, "simulator_claim_ttl_seconds", 300)
+    monkeypatch.setattr(settings, "simulator_agent_offline_seconds", 15)
+    hub.reset()
+    people = {}
+    for name, role, kind in (("admin1", UserRole.ADMIN, "internal"), ("alice", UserRole.USER, "internal"),
+                             ("bob", UserRole.USER, "internal"), ("partner", UserRole.USER, "external")):
+        # 显式给空页签权限：模拟器页对内部账号默认开放，不依赖逐人授权。
+        user = User(username=name, password_hash=User.hash_password("testpass123"), role=role,
+                    account_type=kind, tab_permissions="[]")
+        db_session.add(user)
+        db_session.commit()
+        token = AuthService.login_with_form(db_session, name, "testpass123")["access_token"]
+        people[name] = (user, {"Authorization": f"Bearer {token}"})
+    app = FastAPI()
+    app.include_router(simulator.router)
+
+    @app.exception_handler(AppError)
+    async def app_error(request, error):
+        return JSONResponse(status_code=error.status_code, content={"detail": error.message})
+
+    def override_db():
+        yield db_session
+    app.dependency_overrides[get_db] = override_db
+    with TestClient(app) as client:
+        yield client, people, db_session
+    hub.reset()
+
+
+def _sync(client, **extra):
+    body = {"device_id": "LAPTOP-1", "name": "测试笔记本", "service_online": True,
+            "state": _state(("R01", "192.168.1.20"), ("R02", "192.168.1.21")), "schema_hash": "h1"}
+    body.update(extra)
+    return client.post("/api/simulator/agent/sync", headers=AGENT, json=body)
+
+
+class FakeAgent:
+    """后台线程长轮询取指令并按给定规则回执，模拟笔记本代理。"""
+
+    def __init__(self, client, reply=lambda payload: (True, None)):
+        self.client = client
+        self.reply = reply
+        self.received = []
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def run(self):
+        while not self.stop.is_set():
+            r = self.client.get("/api/simulator/agent/commands?device_id=LAPTOP-1&wait=1", headers=AGENT)
+            commands = r.json()["commands"]
+            if not commands:
+                continue
+            results = []
+            for command in commands:
+                self.received.append(command)
+                ok, error = self.reply(command["payload"])
+                results.append({"id": command["id"], "ok": ok, "error": error})
+            self.client.post("/api/simulator/agent/results", headers=AGENT,
+                             json={"device_id": "LAPTOP-1", "results": results})
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
+        self.thread.join(timeout=5)
+
+
+def test_agent_requires_configured_token(ctx, monkeypatch):
+    client, _, _ = ctx
+    assert client.post("/api/simulator/agent/sync", json={"device_id": "LAPTOP-1"}).status_code == 401
+    assert client.post("/api/simulator/agent/sync", headers={"X-Simulator-Token": "wrong"},
+                       json={"device_id": "LAPTOP-1"}).status_code == 401
+    monkeypatch.setattr(settings, "simulator_agent_token", "")
+    assert _sync(client).status_code == 503
+
+
+def test_sync_registers_device_and_requests_schema_once(ctx):
+    client, people, _ = ctx
+    first = _sync(client)
+    assert first.status_code == 200, first.text
+    assert first.json()["need_schema"] is True
+    schema = {"version": 1, "groups": [{"id": "power", "fields": []}]}
+    assert _sync(client, schema=schema).json()["need_schema"] is False
+    assert _sync(client, state=None, state_unchanged=True).json() == {"ok": True, "need_schema": False, "need_state": False}
+
+    devices = client.get("/api/simulator/devices", headers=people["alice"][1]).json()["devices"]
+    assert devices[0]["device_id"] == "LAPTOP-1" and devices[0]["online"] and devices[0]["service_online"]
+    assert [r["id"] for r in devices[0]["receivers"]] == ["R01", "R02"]
+
+    detail = client.get("/api/simulator/devices/LAPTOP-1", headers=people["alice"][1]).json()
+    assert detail["schema"] == schema and detail["state"]["receivers"][1]["last_host"] == "192.168.1.21"
+    again = client.get(f"/api/simulator/devices/LAPTOP-1?state_version={detail['state_version']}&schema_hash=h1",
+                       headers=people["alice"][1]).json()
+    assert "state" not in again and "schema" not in again
+
+
+def test_page_is_open_to_internal_accounts_only(ctx):
+    client, people, _ = ctx
+    _sync(client)
+    assert client.get("/api/simulator/devices", headers=people["bob"][1]).status_code == 200
+    assert client.get("/api/simulator/devices", headers=people["partner"][1]).status_code == 403
+
+
+def test_command_is_forwarded_unchanged_and_result_returned(ctx):
+    client, people, db = ctx
+    _sync(client)
+
+    def reply(payload):
+        return (False, "unknown receiver controls: bogus") if "bogus" in payload else (True, None)
+
+    with FakeAgent(client, reply) as agent:
+        ok = client.post("/api/simulator/devices/LAPTOP-1/commands", headers=people["alice"][1],
+                         json={"receiver_ids": ["R01"], "payload": {"battery_a": 55, "new_feature": {"x": 1}}})
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["ok"] is True
+        assert agent.received[0]["payload"] == {"battery_a": 55, "new_feature": {"x": 1}, "receiver_ids": ["R01"]}
+
+        bad = client.post("/api/simulator/devices/LAPTOP-1/commands", headers=people["alice"][1],
+                          json={"receiver_ids": ["R01"], "payload": {"bogus": 1}})
+        assert bad.json()["ok"] is False and "bogus" in bad.json()["error"]
+
+    log = client.get("/api/simulator/devices/LAPTOP-1", headers=people["alice"][1]).json()["log"]
+    assert log[0]["ok"] is False and log[0]["user"] == "alice"
+    audits = db.query(AuditLog).filter(AuditLog.target_type == "simulator").all()
+    assert len(audits) == 2 and all(a.actor_id == people["alice"][0].id for a in audits)
+
+
+def test_reserved_and_admin_only_fields_are_rejected(ctx):
+    client, people, _ = ctx
+    _sync(client)
+    headers = people["alice"][1]
+    for payload in ({"shutdown": True}, {"receiver_ids": ["R02"], "battery_a": 1}, {}):
+        r = client.post("/api/simulator/devices/LAPTOP-1/commands", headers=headers,
+                        json={"receiver_ids": ["R01"], "payload": payload})
+        assert r.status_code == 422, payload
+    r = client.post("/api/simulator/devices/LAPTOP-1/commands", headers=headers,
+                    json={"receiver_ids": ["R01"], "payload": {"receivers": {"operation": "create"}}})
+    assert r.status_code == 403
+    r = client.post("/api/simulator/devices/LAPTOP-1/commands", headers=headers,
+                    json={"receiver_ids": ["R09"], "payload": {"battery_a": 1}})
+    assert r.status_code == 404
+
+
+def test_claims_block_others_until_takeover_or_release(ctx):
+    client, people, _ = ctx
+    _sync(client)
+    alice, bob = people["alice"][1], people["bob"][1]
+    send = lambda headers: client.post("/api/simulator/devices/LAPTOP-1/commands", headers=headers,
+                                       json={"receiver_ids": ["R01"], "payload": {"battery_a": 1}, "wait": False})
+    assert send(alice).status_code == 200
+    busy = send(bob)
+    assert busy.status_code == 409 and "alice" in busy.json()["detail"]
+    # 其他接收机不受影响
+    assert client.post("/api/simulator/devices/LAPTOP-1/commands", headers=bob,
+                       json={"receiver_ids": ["R02"], "payload": {"battery_a": 1}, "wait": False}).status_code == 200
+
+    taken = client.post("/api/simulator/devices/LAPTOP-1/claim", headers=bob,
+                        json={"receiver_ids": ["R01"], "takeover": True}).json()
+    assert taken["taken_over"] == [{"receiver_id": "R01", "from": "alice"}]
+    assert send(alice).status_code == 409
+    assert client.post("/api/simulator/devices/LAPTOP-1/release", headers=bob,
+                       json={"receiver_ids": ["R01"]}).json()["released"] == ["R01"]
+    assert send(alice).status_code == 200
+    claims = client.get("/api/simulator/devices/LAPTOP-1", headers=bob).json()["claims"]
+    assert claims["R01"]["user_name"] == "alice" and claims["R02"]["user_name"] == "bob"
+
+
+def test_claim_expires_after_idle_ttl(ctx):
+    client, people, _ = ctx
+    _sync(client)
+    client.post("/api/simulator/devices/LAPTOP-1/claim", headers=people["alice"][1], json={"receiver_ids": ["R01"]})
+    hub._devices["LAPTOP-1"].claims["R01"].active_at -= 301
+    r = client.post("/api/simulator/devices/LAPTOP-1/claim", headers=people["bob"][1], json={"receiver_ids": ["R01"]})
+    assert r.status_code == 200 and r.json()["taken_over"] == []
+
+
+def test_commands_refused_when_agent_or_service_offline(ctx):
+    client, people, _ = ctx
+    _sync(client)
+    _sync(client, service_online=False, state=None, service_error="控制端口不可用")
+    detail = client.get("/api/simulator/devices/LAPTOP-1", headers=people["alice"][1]).json()
+    assert detail["service_online"] is False and detail["service_error"] == "控制端口不可用"
+    _sync(client)
+    hub._devices["LAPTOP-1"].seen_at -= 60
+    r = client.post("/api/simulator/devices/LAPTOP-1/commands", headers=people["alice"][1],
+                    json={"receiver_ids": ["R01"], "payload": {"battery_a": 1}})
+    assert r.status_code == 409 and "离线" in r.json()["detail"]
+    assert client.get("/api/simulator/devices", headers=people["alice"][1]).json()["devices"][0]["online"] is False
+
+
+def test_joystick_frames_coalesce_and_stale_ones_are_dropped(ctx):
+    client, people, _ = ctx
+    _sync(client)
+    headers = people["alice"][1]
+    for forward in (0.2, 0.5, 0.9):
+        client.post("/api/simulator/devices/LAPTOP-1/commands", headers=headers,
+                    json={"receiver_ids": ["R01"], "payload": {"motion_drive": {"forward": forward}}, "wait": False})
+    commands = client.get("/api/simulator/agent/commands?device_id=LAPTOP-1&wait=0", headers=AGENT).json()["commands"]
+    assert [c["payload"]["motion_drive"]["forward"] for c in commands] == [0.9]
+
+    client.post("/api/simulator/devices/LAPTOP-1/commands", headers=headers,
+                json={"receiver_ids": ["R01"], "payload": {"motion_drive": {"forward": 1}}, "wait": False})
+    client.post("/api/simulator/devices/LAPTOP-1/commands", headers=headers,
+                json={"receiver_ids": ["R02"], "payload": {"motion_drive": {"forward": 0}}, "wait": False})
+    for command in hub._devices["LAPTOP-1"].queue:
+        command["created"] -= 1.0
+    commands = client.get("/api/simulator/agent/commands?device_id=LAPTOP-1&wait=0", headers=AGENT).json()["commands"]
+    # 过期的非零油门丢弃；回中帧即使过期也要送达，保证停车
+    assert [c["payload"]["receiver_ids"] for c in commands] == [["R02"]]
+    log = client.get("/api/simulator/devices/LAPTOP-1", headers=headers).json()["log"]
+    assert any(entry["count"] >= 3 for entry in log)
+
+
+def test_long_poll_wakes_immediately_on_new_command(ctx):
+    client, people, _ = ctx
+    _sync(client)
+    got = {}
+
+    def poll():
+        start = time.monotonic()
+        r = client.get("/api/simulator/agent/commands?device_id=LAPTOP-1&wait=10", headers=AGENT)
+        got["elapsed"] = time.monotonic() - start
+        got["commands"] = r.json()["commands"]
+
+    thread = threading.Thread(target=poll)
+    thread.start()
+    time.sleep(0.3)
+    client.post("/api/simulator/devices/LAPTOP-1/commands", headers=people["alice"][1],
+                json={"receiver_ids": ["R01"], "payload": {"battery_a": 3}, "wait": False})
+    thread.join(timeout=10)
+    assert got["commands"][0]["payload"]["battery_a"] == 3
+    assert got["elapsed"] < 5
+
+
+def test_admin_can_remove_device(ctx):
+    client, people, _ = ctx
+    _sync(client)
+    assert client.delete("/api/simulator/devices/LAPTOP-1", headers=people["alice"][1]).status_code == 403
+    assert client.delete("/api/simulator/devices/LAPTOP-1", headers=people["admin1"][1]).status_code == 200
+    assert client.get("/api/simulator/devices", headers=people["admin1"][1]).json()["devices"] == []

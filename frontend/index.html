@@ -5,13 +5,13 @@
   <title>测量软件测试平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
-  <link rel="stylesheet" href="/static/css/weave.css?v=20261217-mo-2">
+  <link rel="stylesheet" href="/static/css/weave.css?v=20261218-sim-1">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261210-del-1"></script>
+  <script type="module" src="/static/js/app.js?v=20261218-sim-1"></script>
   <script src="/static/js/weave-motion.js?v=20261127-rpt-1" defer></script>
   <script src="/static/js/shell.js?v=20261203-dep-1" defer></script>
   <script>
@@ -48,6 +48,8 @@
       <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/><path d="M19 3v4"/><path d="M21 5h-4"/></symbol>
       <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
       <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
+      <symbol id="i-radar" viewBox="0 0 24 24"><path d="M4 10a7.31 7.31 0 0 0 10 10Z"/><path d="m9 15 3-3"/><path d="M17 13a6 6 0 0 0-6-6"/><path d="M21 13A10 10 0 0 0 11 3"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></symbol>
       <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></symbol>
       <symbol id="i-data" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></symbol>
       <symbol id="i-external" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
@@ -190,6 +192,7 @@
         <button id="tabZentaoAiBtn" class="hidden" onclick="showTab('zentao-ai')"><svg class="nav-ic"><use href="#i-sparkles"/></svg><span class="nav-label">禅道AI用例生成</span></button>
         <button id="tabToolsBtn" class="hidden" onclick="showTab('tools')"><svg class="nav-ic"><use href="#i-wrench"/></svg><span class="nav-label">实用工具</span></button>
         <button id="tabTerminalBtn" class="hidden" onclick="showTab('terminal')"><svg class="nav-ic"><use href="#i-terminal"/></svg><span class="nav-label">终端控制台</span></button>
+        <button id="tabSimulatorBtn" class="hidden" onclick="showTab('simulator')"><svg class="nav-ic"><use href="#i-radar"/></svg><span class="nav-label">模拟接收机</span></button>
         <button id="tabLearningBtn" class="hidden" onclick="showTab('learning')"><svg class="nav-ic"><use href="#i-book"/></svg><span class="nav-label">学习中心</span></button>
       </div>
       <div class="nav-group" data-group="系统">
@@ -1678,6 +1681,18 @@
     </div>
   </section>
 
+  <!-- 模拟接收机远程控制（2026-12-18）：表单按模拟器上报的 control_schema 生成；逻辑 js/tabs/simulator.js，样式 weave.css R34 .sim-* -->
+  <section id="tab-simulator" class="hidden card">
+    <div class="ph">
+      <span class="ph-icon" aria-hidden="true"><svg><use href="#i-radar"/></svg></span><svg class="ph-mark" aria-hidden="true"><use href="#i-radar"/></svg>
+      <div class="ph-text"><h2>模拟接收机</h2><p class="page-desc">远程操作实验室笔记本上的模拟接收机：坐标、解类型、姿态、电量、差分、运动和惯导标定。每台手机对应一台虚拟接收机，操作时自动占用</p></div>
+      <div class="ph-actions">
+        <button class="secondary" onclick="window.OmniQASimulatorTab && window.OmniQASimulatorTab.refresh()"><svg class="ui-ic" aria-hidden="true"><use href="#i-refresh"/></svg>刷新</button>
+      </div>
+    </div>
+    <div id="simulatorRoot"></div>
+  </section>
+
   <section id="tab-jenkins" class="hidden card">
     <!-- 页面头部：标题 + 绑定状态 + 设置入口；下方筛选栏：视图 + Job 过滤 -->
     <div class="ph">
@@ -2270,6 +2285,7 @@ function canAccessWorkbench(){
 }
 function canAccessTab(name){
   if(name==='feature-tree') return true; // 功能图谱：全员可访问，仅经入口按钮进入
+  if(name==='simulator') return !!currentUser && currentUser.account_type!=='external'; // 模拟接收机：内部账号全员可用
   if(name==='mine') return canAccessWorkbench();
   if(name==='tools') return canAccessRawTab('database-compare');
   return canAccessRawTab(name);
@@ -2516,6 +2532,7 @@ function applyTabVisibility(){
     const btn=document.getElementById(buttonMap[name]);
     if(btn) btn.classList.toggle('hidden', !canAccessTab(name));
   });
+  document.getElementById('tabSimulatorBtn')?.classList.toggle('hidden', !canAccessTab('simulator'));
   applyWorkbenchSubtabVisibility();
   if(document.getElementById('reportUserWrap')){
     document.getElementById('reportUserWrap').classList.toggle('hidden', currentUser?.role!=='admin');
@@ -2544,6 +2561,7 @@ function getTabNamespaceName(name){
     'cad-test':'OmniQACadTab',
     tools:'OmniQAToolsTab',
     terminal:'OmniQATerminalTab',
+    simulator:'OmniQASimulatorTab',
     learning:'OmniQALearningTab',
     'feature-tree':'OmniQAFeatureTreeTab',
     bugly:'OmniQABuglyTab',
@@ -2580,7 +2598,7 @@ async function showTab(name){
     if(!fallback || fallback===name) return;
     name = fallback;
   }
-  ['assign','mine','task-board','feedback','field-test','build-records','testcase-center','report','activity','data','zentao-ai','jenkins','cad-test','tools','terminal','learning','bugly','competitor-analysis','feature-tree'].forEach(x=>{
+  ['assign','mine','task-board','feedback','field-test','build-records','testcase-center','report','activity','data','zentao-ai','jenkins','cad-test','tools','terminal','simulator','learning','bugly','competitor-analysis','feature-tree'].forEach(x=>{
     const el=document.getElementById('tab-'+x);
     if(el) el.classList.add('hidden');
   });
@@ -2604,6 +2622,7 @@ async function showTab(name){
   if(name === 'cad-test') { window.OmniQACadTab && window.OmniQACadTab.activate && window.OmniQACadTab.activate().catch(err=>showMessage(err.message||'加载CAD测试统计失败','error')); }
   if(name === 'tools') { window.OmniQAToolsTab?.activate().catch(err=>showMessage(err.message||'加载实用工具失败','error')); }
   if(name === 'terminal') { window.OmniQATerminalTab && window.OmniQATerminalTab.loadTerminalTab && window.OmniQATerminalTab.loadTerminalTab().catch(err=>showMessage(err.message||'加载终端控制台失败','error')); }
+  if(name === 'simulator') { window.OmniQASimulatorTab?.activate().catch(err=>showMessage(err.message||'加载模拟接收机失败','error')); }
   if(name === 'learning') {
     window.OmniQALearningTab && window.OmniQALearningTab.loadLearningTab && window.OmniQALearningTab.loadLearningTab().catch(err=>showMessage(err.message||'加载历史学习主题失败','error'));
     loadLearningCenter().catch(err=>showMessage(err.message||'加载学习中心失败','error'));

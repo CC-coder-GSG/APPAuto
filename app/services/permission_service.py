@@ -42,6 +42,12 @@ DEFAULT_USER_TAB_KEYS = [
     "learning",
 ]
 
+# Tabs every internal account can open, outside the per-user permission
+# editor (the shared simulated receiver is meant for the whole team).
+PUBLIC_INTERNAL_TAB_KEYS = [
+    "simulator",
+]
+
 # Legacy → canonical aliases applied when reading persisted permissions.
 _TAB_KEY_ALIASES = {
     "stage5": "overall-test",
@@ -100,7 +106,10 @@ def serialize_tab_permissions(tab_keys: list[str] | None) -> str:
 
 
 def has_tab_access(user, tab_key: str) -> bool:
-    return _canonical_tab_key(tab_key) in get_allowed_tabs(user)
+    key = _canonical_tab_key(tab_key)
+    if key in PUBLIC_INTERNAL_TAB_KEYS:
+        return getattr(user, "account_type", "internal") != "external"
+    return key in get_allowed_tabs(user)
 
 
 def ensure_tab_access(user, tab_key: str, message: str | None = None) -> None:

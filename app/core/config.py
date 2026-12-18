@@ -109,6 +109,15 @@ class Settings(BaseSettings):
     # 单次转换超时（秒）。
     libreoffice_convert_timeout_seconds: int = Field(default_factory=lambda: int(os.getenv('APP_LIBREOFFICE_CONVERT_TIMEOUT_SECONDS', os.getenv('LIBREOFFICE_CONVERT_TIMEOUT_SECONDS', '120'))))
 
+    # ── 模拟接收机远程控制 ──────────────────────────────────────────────────
+    # 笔记本上的 remote_agent 用 X-Simulator-Token 头接入；留空则代理接口返回 503（功能关闭）。
+    # 生成示例：python -c "import secrets; print(secrets.token_urlsafe(24))"
+    simulator_agent_token: str = Field(default_factory=lambda: os.getenv('APP_SIMULATOR_AGENT_TOKEN', os.getenv('SIMULATOR_AGENT_TOKEN', '')).strip())
+    # 操作占用无操作多久自动释放（秒）。
+    simulator_claim_ttl_seconds: int = Field(default_factory=lambda: int(os.getenv('APP_SIMULATOR_CLAIM_TTL_SECONDS', os.getenv('SIMULATOR_CLAIM_TTL_SECONDS', '300'))))
+    # 代理多久没同步视为离线（秒）。
+    simulator_agent_offline_seconds: int = Field(default_factory=lambda: int(os.getenv('APP_SIMULATOR_AGENT_OFFLINE_SECONDS', os.getenv('SIMULATOR_AGENT_OFFLINE_SECONDS', '15'))))
+
     # ── 企业微信 AI 机器人 / 第三方只读+轻量写 API ─────────────────────────────
     # 对外开放的机器人 API 用固定密钥头 X-Bot-Api-Key 鉴权（仿照 device_sync_api_key）。
     # 留空则 /api/bot/* 全部返回 503，相当于功能关闭，避免误开放到公网。

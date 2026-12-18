@@ -10282,3 +10282,152 @@ dialog.lt-dialog { width: min(720px, calc(100vw - 32px)); }
 .assign-progress-co-lead { font-size: 11px; color: var(--ap-faint, #a8a29e); }
 .assign-progress-req.is-co-owned .assign-progress-row { padding-top: 12px; padding-bottom: 12px; grid-template-columns: minmax(0, 1fr); }
 .assign-progress-req.is-co-owned .assign-progress-title { font-weight: 550; }
+
+/* ==========================================================================
+   R34 模拟接收机远程控制（2026-12-18）：结构 js/tabs/simulator.js（.sim-*）
+   表单由模拟器上报的 control_schema 生成；只有气泡 / 摇杆是手写控件
+   ========================================================================== */
+#tab-simulator .sim-placeholder { padding: 28px; color: var(--w-ink-soft); font-size: 13px; }
+#tab-simulator .sim-shell { display: flex; flex-direction: column; gap: 14px; }
+#tab-simulator .sim-topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+#tab-simulator .sim-device-name { font-size: 15px; color: var(--w-ink); }
+#tab-simulator .sim-device-select { width: auto !important; min-width: 220px; }
+#tab-simulator .sim-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 auto; }
+#tab-simulator .sim-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; border-radius: 999px; background: rgba(28, 25, 23, 0.05); color: var(--w-ink-soft); font-size: 12px; white-space: nowrap; }
+#tab-simulator .sim-chip.is-ok::before, #tab-simulator .sim-chip.is-off::before, #tab-simulator .sim-chip.is-warn::before { content: ''; width: 7px; height: 7px; border-radius: 50%; }
+#tab-simulator .sim-chip.is-ok { background: rgba(22, 163, 74, 0.1); color: #15803d; }
+#tab-simulator .sim-chip.is-ok::before { background: #16a34a; }
+#tab-simulator .sim-chip.is-off { background: rgba(120, 113, 108, 0.1); }
+#tab-simulator .sim-chip.is-off::before { background: #a8a29e; }
+#tab-simulator .sim-chip.is-warn { background: rgba(245, 158, 11, 0.12); color: #b45309; }
+#tab-simulator .sim-chip.is-warn::before { background: #f59e0b; }
+
+#tab-simulator .sim-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 14px; align-items: start; }
+#tab-simulator .sim-layout.is-single { grid-template-columns: minmax(0, 1fr); }
+#tab-simulator .sim-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+#tab-simulator .sim-card { background: var(--w-raised); border: 1px solid var(--w-hairline); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+#tab-simulator .sim-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+#tab-simulator .sim-card-head h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--w-ink); }
+#tab-simulator .sim-hint { margin: 0 0 10px; font-size: 12px; line-height: 1.55; color: var(--w-ink-faint); }
+#tab-simulator .sim-card-head .sim-hint { margin: 0; }
+#tab-simulator .sim-live-tag { flex: 0 0 auto; padding: 1px 8px; border-radius: 999px; background: var(--w-accent-soft); color: var(--w-accent-ink); font-size: 11px; font-weight: 600; }
+
+/* 接收机列表 */
+#tab-simulator .sim-receivers { position: sticky; top: calc(var(--w-tb-h, 56px) + 12px); }
+#tab-simulator #simReceiverList { display: flex; flex-direction: column; gap: 6px; }
+#tab-simulator button.sim-rcv {
+  display: flex !important; align-items: center; gap: 10px; width: 100%; min-height: 0 !important; margin: 0 !important;
+  padding: 9px 10px !important; border: 1px solid transparent !important; border-radius: 10px !important;
+  background: transparent !important; color: var(--w-ink) !important; box-shadow: none !important; text-align: left; transform: none !important;
+}
+#tab-simulator button.sim-rcv:hover { background: rgba(28, 25, 23, 0.04) !important; }
+#tab-simulator button.sim-rcv.is-active { border-color: rgba(var(--w-accent-rgb), 0.35) !important; background: var(--w-accent-soft) !important; }
+#tab-simulator .sim-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: #d6d3d1; }
+#tab-simulator .sim-dot.is-on { background: #16a34a; box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.15); }
+#tab-simulator .sim-rcv-main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+#tab-simulator .sim-rcv-main strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tab-simulator .sim-rcv-main small { font-size: 11.5px; color: var(--w-ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tab-simulator .sim-rcv-tags { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex: 0 0 auto; }
+#tab-simulator .sim-tag { font-style: normal; font-size: 10.5px; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+#tab-simulator .sim-tag.is-mine { background: rgba(37, 99, 235, 0.1); color: #1d4ed8; }
+#tab-simulator .sim-tag.is-me { background: rgba(22, 163, 74, 0.1); color: #15803d; }
+#tab-simulator .sim-tag.is-busy { background: rgba(245, 158, 11, 0.14); color: #b45309; }
+#tab-simulator button.sim-mine-btn { margin-top: 6px !important; width: 100%; font-size: 12px !important; }
+
+/* 占用条 / 实时读数 */
+#tab-simulator .sim-claimbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 9px 14px; border-radius: 10px; background: rgba(28, 25, 23, 0.04); font-size: 12.5px; color: var(--w-ink-soft); }
+#tab-simulator .sim-claimbar.is-busy { background: rgba(245, 158, 11, 0.1); color: #92400e; }
+#tab-simulator .sim-claimbar button { min-height: 28px !important; height: 28px; padding: 0 12px !important; font-size: 12px !important; margin: 0 !important; }
+#tab-simulator .sim-claim-me { color: #15803d; font-weight: 600; }
+#tab-simulator .sim-claim-busy { font-weight: 600; }
+#tab-simulator .sim-claim-warn { flex-basis: 100%; color: #b45309; font-size: 12px; }
+#tab-simulator .sim-readouts { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+#tab-simulator .sim-readout { display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 10px; background: var(--w-surface); border: 1px solid var(--w-hairline); min-width: 0; }
+#tab-simulator .sim-readout span { font-size: 11.5px; color: var(--w-ink-faint); }
+#tab-simulator .sim-readout b { font-size: 13.5px; font-weight: 600; color: var(--w-ink); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 控制组 / 字段 */
+#tab-simulator .sim-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; align-items: start; }
+#tab-simulator .sim-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+#tab-simulator .sim-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+#tab-simulator .sim-field[hidden] { display: none; }
+#tab-simulator .sim-field > label { font-size: 12px; color: var(--w-ink-soft); }
+#tab-simulator .sim-field > label em { font-style: normal; margin-left: 4px; color: var(--w-ink-faint); }
+#tab-simulator .sim-field input[type="number"], #tab-simulator .sim-field input[type="text"], #tab-simulator .sim-field select {
+  width: 100%; box-sizing: border-box; height: 34px !important; min-height: 0 !important; margin: 0 !important;
+  padding-top: 0 !important; padding-bottom: 0 !important; font-size: 13px !important; font-variant-numeric: tabular-nums;
+}
+#tab-simulator .sim-field.is-bool { flex-direction: row; align-items: center; justify-content: space-between; min-height: 34px; padding: 0 2px; }
+#tab-simulator .sim-slider { display: flex; align-items: center; gap: 10px; }
+#tab-simulator .sim-slider input[type="number"] { flex: 0 0 84px; width: 84px; }
+#tab-simulator input[type="range"] {
+  flex: 1 1 auto; min-width: 0; height: 20px !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important;
+  background: transparent !important; border: 0 !important; box-shadow: none !important; accent-color: var(--w-accent);
+}
+#tab-simulator .sim-switch { position: relative; display: inline-flex; width: 38px; height: 22px; flex: 0 0 auto; cursor: pointer; }
+#tab-simulator .sim-switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+#tab-simulator .sim-switch span { position: absolute; inset: 0; border-radius: 999px; background: #d6d3d1; transition: background var(--w-fast) var(--w-swift); }
+#tab-simulator .sim-switch span::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); transition: transform var(--w-fast) var(--w-swift); }
+#tab-simulator .sim-switch input:checked + span { background: var(--w-accent); }
+#tab-simulator .sim-switch input:checked + span::after { transform: translateX(16px); }
+#tab-simulator .sim-switch input:focus-visible + span { outline: 2px solid var(--primary-ring); outline-offset: 2px; }
+#tab-simulator .sim-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+#tab-simulator .sim-actions button { min-height: 32px !important; height: 32px; padding: 0 14px !important; margin: 0 !important; font-size: 12.5px !important; }
+#tab-simulator .sim-dirty-tip { display: none; font-size: 12px; color: #b45309; }
+#tab-simulator .sim-dirty-tip.is-on { display: inline; }
+
+/* 姿态气泡 */
+#tab-simulator .sim-attitude { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 12px; }
+#tab-simulator .sim-attitude-pad { width: 210px; height: 210px; touch-action: none; cursor: grab; user-select: none; }
+#tab-simulator .sim-attitude-pad.is-dragging { cursor: grabbing; }
+#tab-simulator .sim-ring { fill: var(--w-surface); stroke: var(--w-hairline-strong); stroke-width: 1; }
+#tab-simulator .sim-disc { fill: rgba(22, 163, 74, 0.06); stroke: rgba(22, 163, 74, 0.35); stroke-width: 1.2; }
+#tab-simulator .sim-grid { fill: none; stroke: rgba(28, 25, 23, 0.12); stroke-width: 1; stroke-dasharray: 3 3; }
+#tab-simulator .sim-bubble { fill: #16a34a; stroke: #fff; stroke-width: 2; filter: drop-shadow(0 1px 3px rgba(22, 163, 74, 0.45)); }
+#tab-simulator .sim-heading-line { stroke: #2563eb; stroke-width: 2; stroke-linecap: round; opacity: 0.7; }
+#tab-simulator .sim-heading-knob { fill: #2563eb; stroke: #fff; stroke-width: 2; }
+#tab-simulator .sim-attitude-meta { font-size: 12px; color: var(--w-ink-soft); font-variant-numeric: tabular-nums; }
+
+/* 摇杆 */
+#tab-simulator .sim-joystick { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
+#tab-simulator .sim-joy-pad { width: 190px; height: 190px; touch-action: none; cursor: grab; user-select: none; flex: 0 0 auto; }
+#tab-simulator .sim-joy-pad.is-dragging { cursor: grabbing; }
+#tab-simulator .sim-joy-knob { fill: var(--w-accent); stroke: #fff; stroke-width: 3; filter: drop-shadow(0 2px 5px rgba(var(--w-accent-rgb), 0.45)); }
+#tab-simulator .sim-joy-label { font-size: 10px; fill: var(--w-ink-faint); text-anchor: middle; }
+#tab-simulator .sim-joy-side { display: flex; flex-direction: column; gap: 12px; flex: 1 1 160px; min-width: 160px; }
+#tab-simulator .sim-joy-climb { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--w-ink-soft); }
+#tab-simulator .sim-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--w-ink-soft); }
+#tab-simulator .sim-joy-readout { font-size: 12px; color: var(--w-ink-faint); font-variant-numeric: tabular-nums; }
+
+/* 高级 / 日志 / 空状态 */
+#tab-simulator .sim-advanced summary { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--w-ink-soft); list-style: none; }
+#tab-simulator .sim-advanced summary::-webkit-details-marker { display: none; }
+#tab-simulator .sim-advanced[open] summary { margin-bottom: 10px; color: var(--w-ink); }
+#tab-simulator .sim-raw { width: 100%; box-sizing: border-box; min-height: 96px !important; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace !important; font-size: 12.5px !important; }
+#tab-simulator .sim-state { max-height: 360px; overflow: auto; margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--w-surface); border: 1px solid var(--w-hairline); font-size: 11.5px; line-height: 1.5; color: var(--w-ink-soft); }
+#tab-simulator .sim-state:empty { display: none; }
+#tab-simulator .sim-log-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; max-height: 260px; overflow-y: auto; }
+#tab-simulator .sim-log-list li { display: grid; grid-template-columns: 112px 80px 90px minmax(0, 1fr); gap: 4px 10px; align-items: baseline; padding: 6px 2px; border-bottom: 1px solid var(--w-hairline); font-size: 12px; color: var(--w-ink-soft); }
+#tab-simulator .sim-log-list li:last-child { border-bottom: 0; }
+#tab-simulator .sim-log-list time { color: var(--w-ink-faint); font-variant-numeric: tabular-nums; }
+#tab-simulator .sim-log-list b { color: var(--w-ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tab-simulator .sim-log-target { color: var(--w-ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tab-simulator .sim-log-action { overflow-wrap: anywhere; }
+#tab-simulator .sim-log-action i { font-style: normal; color: var(--w-ink-faint); }
+#tab-simulator .sim-log-list li.is-error .sim-log-action { color: #b91c1c; }
+#tab-simulator .sim-log-error { grid-column: 4; color: #b91c1c; overflow-wrap: anywhere; }
+#tab-simulator .sim-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 40px 20px; text-align: center; }
+#tab-simulator .sim-empty-ic { width: 34px; height: 34px; fill: none; stroke: var(--w-ink-faint); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#tab-simulator .sim-empty h3 { margin: 6px 0 0; font-size: 15px; color: var(--w-ink); }
+#tab-simulator .sim-empty p { margin: 0; max-width: 560px; font-size: 12.5px; line-height: 1.6; color: var(--w-ink-soft); white-space: pre-line; }
+
+@media (max-width: 1100px) {
+  #tab-simulator .sim-layout { grid-template-columns: minmax(0, 1fr); }
+  #tab-simulator .sim-receivers { position: static; }
+}
+@media (max-width: 640px) {
+  #tab-simulator .sim-groups { grid-template-columns: minmax(0, 1fr); }
+  #tab-simulator .sim-fields { grid-template-columns: minmax(0, 1fr); }
+  #tab-simulator .sim-log-list li { grid-template-columns: 1fr 1fr; }
+  #tab-simulator .sim-log-error { grid-column: 1 / -1; }
+}
