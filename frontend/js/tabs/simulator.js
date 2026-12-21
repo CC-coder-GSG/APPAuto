@@ -820,9 +820,15 @@ function joystickHtml() {
     </svg>
     <div class="sim-joy-side">
       <div class="sim-joy-readout" id="simJoyReadout" aria-live="polite">松手自动缓停</div>
-      <label class="sim-joy-climb"><span>升降</span><input type="range" min="-1" max="1" step="0.05" value="0" id="simJoyClimb" aria-label="升降"></label>
+      <div class="sim-joy-climb">
+        <span class="sim-joy-climb-head">爬升率 <em>m/s</em><b id="simClimbNow"></b></span>
+        <div class="sim-choice is-segmented sim-climb" id="simClimb" role="radiogroup" aria-label="爬升率">
+          ${CLIMB_STEPS.map((v, i) => `<button type="button" role="radio" aria-checked="${v === 0}" data-sim-climb="${i}">${v === 0 ? '0 保持' : (v > 0 ? '+' : '') + v.toFixed(1)}</button>`).join('')}
+        </div>
+        <small>选定后一直保持（松开摇杆也继续升降），选 0 即保持高度；急停或离开页面会自动归 0。</small>
+      </div>
       <label class="sim-check"><input type="checkbox" id="simJoyOmni">全向模式（东西 / 南北）</label>
-      <p class="sim-kbd-hint">${icon('keyboard')}点一下摇杆后可用 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 或方向键驾驶，<kbd>Q</kbd><kbd>E</kbd> 升降，<kbd>空格</kbd> 急停</p>
+      <p class="sim-kbd-hint">${icon('keyboard')}点一下摇杆后可用 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 或方向键驾驶，<kbd>Q</kbd><kbd>E</kbd> 按住临时升降，<kbd>空格</kbd> 急停</p>
     </div>
   </div>`;
 }
@@ -839,6 +845,7 @@ function updateLive() {
   renderActions();
   renderPresetsActive();
   renderAttitude();
+  renderClimb();
   renderGroupErrors();
   renderUndo();
   const stateEl = $('simStateJson');
@@ -1249,6 +1256,8 @@ async function onClick(e) {
   const goto = t.closest('[data-sim-goto]');
   if (goto) { switchSection(goto.dataset.simGoto); return; }
   if (t.closest('[data-sim-undo]')) { undoLastChange(); return; }
+  const climbStep = t.closest('[data-sim-climb]');
+  if (climbStep) { setClimb(CLIMB_STEPS[Number(climbStep.dataset.simClimb)]); return; }
   if (t.closest('#simRelease')) { release(); return; }
   if (t.closest('#simTakeover')) {
     if (await confirmDialog({ title: '接管接收机', message: '接管后对方的操作会被拦截，确定接管？', okText: '接管' })) claim(true);
@@ -1472,18 +1481,48 @@ function bindAttitude(root) {
 
 // ── 摇杆 ─────────────────────────────────────────────────────────────────────
 
-const JOY = { center: 100, radius: 70, vector: null, climb: 0, timer: null, receiverId: null, keys: new Set(), staticSentAt: 0 };
+// 爬升率档位（爬升率上限的比例）：滑块很难正好停在 0，残余的小数会让高程一直漂，改成精确档位。
+const CLIMB_STEPS = [-1, -0.5, -0.2, 0, 0.2, 0.5, 1];
+// climbSetting：选定的爬升率，一直保持；keyClimb：按住 Q / E 时的临时升降，优先于选定值
+const JOY = { center: 100, radius: 70, vector: null, climbSetting: 0, keyClimb: 0, timer: null, receiverId: null, keys: new Set(), staticSentAt: 0 };
+
+function climbValue() { return JOY.keyClimb || JOY.climbSetting; }
+
+function renderClimb() {
+  const box = $('simClimb');
+  if (!box) return;
+  const motion = getPath(currentReceiver(), 'configuration.motion') || {};
+  const limit = Number(getPath(motion, 'limits.climb_mps')) || 1;
+  box.querySelectorAll('[data-sim-climb]').forEach((button) => {
+    const v = CLIMB_STEPS[Number(button.dataset.simClimb)];
+    const label = v === 0 ? '0 保持' : `${v > 0 ? '+' : '−'}${Math.abs(v * limit).toFixed(1)}`;
+    if (button.textContent !== label) button.textContent = label;
+    button.setAttribute('aria-checked', String(v === JOY.climbSetting));
+  });
+  const now = $('simClimbNow');
+  if (now) {
+    const actual = Number(motion.climb_mps) || 0;
+    const text = `当前 ${actual >= 0 ? '+' : '−'}${Math.abs(actual).toFixed(2)}`;
+    if (now.textContent !== text) now.textContent = text;
+  }
+}
+
+function setClimb(value) {
+  JOY.climbSetting = value;
+  renderClimb();
+  if (driveActive()) startDrive();
+}
 
 function driveFrame() {
   const omni = !!$('simJoyOmni')?.checked;
-  const drive = { climb: Number(JOY.climb.toFixed(2)) };
+  const drive = { climb: Number(climbValue().toFixed(2)) };
   const [forward, lateral] = JOY.vector || [0, 0];
   if (omni) Object.assign(drive, { north: Number(forward.toFixed(3)), east: Number(lateral.toFixed(3)), omni: true });
   else Object.assign(drive, { forward: Number(forward.toFixed(3)), turn: Number(lateral.toFixed(3)) });
   return drive;
 }
 
-function driveActive() { return !!JOY.vector || Math.abs(JOY.climb) > 0.001; }
+function driveActive() { return !!JOY.vector || Math.abs(climbValue()) > 0.001; }
 
 function drawKnob() {
   const knob = $('simJoyKnob');
@@ -1550,17 +1589,18 @@ function returnToStaticWhenStopped(receiverId) {
   staticTimer = setTimeout(check, 600);
 }
 
+// 停止驾驶：选定的爬升率也一并归 0（离开页面 / 切换接收机 / 急停时不能在看不到的地方继续升降）
 function stopDrive(sendNeutral) {
   const wasActive = !!JOY.timer;
   if (JOY.timer) clearInterval(JOY.timer);
   JOY.timer = null;
   JOY.vector = null;
-  JOY.climb = 0;
+  JOY.keyClimb = 0;
+  JOY.climbSetting = 0;
   JOY.keys.clear();
   drawKnob();
+  renderClimb();
   $('simJoyPad')?.classList.remove('is-driving');
-  const climb = $('simJoyClimb');
-  if (climb) climb.value = '0';
   const readout = $('simJoyReadout');
   if (readout) readout.textContent = '松手自动缓停';
   if (sendNeutral && wasActive && JOY.receiverId) {
@@ -1590,7 +1630,7 @@ function keyVector() {
   const lateral = (k.has('r') ? 1 : 0) - (k.has('l') ? 1 : 0);
   const n = Math.hypot(forward, lateral) || 1;
   JOY.vector = forward || lateral ? [forward / n, lateral / n] : null;
-  JOY.climb = (k.has('up') ? 1 : 0) - (k.has('down') ? 1 : 0);
+  JOY.keyClimb = (k.has('up') ? 1 : 0) - (k.has('down') ? 1 : 0);
   drawKnob();
 }
 
@@ -1641,12 +1681,14 @@ function bindJoystick(root) {
     keyVector();
     if (!driveActive()) stopDrive(true);
   });
-  pad.addEventListener('blur', () => { if (JOY.keys.size) stopDrive(true); });
-  const climb = root.querySelector('#simJoyClimb');
-  climb?.addEventListener('input', () => { JOY.climb = Number(climb.value) || 0; if (driveActive()) startDrive(); });
-  const climbEnd = () => { JOY.climb = 0; climb.value = '0'; if (!driveActive()) stopDrive(true); };
-  climb?.addEventListener('pointerup', climbEnd);
-  climb?.addEventListener('change', climbEnd);
+  pad.addEventListener('blur', () => {
+    // 失焦时松开所有按键；选定的爬升率保持
+    if (!JOY.keys.size) return;
+    JOY.keys.clear();
+    keyVector();
+    if (!driveActive()) stopDrive(true);
+  });
+  renderClimb();
 }
 
 // 切走页签 / 关页面时把油门回中，避免坐标继续跑
