@@ -5,7 +5,7 @@ import { escapeHtml } from '../utils.js';
 //   分享码 → 文件：<button data-sc-pick="#文件输入框">，取到的文件放进该输入框并触发 change，
 //                  各处原有的类型 / 大小校验与上传流程不变。
 // 按钮由 shareButton() / pickButton() 生成，点击在 document 捕获阶段统一处理，所以重渲染后不用重新绑定，
-// 放在链接、可点击卡片里也不会误触发外层动作。普通脚本用 window.OmniQAShareCode。
+// 放在链接、可点击卡片里也不会误触发外层动作。一行只有一个文件时用 shareButton()，文件并排时用 shareGroup()。普通脚本用 window.OmniQAShareCode。
 
 const API = '/api/share-code/shares';
 const QR_LIB = '/static/vendor/qrcode.js?v=2.0.4';
@@ -41,7 +41,12 @@ function fmtTime(iso) {
 }
 
 export function shareButton(url, name = '', { label = '分享码', className = '' } = {}) {
-  return `<button type="button" class="sc-btn ${className}" data-sc-share="${escapeHtml(url)}" data-sc-name="${escapeHtml(name)}" title="生成分享码，手机测量大师「码上来」直接导入" aria-label="为 ${escapeHtml(name || '该文件')} 生成分享码">${ICON}${label ? `<span>${escapeHtml(label)}</span>` : ''}</button>`;
+  return `<button type="button" class="sc-btn ${className}" data-sc-share="${escapeHtml(url)}" data-sc-name="${escapeHtml(name)}" title="为「${escapeHtml(name || '该文件')}」生成分享码，手机测量大师「码上来」直接导入" aria-label="为 ${escapeHtml(name || '该文件')} 生成分享码">${ICON}${label ? `<span>${escapeHtml(label)}</span>` : ''}</button>`;
+}
+
+// 多个文件并排时用：文件入口（一个元素）和它的分享按钮合成一个带共同边框的整体，避免看错归属
+export function shareGroup(fileHtml, url, name = '', options) {
+  return `<span class="sc-group">${fileHtml}${shareButton(url, name, options)}</span>`;
 }
 
 export function pickButton(selector, { label = '用分享码获取', className = '' } = {}) {
@@ -338,5 +343,5 @@ if (!window.OmniQAShareCode) {
     if (btn.dataset.scShare) shareFile(btn.dataset.scShare, btn.dataset.scName || '');
     else pickFile(btn.dataset.scPick);
   }, true);
-  window.OmniQAShareCode = { shareButton, pickButton, shareFile, pickFile, parseCode, matchesAccept, checkName };
+  window.OmniQAShareCode = { shareButton, shareGroup, pickButton, shareFile, pickFile, parseCode, matchesAccept, checkName };
 }

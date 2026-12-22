@@ -14,9 +14,10 @@ const root = path.resolve(__dirname, '..', 'frontend');
     await page.route('http://omniqa.test/**', async (route) => {
       const url = new URL(route.request().url());
       if (url.pathname === '/') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<input id="f" type="file" accept=".dwg,.dxf" multiple>
-        <a href="#" id="outer"><span id="share"></span></a><span id="pick"></span>
+        <a href="#" id="outer"><span id="share"></span></a><span id="pick"></span><div id="group"></div>
         <script type="module">import '/static/js/api.js'; import '/static/js/components/share-code.js';
           share.innerHTML = OmniQAShareCode.shareButton('/file/1', '图纸.dwg'); pick.innerHTML = OmniQAShareCode.pickButton('#f');
+          group.innerHTML = ['a.dwg', 'b.dwg'].map((n) => OmniQAShareCode.shareGroup('<a href="#">' + n + '</a>', '/file/' + n, n, { label: '' })).join('');
           window.outerClicks = 0; outer.onclick = () => { outerClicks++; }; window.changes = 0; f.onchange = () => { changes++; }; window.ready = true;</script>` });
       if (url.pathname.startsWith('/static/')) return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(root, url.pathname.slice(8)), 'utf8') });
       if (url.pathname === '/file/1') return route.fulfill({ body: 'dwg' });
@@ -27,6 +28,10 @@ const root = path.resolve(__dirname, '..', 'frontend');
     });
     await page.goto('http://omniqa.test/');
     await page.waitForFunction(() => window.ready);
+
+    // 文件并排时，每个文件和自己的分享按钮成一组，按钮说明里带文件名
+    assert.deepEqual(await page.$$eval('#group .sc-group', (els) => els.map((el) => [el.children.length, el.firstElementChild.textContent, el.lastElementChild.dataset.scName, el.lastElementChild.title.includes(el.firstElementChild.textContent)])),
+      [[2, 'a.dwg', 'a.dwg', true], [2, 'b.dwg', 'b.dwg', true]]);
 
     // 生成：外层链接不触发；有效期内复用同一个码
     await page.click('[data-sc-share]');

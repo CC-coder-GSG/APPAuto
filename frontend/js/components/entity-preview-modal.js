@@ -217,14 +217,13 @@ function _wireProxyDownloads(containerEl) {
     const url = a.getAttribute('href');
     const filename = a.getAttribute('data-filename') || _filenameFromUrl(url);
     const share = _shareBtn(url, a.getAttribute('data-filename') || '');
-    if (share && a.classList.contains('epv-file')) {
-      const item = document.createElement('span');
-      item.className = 'epv-file-item';
-      a.replaceWith(item);
-      item.append(a);
-      item.insertAdjacentHTML('beforeend', share);
-    } else if (share) {
-      a.insertAdjacentHTML('afterend', share);
+    if (!a.title) a.title = `下载：${a.getAttribute('data-filename') || a.textContent.trim() || filename}`;
+    if (share) { // 与 shareGroup() 同结构；链接来自富文本，移动原节点而不是重拼 HTML
+      const group = document.createElement('span');
+      group.className = 'sc-group';
+      a.replaceWith(group);
+      group.append(a);
+      group.insertAdjacentHTML('beforeend', share);
     }
     a.addEventListener('click', async (e) => {
       e.preventDefault();
@@ -449,8 +448,8 @@ function _renderStory(data) {
 const _BUG_TONE = { active: 'bad', resolved: 'info', closed: 'muted' };
 
 // 码上分享按钮；组件未加载（独立测试页）时不显示
-function _shareBtn(url, name) {
-  return String(url || '').startsWith('/zentao/files/') ? window.OmniQAShareCode?.shareButton(url, name || '') || '' : '';
+function _shareBtn(url, name, options) {
+  return String(url || '').startsWith('/zentao/files/') ? window.OmniQAShareCode?.shareButton(url, name || '', options) || '' : '';
 }
 
 // 禅道附件标题可能不带后缀，补上才能被手机按类型识别
@@ -467,8 +466,7 @@ function _renderFiles(files) {
   const gallery = images.length ? `<div class="epv-gallery">${images.map((f) => `
       <figure class="epv-thumb">
         <img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.title || '图片附件')}" data-caption="${escapeHtml(f.title || '')}" loading="lazy">
-        <figcaption title="${escapeHtml(f.title || '')}">${escapeHtml(f.title || '图片附件')}</figcaption>
-        ${_shareBtn(f.url, _fileName(f))}
+        <figcaption><span title="${escapeHtml(f.title || '')}">${escapeHtml(f.title || '图片附件')}</span>${_shareBtn(f.url, _fileName(f), { label: '' })}</figcaption>
       </figure>`).join('')}</div>` : '';
   const fileLinks = others.length ? `<div class="epv-files">${others.map((f) => `
       <a class="epv-file" href="${escapeHtml(f.url)}" data-filename="${escapeHtml(_fileName(f))}" target="_blank" rel="noopener noreferrer">${_ICON.file}<span>${escapeHtml(f.title || f.url)}</span></a>`).join('')}</div>` : '';

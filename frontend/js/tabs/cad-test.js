@@ -256,6 +256,7 @@ function renderMatrix() {
 
 // 码上分享：图标按钮，跟在 CAD 文件 / 文件夹的下载入口后面
 const shareCad = (url, name) => window.OmniQAShareCode?.shareButton(url, name, { label: '' }) || '';
+const groupCad = (fileHtml, url, name) => window.OmniQAShareCode?.shareGroup(fileHtml, url, name, { label: '' }) || fileHtml;
 const pickCad = (selector) => window.OmniQAShareCode?.pickButton(selector) || '';
 
 function renderCard(item, versionId) {
@@ -271,7 +272,7 @@ function renderCard(item, versionId) {
     .join('');
   const shared = [
     ...(item.cad_folders || []).map((fd) => `<button type="button" class="cad-file" onclick="window.OmniQACadTab._viewFolder(${fd.id},${item.id},${versionId})" title="查看文件夹：${esc(fd.name)}（${fd.file_count} 个文件）">📁 ${esc(short(fd.name, 14))}<small>${fd.file_count}</small></button>`),
-    ...(item.cad_files || []).map((f) => `<button type="button" class="cad-file" onclick="window.OmniQACadTab._dlcad(${f.id})" title="下载：${esc(f.original_name)}">${ic('i-download')}${esc(short(f.original_name, 18))}</button>${shareCad(`/api/cad/cad-files/${f.id}/download`, f.original_name)}`),
+    ...(item.cad_files || []).map((f) => groupCad(`<button type="button" class="cad-file" onclick="window.OmniQACadTab._dlcad(${f.id})" title="下载：${esc(f.original_name)}">${ic('i-download')}${esc(short(f.original_name, 18))}</button>`, `/api/cad/cad-files/${f.id}/download`, f.original_name)),
   ].join('');
   const bugChip = item.zentao_bug_id
     ? `<span class="cad-bug-row"><span class="cad-bug">Bug ${item.zentao_bug_id}</span>
