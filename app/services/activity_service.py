@@ -58,6 +58,7 @@ ACTION_META: dict[str, dict[str, Any]] = {
     "user.delete": {"module": "admin", "action_text": "删除用户", "level": "critical", "important": True},
     "user.update_role": {"module": "admin", "action_text": "修改用户角色", "level": "important", "important": True},
     "user.update_team_status": {"module": "admin", "action_text": "修改成员归属", "level": "important", "important": True},
+    "software.delete": {"module": "admin", "action_text": "删除软件", "level": "critical", "important": True},
     "task_board.create": {"module": "task_board", "action_text": "创建任务", "level": "important", "important": True},
     "task_board.update": {"module": "task_board", "action_text": "更新任务", "level": "info", "important": False},
     "task_board.assign": {"module": "task_board", "action_text": "指派任务", "level": "important", "important": True},

@@ -4038,6 +4038,19 @@ html.epv-locked.epv-gutter { scrollbar-gutter: stable; }
 #tab-data .dm-user-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 #tab-data .dm-user-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
 
+/* 已有软件列表（名称 / 标签 / 操作沿用用户行的样式） */
+#tab-data .dm-software {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--w-hairline);
+}
+#tab-data .dm-software:first-child { border-top: none; padding-top: 0; }
+#tab-data .dm-software:last-child { padding-bottom: 0; }
+#tab-data .dm-software-lock { font-size: 12px; color: var(--w-ink-faint); white-space: nowrap; }
+
 /* 通用小按钮（复用 tw-btn 配色，尺寸在这里定） */
 #tab-data button.tw-btn {
   display: inline-flex !important;

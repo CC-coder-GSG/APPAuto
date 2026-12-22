@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db
 from app.models import SoftwareProduct, User
 from app.services.permission_service import ensure_admin
+from app.services.software_service import SoftwareService
 from app.services.zentao_version_sync_service import ZentaoVersionSyncService
 
 router = APIRouter()
@@ -43,6 +44,19 @@ def _serialize(item: SoftwareProduct) -> dict:
 def list_softwares(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
     rows = db.query(SoftwareProduct).order_by(SoftwareProduct.created_at.asc()).all()
     return [_serialize(r) for r in rows]
+
+
+@router.get("/softwares/usage")
+def list_software_usage(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """每个软件名下的版本数与业务数据，数据管理台据此判断能否删除。"""
+    ensure_admin(current_user)
+    return SoftwareService(db).list_usage()
+
+
+@router.delete("/softwares/{software_id}")
+def delete_software(software_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    ensure_admin(current_user)
+    return SoftwareService(db).delete(software_id, current_user)
 
 
 @router.post("/softwares", status_code=201)

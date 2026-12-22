@@ -260,6 +260,7 @@ export async function confirmImport() {
 export async function loadDataOverview() {
   state.dataOverviewCache = await (await api('/admin/data-overview')).json();
   window.dataOverviewCache = state.dataOverviewCache;
+  if (String(window.currentUser?.role || '') === 'admin') loadSoftwareList();
   if (!state.requirementLinkLogsLoaded) {
     state.requirementLinkLogsCache = [];
   }
@@ -540,6 +541,82 @@ export async function createSoftware() {
   } catch (err) {
     window.showMessage && window.showMessage(err.message || '创建软件失败', 'error');
   }
+}
+
+// ── 已有软件：列出版本数与占用情况，无业务数据的可删除 ──
+let dmSoftwares = [];
+let dmSoftwareSeq = 0;
+let dmLastDeletedSoftware = 0;  // 实时事件可能比删除请求先回来，靠它区分是不是本页删的
+
+export async function loadSoftwareList() {
+  const box = document.getElementById('dataSoftwares');
+  if (!box) return;
+  const seq = ++dmSoftwareSeq;
+  try {
+    const rows = await (await api('/softwares/usage')).json();
+    if (seq !== dmSoftwareSeq) return;  // 已有更新的一次请求
+    dmSoftwares = rows;
+    renderSoftwareList();
+  } catch (err) {
+    if (seq === dmSoftwareSeq) box.innerHTML = `<div class="dm-empty">软件列表加载失败：${escapeHtmlData(err.message || '未知错误')}</div>`;
+  }
+}
+
+const softwareVersionText = (s) => (s.major_count || s.minor_count ? `大版本 ${s.major_count} · 子版本 ${s.minor_count}` : '无版本');
+
+function renderSoftwareList() {
+  const box = document.getElementById('dataSoftwares');
+  if (!box) return;
+  const currentId = Number(window.currentSoftwareId || 0);
+  const last = dmSoftwares.length <= 1;
+  box.innerHTML = dmSoftwares.map((s) => {
+    const usage = s.blockers.map((b) => `${b.label} ${b.count}`);
+    const created = String(s.created_at || '').slice(0, 16).replace('T', ' ');
+    return `<div class="dm-software" data-software-id="${s.id}">
+      <div class="dm-user-main">
+        <div class="dm-user-name"><b title="${escapeHtmlData(s.name)}">${escapeHtmlData(s.name)}</b><span>创建于 ${escapeHtmlData(created)}</span></div>
+        <div class="dm-user-tags">
+          ${Number(s.id) === currentId ? dmChip('当前软件', 'ok') : ''}
+          ${dmChip(softwareVersionText(s), 'muted')}
+          ${usage.length
+            ? dmChip(escapeHtmlData(usage.slice(0, 2).join(' · ') + (usage.length > 2 ? ` 等 ${usage.length} 类` : '')), 'muted', escapeHtmlData(usage.join('、')))
+            : dmChip('无业务数据', 'warn')}
+        </div>
+      </div>
+      <div class="dm-user-actions">${s.deletable && !last
+        ? dmBtn('删除', `deleteSoftware(${s.id})`, { kind: 'danger', icon: 'trash', title: '删除该软件' })
+        : `<span class="dm-software-lock">${s.deletable ? '至少保留一个' : '有数据，不可删除'}</span>`}</div>
+    </div>`;
+  }).join('') || '<div class="dm-empty">暂无软件</div>';
+}
+
+export async function deleteSoftware(id) {
+  const target = dmSoftwares.find((s) => Number(s.id) === Number(id));
+  if (!target) return;
+  const ok = await confirmDialog({
+    danger: true,
+    title: '删除软件',
+    sub: target.name,
+    message: target.major_count + target.minor_count
+      ? `将删除「${target.name}」及其名下的 ${target.major_count} 个大版本、${target.minor_count} 个子版本（均无业务数据），无法恢复。`
+      : `将删除「${target.name}」。它没有版本和业务数据，删除后无法恢复。`,
+    okText: '删除软件',
+  });
+  if (!ok) return;
+  dmLastDeletedSoftware = Number(id);
+  try {
+    await api(`/softwares/${id}`, { method: 'DELETE' });
+    window.showMessage && window.showMessage(`软件「${target.name}」已删除`, 'success');
+  } catch (err) {
+    window.showMessage && window.showMessage(err.message || '删除软件失败', 'error');
+  }
+  // 失败也刷新：可能是别人刚往里加了数据，或已被别人删掉
+  try {
+    await window.refreshSoftwaresLive?.();
+  } catch (err) {
+    window.showMessage && window.showMessage(err.message || '刷新软件列表失败', 'error');
+  }
+  await loadSoftwareList();
 }
 
 export async function loadCreateSoftwareZtProjects() {
@@ -1347,6 +1424,9 @@ window.OmniQADataTab = {
   syncZtVersions,
   loadCreateSoftwareZtProjects,
   createSoftwareFromZentao,
+  loadSoftwareList,
+  deleteSoftware,
+  lastDeletedSoftwareId: () => dmLastDeletedSoftware,
   runZentaoRecentSync,
   runZentaoNightlyFullSync,
   openRequirementStoryBindingModal,
@@ -1367,6 +1447,7 @@ window.loadZtProjects = loadZtProjects;
 window.syncZtVersions = syncZtVersions;
 window.loadCreateSoftwareZtProjects = loadCreateSoftwareZtProjects;
 window.createSoftwareFromZentao = createSoftwareFromZentao;
+window.deleteSoftware = deleteSoftware;
 window.runZentaoRecentSync = runZentaoRecentSync;
 window.runZentaoNightlyFullSync = runZentaoNightlyFullSync;
 window.openRequirementStoryBindingModal = openRequirementStoryBindingModal;
