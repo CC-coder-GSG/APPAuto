@@ -122,7 +122,7 @@ async function renderProject() {
   }
   $('automationCases').innerHTML = `<p>脚本版本：<code>${esc(project.catalog_revision || '尚未同步')}</code> · 禅道回写：${project.writeback_enabled ? '已启用' : '未启用'}
     <button id="automationWriteback" class="secondary">${project.writeback_enabled ? '停用' : '启用'}回写</button>
-    <label style="margin-left:8px">导入脚本目录 <input id="automationCatalogFile" type="file" accept=".json,application/json"></label></p>
+    <label style="margin-left:8px">导入脚本目录 <input id="automationCatalogFile" type="file" accept=".json,application/json"></label> ${window.OmniQAShareCode?.pickButton('#automationCatalogFile') || ''}</p>
     <div style="max-height:280px;overflow:auto"><table class="table"><thead><tr><th>选择</th><th>禅道用例</th><th>自动化测试</th><th>脚本</th></tr></thead><tbody>
       ${project.cases.map(x => `<tr><td><input type="checkbox" name="automationCase" value="${x.case_id || ''}" ${x.case_id ? '' : 'disabled'}></td><td>${x.case_id ? safeLink(`${project.zentao_base_url}/testcase-view-${x.case_id}.html`, '#' + x.case_id) : '未关联'}</td><td>${esc(x.name)}</td><td>${esc(x.path)}</td></tr>`).join('') || '<tr><td colspan="4">尚未同步脚本目录</td></tr>'}
     </tbody></table></div>`;

@@ -216,6 +216,16 @@ function _wireProxyDownloads(containerEl) {
     a.dataset.proxyWired = '1';
     const url = a.getAttribute('href');
     const filename = a.getAttribute('data-filename') || _filenameFromUrl(url);
+    const share = _shareBtn(url, a.getAttribute('data-filename') || '');
+    if (share && a.classList.contains('epv-file')) {
+      const item = document.createElement('span');
+      item.className = 'epv-file-item';
+      a.replaceWith(item);
+      item.append(a);
+      item.insertAdjacentHTML('beforeend', share);
+    } else if (share) {
+      a.insertAdjacentHTML('afterend', share);
+    }
     a.addEventListener('click', async (e) => {
       e.preventDefault();
       a.classList.add('is-busy');
@@ -430,6 +440,7 @@ function _renderStory(data) {
     ])}
     ${section('需求描述', _ICON.doc, rich(data.spec, '该需求暂无描述'))}
     ${section('验收标准', _ICON.check, rich(data.verify, '该需求暂无验收标准'), { tone: 'ok' })}
+    ${_renderFiles(data.files)}
   `;
   _afterRender(body);
 }
@@ -437,7 +448,18 @@ function _renderStory(data) {
 // ─── Bug renderer ───────────────────────────────────────────────────────────
 const _BUG_TONE = { active: 'bad', resolved: 'info', closed: 'muted' };
 
-function _renderBugFiles(files) {
+// 码上分享按钮；组件未加载（独立测试页）时不显示
+function _shareBtn(url, name) {
+  return String(url || '').startsWith('/zentao/files/') ? window.OmniQAShareCode?.shareButton(url, name || '') || '' : '';
+}
+
+// 禅道附件标题可能不带后缀，补上才能被手机按类型识别
+function _fileName(f) {
+  const title = String(f.title || '');
+  return title && f.extension && !title.toLowerCase().endsWith(`.${f.extension}`) ? `${title}.${f.extension}` : title;
+}
+
+function _renderFiles(files) {
   const list = Array.isArray(files) ? files.filter((f) => f && f.url) : [];
   if (!list.length) return '';
   const images = list.filter((f) => f.is_image);
@@ -446,9 +468,10 @@ function _renderBugFiles(files) {
       <figure class="epv-thumb">
         <img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.title || '图片附件')}" data-caption="${escapeHtml(f.title || '')}" loading="lazy">
         <figcaption title="${escapeHtml(f.title || '')}">${escapeHtml(f.title || '图片附件')}</figcaption>
+        ${_shareBtn(f.url, _fileName(f))}
       </figure>`).join('')}</div>` : '';
   const fileLinks = others.length ? `<div class="epv-files">${others.map((f) => `
-      <a class="epv-file" href="${escapeHtml(f.url)}" data-filename="${escapeHtml(f.title || '')}" target="_blank" rel="noopener noreferrer">${_ICON.file}<span>${escapeHtml(f.title || f.url)}</span></a>`).join('')}</div>` : '';
+      <a class="epv-file" href="${escapeHtml(f.url)}" data-filename="${escapeHtml(_fileName(f))}" target="_blank" rel="noopener noreferrer">${_ICON.file}<span>${escapeHtml(f.title || f.url)}</span></a>`).join('')}</div>` : '';
   return section('附件', _ICON.clip, gallery + fileLinks, { count: list.length });
 }
 
@@ -486,7 +509,7 @@ function _renderBug(data) {
       ['关键词', data.keywords],
     ])}
     ${section('复现步骤', _ICON.bug, rich(data.steps, '无步骤描述'), { tone: 'bad' })}
-    ${_renderBugFiles(data.files)}
+    ${_renderFiles(data.files)}
     ${timeline}
   `;
   _afterRender(body);
@@ -668,7 +691,7 @@ document.addEventListener('pointerout', (e) => {
 // ─── Task story change ──────────────────────────────────────────────────────
 function _storyChangeContent(story) {
   if (!story) return '<p class="epv-empty">旧版需求内容暂不可用</p>';
-  const files = (story.files || []).map((file) => `<a class="epv-file" href="${escapeHtml(file.url)}" data-filename="${escapeHtml(file.title)}" target="_blank" rel="noopener noreferrer">${_ICON.file}<span>${escapeHtml(file.title)}</span></a>`).join('');
+  const files = (story.files || []).map((file) => `<a class="epv-file" href="${escapeHtml(file.url)}" data-filename="${escapeHtml(_fileName(file))}" target="_blank" rel="noopener noreferrer">${_ICON.file}<span>${escapeHtml(file.title)}</span></a>`).join('');
   return `<h4>需求描述</h4><div class="entity-preview-rich epv-rich">${_sanitize(story.spec) || '<span class="epv-empty">暂无需求描述</span>'}</div>
     <h4>验收标准</h4><div class="entity-preview-rich epv-rich">${_sanitize(story.verify) || '<span class="epv-empty">暂无验收标准</span>'}</div>${files ? `<h4>附件</h4><div class="epv-files">${files}</div>` : ''}`;
 }

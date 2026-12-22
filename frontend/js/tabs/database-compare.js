@@ -35,6 +35,7 @@ function uploadPanel(side) {
     <div id="${prefix}Dropzone" class="dc-dropzone" role="group" aria-label="${old?'旧版本':'新版本'}数据库拖放区域">
       <span class="dc-drop-icon">${uploadIcon}</span><div class="dc-drop-copy"><strong>将数据库快照拖到这里</strong><span>.db / .sqlite / .sqlite3</span></div>
       <button id="${prefix}Choose" type="button" class="secondary dc-file-choose dc-file-control" aria-controls="${prefix}Files">选择文件<span aria-hidden="true"> ↗</span></button>
+      ${window.OmniQAShareCode?.pickButton(`#${prefix}Files`, { className: 'dc-file-control' }) || ''}
     </div>
     <div id="${prefix}FileSummary" class="dc-file-summary">选择停止写入后导出的完整快照</div>
   </div>`;

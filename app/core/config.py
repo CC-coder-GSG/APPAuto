@@ -118,6 +118,19 @@ class Settings(BaseSettings):
     # 代理多久没同步视为离线（秒）。
     simulator_agent_offline_seconds: int = Field(default_factory=lambda: int(os.getenv('APP_SIMULATOR_AGENT_OFFLINE_SECONDS', os.getenv('SIMULATOR_AGENT_OFFLINE_SECONDS', '15'))))
 
+    # ── 码上分享（附件 ↔ 分享码，手机测量大师「码上来」直接导入）─────────────────
+    # 应用级密钥，与测量大师 App 使用的司南云 appid / appsecret 相同；任一留空则不能生成分享码，
+    # 但凭分享码取文件不需要密钥，仍然可用。
+    share_code_app_id: str = Field(default_factory=lambda: os.getenv('APP_SHARE_CODE_APP_ID', '').strip())
+    share_code_app_secret: str = Field(default_factory=lambda: os.getenv('APP_SHARE_CODE_APP_SECRET', '').strip())
+    share_code_base_url: str = 'https://cloud.sinognss.com'
+    share_code_pc_url: str = 'https://f.cloud.sinognss.com'
+    share_code_bucket: str = 'com.sinognss.sm.free'
+    # 分享码有效期（分钟），App 内为 60；到期后云端文件由本系统清理。
+    share_code_expire_minutes: int = Field(default=60, ge=1, le=10080)
+    # 单文件上限（MB），App 端上限为 204.8 MB。
+    share_code_max_mb: int = Field(default=200, ge=1, le=204)
+
     # ── 企业微信 AI 机器人 / 第三方只读+轻量写 API ─────────────────────────────
     # 对外开放的机器人 API 用固定密钥头 X-Bot-Api-Key 鉴权（仿照 device_sync_api_key）。
     # 留空则 /api/bot/* 全部返回 503，相当于功能关闭，避免误开放到公网。

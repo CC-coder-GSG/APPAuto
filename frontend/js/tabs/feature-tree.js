@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { confirmDialog, promptDialog, formDialog } from '../components/dialog.js?v=20261130-bv-1';
 import { openDrawer, getDrawer } from '../components/side-drawer.js?v=20261130-bv-5';
-import { openBugCreateModal } from '../components/bug-create-modal.js?v=20261130-bv-1';
+import { openBugCreateModal } from '../components/bug-create-modal.js?v=20261222-sc-1';
 
 /**
  * 软件功能树状图谱（Feature Tree）

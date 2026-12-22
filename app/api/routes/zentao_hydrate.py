@@ -57,6 +57,7 @@ from app.services.zentao_normalizer import (
     normalize_story,
     normalize_story_detail,
     normalize_testcase_detail,
+    story_files,
     story_label_gaps,
     story_plan_label,
 )
@@ -337,6 +338,7 @@ def get_story_detail(
     detail = normalize_story_detail(raw, base_url=base_url, page=page, plan_titles=plan_titles)
     detail["spec"] = _rewrite_file_urls(detail.get("spec"))
     detail["verify"] = _rewrite_file_urls(detail.get("verify"))
+    detail["files"] = story_files(raw, page)
     return detail
 
 

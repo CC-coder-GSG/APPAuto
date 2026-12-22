@@ -159,7 +159,8 @@ function build() {
           <div id="s5CreateBugSteps" class="zb-editor"></div>
         </div>
         <div class="zb-field" data-field="files">
-          <div class="zb-label"><span>附件</span><small id="zbFileHint">拖拽或点击添加，单个不超过 100MB</small></div>
+          <div class="zb-label"><span>附件</span><small id="zbFileHint">拖拽或点击添加，单个不超过 100MB</small>
+            <span class="zb-label-tools">${window.OmniQAShareCode?.pickButton('#zbFileInput') || ''}</span></div>
           <div class="zb-drop" id="zbDrop" tabindex="0" role="button" aria-label="添加附件">
             <svg class="ui-ic" aria-hidden="true"><use href="#i-upload"/></svg>
             <span>拖拽文件到这里，或 <u>点击选择</u>（日志、录屏、配置文件等）</span>

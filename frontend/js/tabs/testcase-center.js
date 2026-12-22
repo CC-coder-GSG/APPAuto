@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { escapeHtml, renderCaseLink } from '../utils.js';
-import { loadAutomationPanel } from '../components/automation-panel.js?v=20261130-bv-1';
+import { loadAutomationPanel } from '../components/automation-panel.js?v=20261222-sc-1';
 
 const testcaseCenterState = {
   view: null,

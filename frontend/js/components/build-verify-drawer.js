@@ -9,7 +9,7 @@ import { api } from '../api.js';
 import { escapeHtml } from '../utils.js';
 import { openDrawer, getDrawer } from './side-drawer.js?v=20261130-bv-5';
 import { formDialog, confirmDialog } from './dialog.js?v=20261130-bv-1';
-import { openBugCreateModal } from './bug-create-modal.js?v=20261130-bv-1';
+import { openBugCreateModal } from './bug-create-modal.js?v=20261222-sc-1';
 
 const KEY = 'build-verify';
 const KINDS = [

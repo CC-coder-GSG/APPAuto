@@ -735,6 +735,7 @@ export function openImport() {
       </div>
       <div class="sd-field"><span class="sd-label">采集文件<em>*</em></span>
         <label class="sd-drop" id="bglImportDrop"><input type="file" name="files" accept=".json,.csv" multiple hidden>${ic('upload', 'sd-drop-ic')}<span><b>点击选择文件</b>，或拖到这里</span></label>
+        ${window.OmniQAShareCode?.pickButton('#bglImportDrop input[type=file]') || ''}
         <div class="bgl-files" id="bglImportFiles"></div>
       </div>
       <div id="bglImportPreview" class="bgl-import-preview"></div>

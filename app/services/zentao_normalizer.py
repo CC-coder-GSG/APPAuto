@@ -465,6 +465,28 @@ def story_label_gaps(story: dict) -> tuple[bool, list[int]]:
     return module_gap, plan_ids
 
 
+def story_files(raw: dict | None, page: dict | None = None) -> list[dict]:
+    """需求附件（走本系统的 /zentao/files 代理）。详情接口没带附件时取需求页面 JSON 里的。"""
+    for source in (raw, page):
+        if not isinstance(source, dict):
+            continue
+        story = source.get("story") if isinstance(source.get("story"), dict) else {}
+        files = story.get("files") or source.get("files") or []
+        if isinstance(files, dict):
+            files = list(files.values())
+        rows = []
+        for f in files if isinstance(files, list) else []:
+            if not isinstance(f, dict) or not str(f.get("id") or "").isdigit():
+                continue
+            title = str(f.get("title") or f.get("name") or "附件")
+            extension = str(f.get("extension") or "").strip().lower()
+            rows.append({"id": f.get("id"), "title": title, "url": f"/zentao/files/{int(f['id'])}",
+                         "extension": extension, "is_image": _is_image_file(title, extension=extension)})
+        if rows:
+            return rows
+    return []
+
+
 def normalize_story_detail(raw: dict, base_url: str = "", *, page: dict | None = None,
                            plan_titles: dict[int, str] | None = None) -> dict:
     """Normalize a full Zentao story payload for preview dialogs.

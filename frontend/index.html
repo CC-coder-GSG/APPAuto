@@ -5,13 +5,13 @@
   <title>测量软件测试平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
-  <link rel="stylesheet" href="/static/css/weave.css?v=20261222-sw-1">
+  <link rel="stylesheet" href="/static/css/weave.css?v=20261222-sc-1">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261222-sw-1"></script>
+  <script type="module" src="/static/js/app.js?v=20261222-sc-1"></script>
   <script src="/static/js/weave-motion.js?v=20261127-rpt-1" defer></script>
   <script src="/static/js/shell.js?v=20261203-dep-1" defer></script>
   <script>
@@ -478,6 +478,7 @@
             <b>点击选择或把文件拖到这里</b>
             <span>可一次选择多个；单个最大 100 MB。PPT / PPTX、PDF、Markdown 支持在线预览，所有文件均可下载</span>
           </label>
+          <button type="button" class="sc-btn sc-btn--pick" data-sc-pick="#learningContentFiles" title="输入手机「码上分享」给出的分享码，直接取回文件"><svg class="sc-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM21 14v.01M17.5 21H14v-.5M21 17.5V21"/></svg><span>用分享码获取</span></button>
           <div id="learningContentUploadStatus" class="muted"></div>
           <div id="learningContentExistingFiles" class="learning-file-list"></div>
         </div>
@@ -1794,6 +1795,7 @@
                 <button id="createReqBtn" type="button" onclick="createReq()">单条创建</button>
                 <button type="button" class="secondary" onclick="document.getElementById('importReqFile').click()">批量导入（Excel / CSV）</button>
                 <input type="file" id="importReqFile" accept=".xlsx, .xls, .csv" class="hidden" onchange="handleReqFileSelect(event)">
+                <button type="button" class="sc-btn sc-btn--pick" data-sc-pick="#importReqFile" title="输入手机「码上分享」给出的分享码，直接取回文件"><svg class="sc-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM21 14v.01M17.5 21H14v-.5M21 17.5V21"/></svg><span>用分享码获取</span></button>
               </div>
             </div>
             <div id="importPreviewArea" class="hidden dm-import">
@@ -2217,7 +2219,7 @@
 
 </div>
 
-<script src="/static/learning.js?v=20261130-bv-1"></script>
+<script src="/static/learning.js?v=20261222-sc-1"></script>
 <script>
 // 企业微信清单链接（#build-verify=<id>）：页面一加载就暂存到本标签页，之后无论从哪条路径跳登录页（未登录 / 登录过期的 401 / SSE 401），登录回来都能接着打开；build-verify-drawer.js 打开后清除
 if(/^#build-verify=\d+$/.test(location.hash)) sessionStorage.setItem('omniqa.pendingHash', location.hash);
@@ -3249,7 +3251,7 @@ async function pushTest(){return window.OmniQAMineTab.pushTest()}
 async function ensureFeedbackTab(){
   if(window.OmniQAFeedbackTab) return window.OmniQAFeedbackTab;
   try{
-    await import('/static/js/tabs/feedback.js?v=20261203-dep-1');
+    await import('/static/js/tabs/feedback.js?v=20261222-sc-1');
   }catch(_e){}
   if(!window.OmniQAFeedbackTab){
     showMessage('反馈模块未加载，请按 Ctrl+F5 强制刷新页面后重试', 'error');

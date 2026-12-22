@@ -254,6 +254,10 @@ function renderMatrix() {
     <p class="cad-hint">点单元格可直接填写该版本的记录；表头数字为该版本的正常 / 异常条目数。</p>`;
 }
 
+// 码上分享：图标按钮，跟在 CAD 文件 / 文件夹的下载入口后面
+const shareCad = (url, name) => window.OmniQAShareCode?.shareButton(url, name, { label: '' }) || '';
+const pickCad = (selector) => window.OmniQAShareCode?.pickButton(selector) || '';
+
 function renderCard(item, versionId) {
   const rec = state.board.records[`${item.id}:${versionId}`];
   const bug = item.bug;
@@ -267,7 +271,7 @@ function renderCard(item, versionId) {
     .join('');
   const shared = [
     ...(item.cad_folders || []).map((fd) => `<button type="button" class="cad-file" onclick="window.OmniQACadTab._viewFolder(${fd.id},${item.id},${versionId})" title="查看文件夹：${esc(fd.name)}（${fd.file_count} 个文件）">📁 ${esc(short(fd.name, 14))}<small>${fd.file_count}</small></button>`),
-    ...(item.cad_files || []).map((f) => `<button type="button" class="cad-file" onclick="window.OmniQACadTab._dlcad(${f.id})" title="下载：${esc(f.original_name)}">${ic('i-download')}${esc(short(f.original_name, 18))}</button>`),
+    ...(item.cad_files || []).map((f) => `<button type="button" class="cad-file" onclick="window.OmniQACadTab._dlcad(${f.id})" title="下载：${esc(f.original_name)}">${ic('i-download')}${esc(short(f.original_name, 18))}</button>${shareCad(`/api/cad/cad-files/${f.id}/download`, f.original_name)}`),
   ].join('');
   const bugChip = item.zentao_bug_id
     ? `<span class="cad-bug-row"><span class="cad-bug">Bug ${item.zentao_bug_id}</span>
@@ -456,8 +460,9 @@ function _editRecord(itemId, versionId) {
           <b>共享 CAD 文件 / 文件夹</b>
           <span class="cad-att-acts">
             <label class="cad-up">${ic('i-upload')}上传 CAD
-              <input type="file" accept=".dwg,.dxf,.dwf,.dgn,.dwt" hidden onchange="window.OmniQACadTab._upload(${itemId},${versionId},'cad',this)">
+              <input type="file" id="cadUpCad" accept=".dwg,.dxf,.dwf,.dgn,.dwt" hidden onchange="window.OmniQACadTab._upload(${itemId},${versionId},'cad',this)">
             </label>
+            ${pickCad('#cadUpCad')}
             <label class="cad-up" title="上传一整个文件夹（含外部参照 / 整组图纸）">📁 上传文件夹
               <input type="file" webkitdirectory directory multiple hidden onchange="window.OmniQACadTab._uploadFolder(${itemId},${versionId},this)">
             </label>
@@ -468,10 +473,12 @@ function _editRecord(itemId, versionId) {
           ${(item?.cad_folders || []).map((fd) => `<span class="cad-chip">
             <a href="javascript:void(0)" onclick="window.OmniQACadTab._viewFolder(${fd.id},${itemId},${versionId})" title="查看文件夹内容">📁 ${esc(fd.name)} <small>${fd.file_count}</small></a>
             <button type="button" onclick="window.OmniQACadTab._dlFolder(${fd.id})" title="打包下载整个文件夹" aria-label="下载文件夹">${ic('i-download')}</button>
+            ${shareCad(`/api/cad/cad-folders/${fd.id}/download`, `${fd.name}.zip`)}
             <button type="button" class="is-del" onclick="window.OmniQACadTab._delFolder(${fd.id},${itemId},${versionId})" title="删除整个文件夹" aria-label="删除文件夹">×</button>
           </span>`).join('')}
           ${(item?.cad_files || []).map((f) => `<span class="cad-chip">
             <a href="javascript:void(0)" onclick="window.OmniQACadTab._dlcad(${f.id})" title="下载">📐 ${esc(f.original_name)}</a>
+            ${shareCad(`/api/cad/cad-files/${f.id}/download`, f.original_name)}
             <button type="button" class="is-del" onclick="window.OmniQACadTab._delCad(${f.id},${itemId},${versionId})" title="删除" aria-label="删除文件">×</button>
           </span>`).join('')}
           ${(item?.cad_folders || []).length || (item?.cad_files || []).length ? '' : '<span class="cad-none">还没有上传</span>'}
@@ -483,8 +490,9 @@ function _editRecord(itemId, versionId) {
           <span class="cad-att-acts">
             <button type="button" class="cad-up" onclick="window.OmniQACadTab._pasteShot(${itemId},${versionId})">📋 粘贴截图</button>
             <label class="cad-up">${ic('i-upload')}上传截图
-              <input type="file" accept="image/*" hidden onchange="window.OmniQACadTab._upload(${itemId},${versionId},'screenshot',this)">
+              <input type="file" id="cadUpShot" accept="image/*" hidden onchange="window.OmniQACadTab._upload(${itemId},${versionId},'screenshot',this)">
             </label>
+            ${pickCad('#cadUpShot')}
           </span>
         </div>
         <p class="cad-att-tip">截图工具复制图片后，在弹窗里直接按 <kbd>Ctrl</kbd>+<kbd>V</kbd> 即可上传。</p>
@@ -500,8 +508,9 @@ function _editRecord(itemId, versionId) {
           <b>视频 <em>本版本 · 支持在线播放</em></b>
           <span class="cad-att-acts">
             <label class="cad-up">${ic('i-upload')}上传视频
-              <input type="file" accept="video/*" hidden onchange="window.OmniQACadTab._upload(${itemId},${versionId},'video',this)">
+              <input type="file" id="cadUpVideo" accept="video/*" hidden onchange="window.OmniQACadTab._upload(${itemId},${versionId},'video',this)">
             </label>
+            ${pickCad('#cadUpVideo')}
           </span>
         </div>
         <div class="cad-thumbs">
@@ -746,6 +755,7 @@ function _viewFolder(folderId, itemId, versionId) {
       <span class="row" style="gap:8px; align-items:center; flex-shrink:0;">
         <span class="muted" style="font-size:11px;">${fmtSize(f.file_size)}</span>
         <button class="secondary" style="padding:2px 8px; font-size:12px;" onclick="window.OmniQACadTab._dlcad(${f.id})">⬇</button>
+        ${shareCad(`/api/cad/cad-files/${f.id}/download`, f.original_name)}
         ${editable ? `<button title="删除该文件" style="border:none;background:none;color:#dc2626;cursor:pointer;" onclick="window.OmniQACadTab._delFolderFile(${f.id},${folderId},${itemId},${versionId})">×</button>` : ''}
       </span>
     </div>`).join('') || '<div class="muted" style="font-size:12px;">该文件夹暂无文件</div>';
@@ -753,7 +763,10 @@ function _viewFolder(folderId, itemId, versionId) {
     <div style="display:flex; flex-direction:column; gap:10px;">
       <div class="row" style="justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div class="muted" style="font-size:12px;">📁 ${esc(folder.name)} · 共 ${folder.file_count} 个文件 · ${fmtSize(folder.total_size)}</div>
-        <button onclick="window.OmniQACadTab._dlFolder(${folderId})">⬇ 下载整个文件夹(.zip)</button>
+        <span class="row" style="gap:8px; align-items:center;">
+          ${window.OmniQAShareCode?.shareButton(`/api/cad/cad-folders/${folderId}/download`, `${folder.name}.zip`, { label: '整个文件夹生成分享码' }) || ''}
+          <button onclick="window.OmniQACadTab._dlFolder(${folderId})">⬇ 下载整个文件夹(.zip)</button>
+        </span>
       </div>
       <div style="display:flex; flex-direction:column; gap:6px; max-height:50vh; overflow:auto;">${fileRows}</div>
     </div>`;

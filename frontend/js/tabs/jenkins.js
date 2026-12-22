@@ -337,7 +337,7 @@ export async function loadJenkinsArtifacts(safeName, number, btnEl) {
     if (!arts.length) { cell.innerHTML = '<div class="muted" style="padding:6px;">该构建无归档产物</div>'; return; }
     const links = arts.map((a) => {
       const url = `/jenkins/download?job=${encodeURIComponent(name)}&number=${number}&path=${encodeURIComponent(a.relativePath)}&__jp_auth=${tok}`;
-      return `<a href="${url}" style="display:inline-flex; align-items:center; gap:4px; font-size:12px; padding:3px 8px; margin:2px; border:1px solid #cbd5e1; border-radius:6px; color:#1d4ed8; text-decoration:none;">⬇ ${esc(a.fileName)}</a>`;
+      return `<a href="${url}" style="display:inline-flex; align-items:center; gap:4px; font-size:12px; padding:3px 8px; margin:2px; border:1px solid #cbd5e1; border-radius:6px; color:#1d4ed8; text-decoration:none;">⬇ ${esc(a.fileName)}</a>${window.OmniQAShareCode?.shareButton(url, a.fileName, { label: '' }) || ''}`;
     }).join('');
     const zipUrl = `/jenkins/download?job=${encodeURIComponent(name)}&number=${number}&path=${encodeURIComponent('*zip*/archive.zip')}&__jp_auth=${tok}`;
     cell.innerHTML = `<div style="display:flex; flex-wrap:wrap; align-items:center; padding:4px 0;">${links}

@@ -122,6 +122,7 @@ function renderLearningFileList(files, canDelete = false, contentId = null) {
     <span class="learning-file-actions">
       ${file.previewable ? `<button class="secondary" onclick="previewLearningContentFile(${file.id})">${lrnIc('book')}预览</button>` : ''}
       <button class="secondary" onclick="downloadLearningContentFile(${file.id})" aria-label="下载 ${learningEsc(file.original_name)}">${lrnIc('download')}下载</button>
+      ${window.OmniQAShareCode?.shareButton(`/learning/content-files/${file.id}/download`, file.original_name) || ''}
       ${canDelete ? `<button class="danger" onclick="deleteLearningContentFile(${file.id},${contentId})" aria-label="删除 ${learningEsc(file.original_name)}">${lrnIc('trash')}删除</button>` : ''}
     </span>
   </div>`;
@@ -834,7 +835,8 @@ function lrnRenderPreviewTools() {
     ${md ? `<button type="button" class="lrn-pv-tool${learningPreview.raw ? ' is-on' : ''}" data-lrn-pv="raw" aria-pressed="${learningPreview.raw}">${learningPreview.raw ? '排版视图' : '源文本'}</button>` : ''}
     ${!md && learningPreviewObjectUrl ? `<button type="button" class="lrn-pv-tool" data-lrn-pv="open" title="在新窗口中打开">${lrnIc('external')}新窗口</button>` : ''}
     <button type="button" class="lrn-pv-tool" data-lrn-pv="max" aria-pressed="${learningPreview.max}" title="${learningPreview.max ? '还原窗口' : '铺满屏幕'}">${lrnIc(learningPreview.max ? 'minimize' : 'layers')}${learningPreview.max ? '还原' : '铺满'}</button>
-    <button type="button" class="lrn-pv-tool" data-lrn-pv="download">${lrnIc('download')}下载</button>`;
+    <button type="button" class="lrn-pv-tool" data-lrn-pv="download">${lrnIc('download')}下载</button>
+    ${file ? window.OmniQAShareCode?.shareButton(`/learning/content-files/${file.id}/download`, file.original_name) || '' : ''}`;
 }
 
 function lrnRenderMarkdown() {

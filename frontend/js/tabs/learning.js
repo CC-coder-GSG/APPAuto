@@ -137,6 +137,7 @@ async function renderTopicDetail(topicId) {
         <span class="row" style="gap:6px;">
           ${previewBtn}
           <button class="secondary" style="padding:2px 8px;font-size:12px;" onclick="OmniQALearningTab.downloadMaterial(${m.id})">下载</button>
+          ${window.OmniQAShareCode?.shareButton(`/learning/materials/${m.id}/download`, m.original_name) || ''}
           ${delBtn}
         </span>
       </div>`;
@@ -179,6 +180,7 @@ async function renderTopicDetail(topicId) {
         <div class="lc-section-head">
           <span class="lc-title">📚 知识资料</span>
           <span class="row" style="gap:6px; align-items:center;"><input type="file" multiple id="learningMatFile_${topicId}" style="font-size:12px;">
+          ${window.OmniQAShareCode?.pickButton(`#learningMatFile_${topicId}`) || ''}
           <button class="secondary" style="padding:2px 10px;" id="learningUploadBtn_${topicId}" onclick="OmniQALearningTab.uploadMaterial(${topicId})">上传</button></span>
         </div>
         <div id="learningUploadProgress_${topicId}" class="lc-progress" style="display:none;">

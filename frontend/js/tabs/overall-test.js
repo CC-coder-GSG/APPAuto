@@ -5,7 +5,7 @@ import { state } from '../state.js';
 import { withPrefix, sourceTypeZh, escapeHtml } from '../utils.js';
 import { showLoading, hideLoading, setLoadingText } from '../components/common.js';
 import { confirmTaskDialog } from '../components/task-dialog.js?v=20261130-bv-1';
-import { openBugCreateModal, closeBugCreateModal, submitBugCreate, prefetchBugCreateMeta } from '../components/bug-create-modal.js?v=20261130-bv-1';
+import { openBugCreateModal, closeBugCreateModal, submitBugCreate, prefetchBugCreateMeta } from '../components/bug-create-modal.js?v=20261222-sc-1';
 
 let overallTestSseBound = false;
 let overallTestUnreadClearTimer = null;

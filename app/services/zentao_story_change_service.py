@@ -11,7 +11,7 @@ from app.models import Requirement, User
 from app.models.zentao_task_mirror import ZentaoTaskMirror
 from app.services.audit_service import audit
 from app.services.sse_service import sse_publish
-from app.services.zentao_normalizer import normalize_story_detail
+from app.services.zentao_normalizer import normalize_story_detail, story_files
 from app.services.zentao_system_client import get_user_zentao_web_login
 from app.services.zentao_task_status import (
     apply_task_story_change, effective_task_status, task_story_change_pending,
@@ -75,14 +75,7 @@ class ZentaoStoryChangeService:
         for field in ("spec", "verify"):
             story[field] = _FILE_URL_RE.sub(lambda m: f"/zentao/files/{m.group(1)}", story.get(field) or "")
         # Attachments use the same authenticated file proxy as rich-text images.
-        files = raw.get("files") or []
-        if isinstance(files, dict):
-            files = list(files.values())
-        story["files"] = [
-            {"id": f.get("id"), "title": f.get("title") or f.get("name") or "附件",
-             "url": f"/zentao/files/{int(f['id'])}"}
-            for f in files if isinstance(f, dict) and str(f.get("id") or "").isdigit()
-        ]
+        story["files"] = story_files(raw)
         return story
 
     @staticmethod

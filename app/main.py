@@ -264,6 +264,9 @@ def on_startup() -> None:
     if not scheduler.running:
         scheduler.add_job(_reconcile_retest_aggregates, IntervalTrigger(minutes=15),
                           id="retest_aggregate_reconcile", replace_existing=True, max_instances=1, coalesce=True)
+        from app.services.share_code_service import purge_expired
+        scheduler.add_job(purge_expired, IntervalTrigger(minutes=30),
+                          id="share_code_purge", replace_existing=True, max_instances=1, coalesce=True)
         if settings.database_compare_worker_enabled:
             scheduler.add_job(_ensure_database_compare_worker, IntervalTrigger(seconds=15),
                               id="database_compare_worker", replace_existing=True, max_instances=1)

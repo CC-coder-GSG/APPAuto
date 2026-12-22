@@ -9,6 +9,9 @@
 3. `html2pdf.bundle.min.js`  
 来源：`html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js`
 
+4. `qrcode.js`（MIT，仅「码上分享」弹窗按需加载）  
+来源：`qrcode-generator@2.0.4/dist/qrcode.js`
+
 页面已改为从以下站内路径加载：
 
 - `/static/vendor/echarts.min.js`

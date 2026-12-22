@@ -267,6 +267,7 @@ export function openFeedbackCreate() {
             <input id="newFeedbackFiles" type="file" multiple hidden>
             ${ic('upload', 'sd-drop-ic')}<span><b>点击选择文件</b>，或拖到这里</span>
           </label>
+          ${window.OmniQAShareCode?.pickButton('#newFeedbackFiles') || ''}
           <div id="newFeedbackFileList" class="fbk-file-chips"></div>
         </div>
       </div>`,
@@ -470,6 +471,7 @@ export async function openFeedbackDetail(feedbackId) {
       <figure class="fbk-thumb">
         <img data-att-id="${a.id}" alt="${esc(a.original_name)}" title="点击放大查看">
         <figcaption><span title="${esc(a.original_name)}">${esc(a.original_name)}</span>
+          ${window.OmniQAShareCode?.shareButton(`/feedbacks/attachments/${a.id}/download`, a.original_name, { label: '' }) || ''}
           <button type="button" class="fbk-x" onclick="deleteFeedbackAttachment(${a.id}, ${detail.id})" aria-label="删除 ${esc(a.original_name)}" title="删除">×</button></figcaption>
       </figure>`).join('')}</div>` : '';
   const filesHtml = files.length ? `<div class="fbk-files">${files.map((a) => `
@@ -478,6 +480,7 @@ export async function openFeedbackDetail(feedbackId) {
         <span class="fbk-file-name" title="${esc(a.original_name)}">${esc(a.original_name)}</span>
         <span class="fbk-file-size">${formatBytes(a.file_size)}</span>
         <button type="button" class="fbk-link" onclick="window.OmniQAFeedbackTab.downloadFeedbackAttachment(${a.id}, '${esc(a.original_name).replace(/'/g, '&#39;')}')">下载</button>
+        ${window.OmniQAShareCode?.shareButton(`/feedbacks/attachments/${a.id}/download`, a.original_name) || ''}
         <button type="button" class="fbk-link fbk-link--danger" onclick="deleteFeedbackAttachment(${a.id}, ${detail.id})">删除</button>
       </div>`).join('')}</div>` : '';
 
@@ -524,6 +527,7 @@ export async function openFeedbackDetail(feedbackId) {
           <input type="file" id="feedbackUploadInput" multiple hidden>
           ${ic('upload', 'sd-drop-ic')}<span><b>添加附件</b>，或把文件拖到这里（选中后自动上传）</span>
         </label>
+        ${window.OmniQAShareCode?.pickButton('#feedbackUploadInput') || ''}
       </section>
 
       <section class="sd-sec">
