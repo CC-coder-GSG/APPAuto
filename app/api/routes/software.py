@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -10,7 +11,8 @@ from app.api.deps import get_current_user, get_db
 from app.models import SoftwareProduct, User
 from app.services.permission_service import ensure_admin
 from app.services.software_service import SoftwareService
-from app.services.zentao_version_sync_service import ZentaoVersionSyncService
+from app.services.version_service import publish_versions_changed
+from app.services.zentao_version_sync_service import VersionSyncError, ZentaoVersionSyncService
 
 router = APIRouter()
 
@@ -28,6 +30,7 @@ class SoftwareFromZentaoPayload(BaseModel):
     zentao_product_id: Optional[int] = None
     zentao_product_name: Optional[str] = None
     sync_minor: bool = True
+    move_from_other: bool = False
 
 
 def _serialize(item: SoftwareProduct) -> dict:
@@ -112,13 +115,27 @@ async def create_software_from_zentao(
     db.refresh(item)
 
     service = ZentaoVersionSyncService(db)
-    result = await service.sync_versions(
-        user_id=current_user.id,
-        software_id=item.id,
-        zentao_project_id=payload.zentao_project_id,
-        sync_minor=payload.sync_minor,
-        resolve_products=True,
-    )
+    try:
+        result = await service.sync_versions(
+            user_id=current_user.id,
+            software_id=item.id,
+            zentao_project_id=payload.zentao_project_id,
+            sync_minor=payload.sync_minor,
+            resolve_products=True,
+            move_from_other=payload.move_from_other,
+        )
+    except VersionSyncError as exc:
+        # 版本没拉到就不留空软件，修好后可以用同一个名称重试
+        db.rollback()
+        db.delete(item)
+        db.commit()
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    if result.needs_confirm:
+        db.delete(item)
+        db.commit()
+        return JSONResponse({"needs_confirm": result.needs_confirm})
+    for software_id in result.moved_from:
+        publish_versions_changed(software_id, "zentao_sync")
 
     resolved_products = result.zentao_products
     selected_product = None
@@ -157,16 +174,7 @@ async def create_software_from_zentao(
     return {
         "software": _serialize(item),
         "sync": {
-            "created_major": result.created_major,
-            "updated_major": result.updated_major,
-            "created_minor": result.created_minor,
-            "updated_minor": result.updated_minor,
-            "skipped": result.skipped,
+            **result.as_dict(),
             "zentao_products": resolved_products,
-            "summary": (
-                f"大版本 +{len(result.created_major)} 更新{len(result.updated_major)}，"
-                f"子版本 +{len(result.created_minor)} 更新{len(result.updated_minor)}"
-                + (f"，跳过 {len(result.skipped)} 个" if result.skipped else "")
-            ),
         },
     }

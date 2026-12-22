@@ -129,8 +129,18 @@ class ZentaoBackgroundSyncService:
                 })
                 failed += 1
 
+        # 顺带核对禅道项目 / 产品改名，失败不影响对账结果
+        renamed: list[dict[str, Any]] = []
+        try:
+            from app.services.zentao_version_sync_service import ZentaoVersionSyncService
+            renamed = ZentaoVersionSyncService(self.db).refresh_names(actor.id)
+        except Exception as exc:
+            self.db.rollback()
+            logger.warning("background name refresh failed: %s", exc)
+
         return {
             "mode": "nightly_full",
+            "renamed_softwares": renamed,
             "actor_id": actor.id,
             "actor_username": actor.username,
             "total": len(software_rows),

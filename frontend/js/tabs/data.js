@@ -637,6 +637,31 @@ export async function loadCreateSoftwareZtProjects() {
   }
 }
 
+// 禅道项目的版本主要在别的软件名下时后端先不写入，确认后再带 move_from_other 重发。取消返回 null
+async function postZtSync(url, body, targetName) {
+  let data = await (await api(url, { method: 'POST', headers: window.H, body })).json();
+  if (!data?.needs_confirm) return data;
+  const { project_name: project, softwares } = data.needs_confirm;
+  const from = softwares.map((s) => `「${s.name}」${s.versions.length} 个（${s.versions.slice(0, 4).join('、')}${s.versions.length > 4 ? ' 等' : ''}）`).join('；');
+  const ok = await confirmDialog({
+    icon: 'i-refresh', danger: true, title: '该禅道项目属于其他软件',
+    message: `禅道项目「${project || body.zentao_project_id}」的大版本目前在：${from}。继续会把它们连同子版本、需求和 Bug 一起移到「${targetName}」。如果只是选错了软件，请取消。`,
+    okText: '移过来并同步',
+  });
+  if (!ok) return null;
+  data = await (await api(url, { method: 'POST', headers: window.H, body: { ...body, move_from_other: true } })).json();
+  return data;
+}
+
+function ztSyncDetails(sync) {
+  const rows = [
+    ['软件改名', sync?.renamed_software ? [`${sync.renamed_software.old} → ${sync.renamed_software.name}`] : []],
+    ['新增大版本', sync?.created_major], ['归位', sync?.moved_major], ['改名', sync?.renamed],
+    ['跳过', sync?.skipped], ['拉取失败', sync?.failed],
+  ].filter(([, list]) => list?.length);
+  return rows.map(([label, list]) => `<div${label === '拉取失败' ? ' style="color:#dc2626;"' : ''}>${label}：${list.map((x) => escapeHtmlData(x)).join('；')}</div>`).join('');
+}
+
 export async function createSoftwareFromZentao() {
   const sel = document.getElementById('createSoftwareZtProject');
   const projectId = Number(sel?.value || 0);
@@ -652,12 +677,9 @@ export async function createSoftwareFromZentao() {
   if (btn) { btn.disabled = true; btn.textContent = '处理中...'; }
   if (resultEl) { resultEl.style.display = 'none'; resultEl.textContent = ''; }
   try {
-    const res = await api('/softwares/from-zentao', {
-      method: 'POST',
-      headers: window.H,
-      body: { name, zentao_project_id: projectId, zentao_project_name: projectName, sync_minor: syncMinor },
-    });
-    const data = await res.json();
+    const data = await postZtSync('/softwares/from-zentao',
+      { name, zentao_project_id: projectId, zentao_project_name: projectName, sync_minor: syncMinor }, name);
+    if (!data) return;
     if (window.createSoftwareName) window.createSoftwareName.value = '';
     if (typeof window.loadSoftwares === 'function') {
       await window.loadSoftwares();
@@ -671,7 +693,7 @@ export async function createSoftwareFromZentao() {
     await loadDataOverview();
     if (resultEl) {
       resultEl.style.display = 'block';
-      resultEl.innerHTML = `<span style="color:#16a34a; font-weight:bold;">✅ 已创建软件「${data?.software?.name || name}」并同步</span>　${data?.sync?.summary || ''}`;
+      resultEl.innerHTML = `<span style="color:#16a34a; font-weight:bold;">✅ 已创建软件「${escapeHtmlData(data?.software?.name || name)}」并同步</span>　${escapeHtmlData(data?.sync?.summary || '')}${ztSyncDetails(data?.sync)}`;
     }
     window.showMessage && window.showMessage('软件已创建并同步版本：' + (data?.sync?.summary || ''), 'success');
   } catch (err) {
@@ -1115,17 +1137,21 @@ export async function syncZtVersions() {
   if (btn) { btn.disabled = true; btn.textContent = '同步中...'; }
   if (resultEl) { resultEl.style.display = 'none'; resultEl.textContent = ''; }
   try {
-    const res = await api('/zentao/sync-versions', {
-      method: 'POST',
-      headers: window.H,
-      body: { software_id: softwareId, zentao_project_id: projectId, sync_minor: syncMinor },
-    });
-    const data = await res.json();
+    const softwareSelect = document.getElementById('softwareSwitch');
+    const data = await postZtSync('/zentao/sync-versions',
+      { software_id: softwareId, zentao_project_id: projectId, sync_minor: syncMinor },
+      softwareSelect?.options[softwareSelect.selectedIndex]?.text || '当前软件');
+    if (!data) return;
+    const partial = data.failed?.length > 0;
     if (resultEl) {
       resultEl.style.display = 'block';
-      resultEl.innerHTML = `<span style="color:#16a34a; font-weight:bold;">✅ 同步完成</span>　${data.summary || ''}`;
+      resultEl.innerHTML = `<span style="color:${partial ? '#d97706' : '#16a34a'}; font-weight:bold;">${partial ? '⚠ 部分内容没有同步到' : '✅ 同步完成'}</span>　${escapeHtmlData(data.summary || '')}${ztSyncDetails(data)}`;
     }
-    window.showMessage && window.showMessage('版本同步完成：' + (data.summary || ''), 'success');
+    window.showMessage && window.showMessage((partial ? '部分内容没有同步到，可稍后重试：' : '版本同步完成：') + (data.summary || ''), partial ? 'error' : 'success');
+    if (data.renamed_software && typeof window.loadSoftwares === 'function') {
+      await window.loadSoftwares();
+      loadSoftwareList();
+    }
     await window.loadVersions();
     await loadDataOverview();
   } catch (err) {
@@ -1168,6 +1194,7 @@ function renderZentaoBackgroundSyncResult(data) {
     return `- ${item.software_name || item.software_id}: 最近Bug ${bugs.remote_total || 0} / 新增 ${bugs.created || 0} / 更新 ${bugs.updated || 0}；最近用例 ${cases.remote_total || 0} / 新增 ${cases.created || 0} / 更新 ${cases.updated || 0}`;
   });
 
+  (data?.renamed_softwares || []).forEach((x) => lines.unshift(`- 软件改名：${x.old} → ${x.name}`));
   detailEl.style.display = 'block';
   detailEl.textContent = lines.join('\n') || '本次没有返回明细。';
 }

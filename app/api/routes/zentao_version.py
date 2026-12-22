@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db
 from app.services.permission_service import ensure_tab_access
 from app.services.version_service import publish_versions_changed
-from app.services.zentao_version_sync_service import ZentaoVersionSyncService
+from app.services.zentao_version_sync_service import VersionSyncError, ZentaoVersionSyncService
 
 router = APIRouter(prefix="/zentao", tags=["zentao_version"])
 logger = logging.getLogger(__name__)
@@ -26,6 +26,7 @@ class VersionSyncPayload(BaseModel):
     software_id: int
     zentao_project_id: int
     sync_minor: bool = True
+    move_from_other: bool = False
 
 
 @router.get("/projects")
@@ -52,7 +53,9 @@ async def sync_versions(
     Sync Zentao executions → local MAJOR versions and
     Zentao builds → local MINOR versions.
 
-    Returns counts of created / updated / skipped items.
+    Returns created / updated / moved / renamed / skipped items, or only
+    ``needs_confirm`` (nothing written) when the project's versions mostly
+    belong to another software; resend with ``move_from_other`` to move them.
     Naming rules:
       - Pure sXXXX names → converted to V4.0.3.x
       - All other names  → stored as-is
@@ -70,25 +73,21 @@ async def sync_versions(
             software_id=payload.software_id,
             zentao_project_id=payload.zentao_project_id,
             sync_minor=payload.sync_minor,
+            move_from_other=payload.move_from_other,
         )
     except HTTPException:
         raise
+    except VersionSyncError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     except Exception as exc:  # noqa: BLE001 — 给页面一个可读原因，完整堆栈进日志
         db.rollback()
         logger.exception('sync-versions failed software=%s project=%s', payload.software_id, payload.zentao_project_id)
         raise HTTPException(status_code=500, detail=f'版本同步失败（{type(exc).__name__}），本次未写入任何版本，请联系管理员查看服务日志') from exc
 
-    if result.created_major or result.updated_major or result.created_minor or result.updated_minor:
-        publish_versions_changed(payload.software_id, 'zentao_sync')
-    return {
-        'created_major': result.created_major,
-        'updated_major': result.updated_major,
-        'created_minor': result.created_minor,
-        'updated_minor': result.updated_minor,
-        'skipped': result.skipped,
-        'summary': (
-            f"大版本 +{len(result.created_major)} 更新{len(result.updated_major)}，"
-            f"子版本 +{len(result.created_minor)} 更新{len(result.updated_minor)}"
-            + (f"，跳过 {len(result.skipped)} 个" if result.skipped else "")
-        ),
-    }
+    if result.needs_confirm:
+        return {'needs_confirm': result.needs_confirm}
+    if result.changed:
+        for software_id in {payload.software_id, *result.moved_from}:
+            publish_versions_changed(software_id, 'zentao_sync')
+    return result.as_dict()
