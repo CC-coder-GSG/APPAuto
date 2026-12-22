@@ -10694,5 +10694,12 @@ button.sc-btn:not(:has(span)) { width: 26px !important; padding: 0 !important; j
 .sc-spin { width: 18px; height: 18px; flex: 0 0 auto; border: 2px solid rgba(var(--w-accent-rgb), 0.25); border-top-color: var(--w-accent); border-radius: 50%; animation: scSpin 0.8s linear infinite; }
 @keyframes scSpin { to { transform: rotate(360deg); } }
 #shareCodeDialog .tod-text input, #shareCodeDialog .tod-text input:focus { flex: 1 1 auto; width: 100%; min-width: 0; height: 40px; margin: 0; padding: 0 12px; border: 0 !important; outline: 0; background: transparent !important; box-shadow: none !important; font-size: 14px; }
+#shareCodeDialog .sc-name { display: flex; align-items: center; }
+#shareCodeDialog .sc-name > span { flex: 0 0 auto; font-weight: 700; color: var(--w-ink-faint); }
+#shareCodeDialog .sc-name input#shareCodeExt, #shareCodeDialog .sc-name input#shareCodeExt:focus { flex: 0 0 96px; width: 96px; padding: 0 12px 0 6px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 600; }
+#shareCodeDialog [data-sc-inner][hidden] { display: none !important; }
+#shareCodeDialog .tod-facts { margin-top: 16px; }
+.sc-root .atl-foot { flex-wrap: wrap; }
+.sc-root .atl-foot .sc-foot-left { margin-right: auto !important; }
 #shareCodeDialog .tod-text input.sc-code-input { font: 600 18px/1 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: 0.06em; }
 @media (max-width: 480px) { .sc-result { flex-direction: column; align-items: flex-start; } }

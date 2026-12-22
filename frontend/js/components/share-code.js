@@ -4,6 +4,7 @@ import { escapeHtml } from '../utils.js';
 //   附件 → 分享码：<button data-sc-share="下载地址" data-sc-name="文件名">，手机测量大师「码上来」输码或扫码即可导入；
 //   分享码 → 文件：<button data-sc-pick="#文件输入框">，取到的文件放进该输入框并触发 change，
 //                  各处原有的类型 / 大小校验与上传流程不变。
+//   两个方向都能改名、改后缀（nameEditor），只改名字不转换内容。
 // 按钮由 shareButton() / pickButton() 生成，点击在 document 捕获阶段统一处理，所以重渲染后不用重新绑定，
 // 放在链接、可点击卡片里也不会误触发外层动作。一行只有一个文件时用 shareButton()，文件并排时用 shareGroup()。普通脚本用 window.OmniQAShareCode。
 
@@ -108,6 +109,102 @@ window.addEventListener('keydown', (e) => {
   }
 }, true);
 
+// ── 文件名编辑：主名 + 后缀两格，常用后缀一点即改（生成、获取两处共用） ──────────────
+const RECENT_KEY = 'omniqa:share-code:recent-ext';
+const COMMON_EXTS = ['csv', 'txt', 'dwg', 'dxf', 'zip'];
+
+function recentExts() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    return Array.isArray(list) ? list.filter((x) => /^[0-9a-z]{1,10}$/.test(x)) : [];
+  } catch { return []; }
+}
+
+function rememberExt(ext) {
+  if (!ext) return;
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify([ext, ...recentExts().filter((x) => x !== ext)].slice(0, 5))); } catch { /* 存不了就只是没有“最近用过” */ }
+}
+
+export function splitName(name) {
+  const i = name.lastIndexOf('.');
+  return i > 0 ? { stem: name.slice(0, i), ext: name.slice(i + 1) } : { stem: name, ext: '' };
+}
+
+// 上传控件限定了类型时，列出它接受的全部后缀
+function acceptedExts(accept) {
+  const listed = accept.toLowerCase().split(',').map((x) => x.trim()).filter((x) => x.startsWith('.')).map((x) => x.slice(1));
+  return [...new Set([...listed, ...Object.keys(MIME).filter((ext) => matchesAccept(`x.${ext}`, accept))])];
+}
+
+// 「点.csv.txt」这类被多套了一层后缀的，返回里层名字；5.0.1.apk 之类的版本号不算
+export function innerName(name, accept = '') {
+  const { stem, ext } = splitName(name);
+  const inner = extOf(stem);
+  return ext && /^(?=.*[a-z])[0-9a-z]{2,5}$/.test(inner) && matchesAccept(stem, accept) ? stem : '';
+}
+
+function nameEditor(dialog, { name, original = name, accept = '', label = '文件名', hint = '', extra = '' }) {
+  const origin = extOf(original);
+  const exts = accept ? acceptedExts(accept) : [...new Set([origin, ...recentExts(), ...COMMON_EXTS].filter(Boolean))].slice(0, 8);
+  const { stem, ext } = splitName(name);
+  dialog.body.innerHTML = `
+    <div class="tod-hours">
+      <label class="tod-label" for="shareCodeName">${label}</label>
+      <div class="tod-text sc-name">
+        <input id="shareCodeName" type="text" autocomplete="off" spellcheck="false" maxlength="180" value="${escapeHtml(stem)}">
+        <span aria-hidden="true">.</span>
+        <input id="shareCodeExt" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="16" value="${escapeHtml(ext)}" placeholder="后缀" aria-label="后缀">
+      </div>
+      <p class="tod-err" role="alert" hidden></p>
+      <div class="tod-chips" role="group" aria-label="${accept ? '这里可用的后缀' : '常用后缀'}">
+        <button type="button" class="tod-chip tod-chip--suggest" data-sc-inner hidden></button>
+        ${exts.map((x) => `<button type="button" class="tod-chip" data-sc-ext="${escapeHtml(x)}">.${escapeHtml(x)}</button>`).join('')}
+      </div>
+      ${hint ? `<p class="tod-hint">${hint}</p>` : ''}
+    </div>${extra}`;
+  const [stemInput, extInput] = dialog.body.querySelectorAll('.sc-name input');
+  const box = dialog.body.querySelector('.sc-name');
+  const err = dialog.body.querySelector('.tod-err');
+  const unwrap = dialog.body.querySelector('[data-sc-inner]');
+  const value = () => {
+    const tail = extInput.value.trim().replace(/^\.+/, '');
+    const head = stemInput.value.trim();
+    return head && tail ? `${head}.${tail}` : head;
+  };
+  const showErr = (text) => { err.textContent = text; err.hidden = !text; box.classList.toggle('is-invalid', !!text); };
+  const validate = () => { const problem = checkName(value(), accept); showErr(problem); return !problem; };
+  const sync = () => {
+    const now = extOf(value());
+    dialog.body.querySelectorAll('[data-sc-ext]').forEach((chip) => {
+      const on = chip.dataset.scExt === now;
+      chip.classList.toggle('is-on', on);
+      chip.setAttribute('aria-pressed', on);
+    });
+    const inner = innerName(value(), accept);
+    unwrap.hidden = !inner;
+    unwrap.textContent = inner ? `去掉 .${splitName(value()).ext}` : '';
+    validate();
+  };
+  box.oninput = sync;
+  dialog.body.querySelector('.tod-chips').onclick = (e) => {
+    const chip = e.target.closest('button');
+    if (!chip || extInput.disabled) return;
+    if (chip === unwrap) {
+      const inner = splitName(innerName(value(), accept));
+      stemInput.value = inner.stem;
+      extInput.value = inner.ext;
+      extInput.focus(); // 按钮随即隐藏，焦点不能丢
+    } else extInput.value = chip.dataset.scExt;
+    sync();
+  };
+  sync();
+  return {
+    value, validate, showErr,
+    focus: (which) => { const input = which === 'ext' || (!which && stemInput.value.trim()) ? extInput : stemInput; input.focus(); input.select(); },
+    lock: (on) => dialog.body.querySelectorAll('input, .tod-chips button').forEach((el) => { el.disabled = on; }),
+  };
+}
+
 // ── 附件 → 分享码 ─────────────────────────────────────────────
 function loadQr() {
   if (window.qrcode) return Promise.resolve();
@@ -155,59 +252,107 @@ function nameFromResponse(response) {
   try { return m ? decodeURIComponent(m[1]) : ''; } catch { return m[1]; }
 }
 
-function renderShare(dialog, url, name, r) {
-  const sub = dialog.root.querySelector('[data-sc-sub]');
-  sub.textContent = `${r.filename} · ${fmtSize(r.size)}`;
-  sub.title = r.filename;
-  dialog.body.innerHTML = `
-    <div class="sc-result">
-      <div class="sc-qr" role="img" aria-label="分享二维码"></div>
-      <div class="sc-main">
-        <span class="sc-cap">分享码</span>
-        <div class="sc-code" data-sc-code>${escapeHtml(r.code)}</div>
-        <span class="sc-hint">${escapeHtml(fmtTime(r.expires_at))} 前有效</span>
-      </div>
-    </div>
-    <p class="sc-hint">手机打开测量大师「码上来」，输入分享码或扫描二维码即可导入。有效期内拿到码的人都能下载，请勿外传。</p>`;
-  dialog.foot.innerHTML = `
-    <button type="button" class="secondary" data-sc-redo>重新生成</button>
-    <button type="button" data-sc-copy>复制分享码</button>`;
-  drawQr(dialog.body.querySelector('.sc-qr'), r.qr_text);
-  const copy = dialog.foot.querySelector('[data-sc-copy]');
-  copy.onclick = async () => { copy.textContent = (await copyText(r.code)) ? '已复制' : '复制失败，请手动输入'; };
-  dialog.foot.querySelector('[data-sc-redo]').onclick = () => { shared.delete(url); shareFile(url, name); };
-  copy.focus();
+function reusable(url) {
+  const hit = shared.get(url);
+  return hit && new Date(hit.expires_at).getTime() - Date.now() > REUSE_MARGIN_MS ? hit : null;
 }
 
-export async function shareFile(url, name = '') {
+export function shareFile(url, name = '') {
   const dialog = open('码上分享', name);
-  const hit = shared.get(url);
-  if (hit && new Date(hit.expires_at).getTime() - Date.now() > REUSE_MARGIN_MS) {
-    renderShare(dialog, url, name, hit);
-    return;
+  let fileName = name;  // 当前要用的名字；改名后更新
+  let blob = null;      // 改名重新生成时不必再读一遍文件
+  const setSub = (text, title = text) => {
+    const sub = dialog.root.querySelector('[data-sc-sub]');
+    sub.textContent = text;
+    sub.title = title;
+  };
+  const RENAME = '<button type="button" class="secondary sc-foot-left" data-sc-rename>改名 / 改后缀</button>';
+  const bindRename = () => { const btn = dialog.foot.querySelector('[data-sc-rename]'); if (btn) btn.onclick = rename; };
+
+  function result(r) {
+    fileName = r.filename;
+    setSub(`${r.filename} · ${fmtSize(r.size)}`, r.filename);
+    dialog.body.innerHTML = `
+      <div class="sc-result">
+        <div class="sc-qr" role="img" aria-label="分享二维码"></div>
+        <div class="sc-main">
+          <span class="sc-cap">分享码</span>
+          <div class="sc-code" data-sc-code>${escapeHtml(r.code)}</div>
+          <span class="sc-hint">${escapeHtml(fmtTime(r.expires_at))} 前有效</span>
+        </div>
+      </div>
+      <p class="sc-hint">手机打开测量大师「码上来」，输入分享码或扫描二维码即可导入。有效期内拿到码的人都能下载，请勿外传。</p>`;
+    dialog.foot.innerHTML = `${RENAME}
+      <button type="button" class="secondary" data-sc-redo>重新生成</button>
+      <button type="button" data-sc-copy>复制分享码</button>`;
+    drawQr(dialog.body.querySelector('.sc-qr'), r.qr_text);
+    const copy = dialog.foot.querySelector('[data-sc-copy]');
+    copy.onclick = async () => { copy.textContent = (await copyText(r.code)) ? '已复制' : '复制失败，请手动输入'; };
+    dialog.foot.querySelector('[data-sc-redo]').onclick = () => { blob = null; generate(); };
+    bindRename();
+    copy.focus();
   }
-  const signal = dialog.abort.signal;
-  dialog.foot.innerHTML = '<button type="button" class="secondary" data-sc-close>取消</button>';
-  try {
-    dialog.body.innerHTML = busyHtml('正在读取文件…');
-    const response = await call(url, { signal });
-    const tooBig = (n) => { if (Number(n) > MAX_BYTES) throw new Error('文件超过 200 MB，码上分享不支持'); };
-    tooBig(response.headers.get('Content-Length'));
-    const blob = await response.blob();
-    tooBig(blob.size);
-    if (!isOpen(dialog)) return;
-    dialog.body.innerHTML = busyHtml(`正在上传并生成分享码（${fmtSize(blob.size)}）…`);
-    const form = new FormData();
-    form.append('file', blob, name || nameFromResponse(response) || 'file');
-    const result = await (await call(API, { method: 'POST', body: form, signal })).json();
-    shared.set(url, result);
-    if (isOpen(dialog)) renderShare(dialog, url, name, result);
-  } catch (err) {
-    if (!isOpen(dialog)) return;
-    dialog.body.innerHTML = `<p class="tod-err" role="alert">生成分享码失败：${escapeHtml(err?.message || '未知错误')}</p>`;
-    dialog.foot.innerHTML = '<button type="button" class="secondary" data-sc-close>关闭</button><button type="button" data-sc-retry>重试</button>';
-    dialog.foot.querySelector('[data-sc-retry]').onclick = () => shareFile(url, name);
+
+  function rename() {
+    dialog.abort.abort(); // 正在读取 / 上传的那一次作废
+    const hit = reusable(url);
+    setSub('只改名字，不转换文件内容');
+    const editor = nameEditor(dialog, { name: fileName, original: name, hint: '手机按后缀识别文件类型，后缀不对会导致无法导入。' });
+    dialog.foot.innerHTML = '<button type="button" class="secondary" data-sc-back>返回</button><button type="button" data-sc-ok>按新名称生成</button>';
+    dialog.foot.querySelector('[data-sc-back]').onclick = () => (hit && hit.filename === fileName ? result(hit) : generate());
+    dialog.foot.querySelector('[data-sc-ok]').onclick = () => {
+      if (!editor.validate()) { editor.focus(); return; }
+      const next = editor.value();
+      if (hit && hit.filename === next) { result(hit); return; } // 名字没变，原来的码继续用
+      if (extOf(next) !== extOf(fileName)) rememberExt(extOf(next));
+      fileName = next;
+      generate();
+    };
+    editor.focus('ext');
   }
+
+  async function generate() {
+    const abort = new AbortController();
+    dialog.abort = abort;
+    const { signal } = abort;
+    const live = () => isOpen(dialog) && !signal.aborted; // 改名、关闭都会作废本次
+    const busy = (text) => {
+      setSub(fileName);
+      dialog.body.innerHTML = busyHtml(text);
+      dialog.foot.innerHTML = `${fileName ? RENAME : ''}<button type="button" class="secondary" data-sc-close>取消</button>`;
+      bindRename();
+    };
+    try {
+      if (!blob) {
+        busy('正在读取文件…');
+        const response = await call(url, { signal });
+        const tooBig = (n) => { if (Number(n) > MAX_BYTES) throw new Error('文件超过 200 MB，码上分享不支持'); };
+        tooBig(response.headers.get('Content-Length'));
+        const data = await response.blob();
+        tooBig(data.size);
+        if (!live()) return;
+        blob = data;
+        fileName ||= nameFromResponse(response) || 'file';
+        name ||= fileName; // 正文里的链接事先不知道文件名
+      }
+      busy(`正在上传并生成分享码（${fmtSize(blob.size)}）…`);
+      const form = new FormData();
+      form.append('file', blob, fileName);
+      const r = await (await call(API, { method: 'POST', body: form, signal })).json();
+      if (signal.aborted) return;
+      shared.set(url, r);
+      if (live()) result(r);
+    } catch (err) {
+      if (!live()) return;
+      dialog.body.innerHTML = `<p class="tod-err" role="alert">生成分享码失败：${escapeHtml(err?.message || '未知错误')}</p>`;
+      dialog.foot.innerHTML = '<button type="button" class="secondary" data-sc-close>关闭</button><button type="button" data-sc-retry>重试</button>';
+      dialog.foot.querySelector('[data-sc-retry]').onclick = generate;
+    }
+  }
+
+  const hit = reusable(url);
+  if (hit) result(hit);
+  else generate();
 }
 
 // ── 分享码 → 文件 ─────────────────────────────────────────────
@@ -230,8 +375,7 @@ export function checkName(name, accept) {
   if (!name) return '请填写文件名';
   if (/[\\/:*?"<>|\u0000-\u001f]/.test(name)) return '文件名不能包含 \\ / : * ? " < > |';
   if (!matchesAccept(name, accept)) {
-    const exts = accept.split(',').map((s) => s.trim()).filter((s) => s.startsWith('.'));
-    return `这里不支持该类型${exts.length ? `，可用：${exts.join(' ')}` : accept.startsWith('image') ? '，请选择图片' : '，请选择视频'}`;
+    return `${extOf(name) ? `这里不支持 .${extOf(name)} 文件` : '文件名缺少后缀'}，请点选下面可用的后缀`;
   }
   return '';
 }
@@ -295,19 +439,19 @@ export function pickFile(selector) {
 
   function confirmFile(info) {
     const cleaned = info.cloud_name && info.cloud_name !== info.filename;
-    dialog.body.innerHTML = `${fieldHtml('shareCodeName', '保存为', info.filename, 'maxlength="200"', cleaned ? '已去掉手机分享时自动加的前缀，可以继续修改' : '可以修改文件名')}
-      <dl class="tod-facts"><div><dt>大小</dt><dd>${fmtSize(info.size)}</dd></div>${fmtTime(info.expires_at) ? `<div><dt>有效期至</dt><dd>${escapeHtml(fmtTime(info.expires_at))}</dd></div>` : ''}</dl>`;
+    const editor = nameEditor(dialog, {
+      name: info.filename, accept, label: '保存为',
+      hint: `${cleaned ? '已去掉手机分享时自动加的前缀。' : ''}只改名字，不转换文件内容。`,
+      extra: `<dl class="tod-facts"><div><dt>大小</dt><dd>${fmtSize(info.size)}</dd></div>${fmtTime(info.expires_at) ? `<div><dt>有效期至</dt><dd>${escapeHtml(fmtTime(info.expires_at))}</dd></div>` : ''}</dl>`,
+    });
     dialog.foot.innerHTML = '<button type="button" class="secondary" data-sc-back>换一个码</button><button type="button" data-sc-ok data-label="获取并添加">获取并添加</button>';
-    const field = dialog.body.querySelector('input');
     const ok = dialog.foot.querySelector('[data-sc-ok]');
-    const validate = () => { const problem = checkName(field.value.trim(), accept); showErr(problem); return !problem; };
-    field.oninput = validate;
     dialog.foot.querySelector('[data-sc-back]').onclick = () => askCode();
     ok.onclick = async () => {
-      if (!validate()) { field.focus(); return; }
-      const name = field.value.trim();
+      if (!editor.validate()) { editor.focus(); return; }
+      const name = editor.value();
       setBusy(ok, '正在获取…');
-      field.disabled = true;
+      editor.lock(true);
       try {
         const blob = await (await call(`${API}/${encodeURIComponent(info.code)}/download`, { signal })).blob();
         if (!isOpen(dialog)) return;
@@ -315,20 +459,18 @@ export function pickFile(selector) {
         // 取文件期间页面可能已重渲染，按选择器重新找一次
         const target = document.querySelector(selector);
         if (!target || target.disabled) throw new Error('上传位置已关闭，请重新打开后再试');
+        if (!accept && extOf(name) !== extOf(info.filename)) rememberExt(extOf(name));
         close();
         putIntoInput(target, new File([blob], name, { type: MIME[extOf(name)] || 'application/octet-stream' }));
       } catch (err) {
         if (!isOpen(dialog)) return;
         setBusy(ok, '');
-        field.disabled = false;
-        showErr(err?.message || '获取失败');
+        editor.lock(false);
+        editor.showErr(err?.message || '获取失败');
       }
     };
-    // 只选中主文件名，改名时不容易误删后缀
-    field.focus();
-    const dot = info.filename.lastIndexOf('.');
-    field.setSelectionRange(0, dot > 0 ? dot : info.filename.length);
-    validate();
+    // 后缀不能用时直接停在后缀格，否则停在主名
+    editor.focus(checkName(info.filename, accept) ? 'ext' : 'stem');
   }
 
   askCode();
@@ -343,5 +485,5 @@ if (!window.OmniQAShareCode) {
     if (btn.dataset.scShare) shareFile(btn.dataset.scShare, btn.dataset.scName || '');
     else pickFile(btn.dataset.scPick);
   }, true);
-  window.OmniQAShareCode = { shareButton, shareGroup, pickButton, shareFile, pickFile, parseCode, matchesAccept, checkName };
+  window.OmniQAShareCode = { shareButton, shareGroup, pickButton, shareFile, pickFile, parseCode, matchesAccept, checkName, splitName, innerName };
 }

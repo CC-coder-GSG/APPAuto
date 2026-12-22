@@ -11,6 +11,8 @@ const root = path.resolve(__dirname, '..', 'frontend');
   try {
     const page = await browser.newPage();
     const uploads = [];
+    let reads = 0;
+    let hold = 0;
     await page.route('http://omniqa.test/**', async (route) => {
       const url = new URL(route.request().url());
       if (url.pathname === '/') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<input id="f" type="file" accept=".dwg,.dxf" multiple>
@@ -20,8 +22,8 @@ const root = path.resolve(__dirname, '..', 'frontend');
           group.innerHTML = ['a.dwg', 'b.dwg'].map((n) => OmniQAShareCode.shareGroup('<a href="#">' + n + '</a>', '/file/' + n, n, { label: '' })).join('');
           window.outerClicks = 0; outer.onclick = () => { outerClicks++; }; window.changes = 0; f.onchange = () => { changes++; }; window.ready = true;</script>` });
       if (url.pathname.startsWith('/static/')) return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(root, url.pathname.slice(8)), 'utf8') });
-      if (url.pathname === '/file/1') return route.fulfill({ body: 'dwg' });
-      if (url.pathname === '/api/share-code/shares') { uploads.push(route.request().postData()); return route.fulfill({ json: { code: '0551', filename: '图纸.dwg', size: 3, expires_at: new Date(Date.now() + 3600e3).toISOString(), qr_text: 'https://cloud.test/?code=0551' } }); }
+      if (url.pathname === '/file/1') { reads++; return route.fulfill({ body: 'dwg' }); }
+      if (url.pathname === '/api/share-code/shares') { uploads.push(route.request().postData()); if (hold) { await new Promise((r) => setTimeout(r, hold)); return route.abort().catch(() => {}); } return route.fulfill({ json: { code: '0551', filename: /filename="([^"]+)"/.exec(uploads.at(-1))[1], size: 3, expires_at: new Date(Date.now() + 3600e3).toISOString(), qr_text: 'https://cloud.test/?code=0551' } }); }
       if (url.pathname === '/api/share-code/shares/0551') return route.fulfill({ json: { code: '0551', filename: '图纸.dwg', cloud_name: '__F_E01A00.ShareAppUnrecognitionFile.图纸.dwg', size: 3 } });
       if (url.pathname === '/api/share-code/shares/0551/download') return route.fulfill({ body: 'dwg' });
       return route.fulfill({ status: 404, json: { detail: '分享码不存在或已过期' } });
@@ -44,6 +46,42 @@ const root = path.resolve(__dirname, '..', 'frontend');
     await page.click('[data-sc-redo]');
     await page.waitForFunction(() => document.querySelector('[data-sc-code]'));
     assert.equal(uploads.length, 2);
+
+    // 改后缀：按新名称重新上传，不重复读文件；名字没变时沿用原来的码；再次打开给改名后的码
+    const readsBefore = reads;
+    await page.click('[data-sc-rename]');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'shareCodeExt');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-sc-code]');
+    assert.equal(uploads.length, 2);
+    await page.click('[data-sc-rename]');
+    await page.click('[data-sc-ext="zip"]');
+    await page.click('[data-sc-ok]');
+    await page.waitForSelector('[data-sc-code]');
+    assert.equal(uploads.length, 3);
+    assert.match(uploads[2], /filename="图纸\.zip"/);
+    assert.equal(reads, readsBefore);
+    await page.keyboard.press('Escape');
+    await page.click('#share [data-sc-share]');
+    assert.match(await page.textContent('[data-sc-sub]'), /图纸\.zip/);
+    assert.equal(uploads.length, 3);
+    // 上传途中改名：作废的那次不能盖掉改名界面
+    hold = 300;
+    await page.click('[data-sc-redo]');
+    await page.waitForFunction(() => /正在上传/.test(document.querySelector('.sc-busy')?.textContent));
+    await page.click('[data-sc-rename]');
+    hold = 0;
+    await page.waitForTimeout(500);
+    assert.equal(await page.inputValue('#shareCodeExt'), 'zip');
+    await page.click('[data-sc-back]');
+    await page.waitForSelector('[data-sc-code]');
+    // 多套了一层后缀
+    await page.click('[data-sc-rename]');
+    await page.fill('#shareCodeName', '点.csv');
+    await page.fill('#shareCodeExt', 'txt');
+    await page.click('[data-sc-inner]');
+    assert.deepEqual([await page.inputValue('#shareCodeName'), await page.inputValue('#shareCodeExt')], ['点', 'csv']);
+    assert.deepEqual(await page.evaluate(() => ['app-5.0.1.apk', 'a.dwg', '点.csv.txt'].map((n) => OmniQAShareCode.innerName(n))), ['', '', '点.csv']);
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => outerClicks), 0);
 
@@ -56,14 +94,16 @@ const root = path.resolve(__dirname, '..', 'frontend');
     await page.fill('#shareCodeInput', 'https://cloud.test/fc/s3/shared/download?code=0551');
     await page.keyboard.press('Enter');
     await page.waitForSelector('#shareCodeName');
-    assert.equal(await page.inputValue('#shareCodeName'), '图纸.dwg');
-    await page.fill('#shareCodeName', '图纸.exe');
+    assert.deepEqual([await page.inputValue('#shareCodeName'), await page.inputValue('#shareCodeExt')], ['图纸', 'dwg']);
+    assert.deepEqual(await page.$$eval('[data-sc-ext]', (els) => els.map((el) => el.dataset.scExt)), ['dwg', 'dxf']);
+    await page.fill('#shareCodeExt', '.exe');
     await page.keyboard.press('Enter');
-    assert.match(await page.textContent('#shareCodeDialog .tod-err'), /不支持该类型/);
-    await page.fill('#shareCodeName', '桥梁.dwg');
+    assert.match(await page.textContent('#shareCodeDialog .tod-err'), /不支持 \.exe/);
+    await page.click('[data-sc-ext="dxf"]');
+    await page.fill('#shareCodeName', '桥梁');
     await page.keyboard.press('Enter');
     await page.waitForSelector('#shareCodeDialog', { state: 'detached' });
-    assert.deepEqual(await page.evaluate(() => [...f.files].map((x) => x.name)), ['old.dxf', '桥梁.dwg']);
+    assert.deepEqual(await page.evaluate(() => [...f.files].map((x) => x.name)), ['old.dxf', '桥梁.dxf']);
     assert.equal(await page.evaluate(() => changes), 2);
     console.log('share code spec passed');
   } finally {
