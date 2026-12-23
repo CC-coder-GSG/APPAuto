@@ -1,6 +1,6 @@
 // 模拟接收机 ·「报文输出」分区（2026-12-23，从笔记本 GUI 移植）
 // 每行一种报文，改完立即下发；全部恢复默认等于「按 App 请求」。名称表来自笔记本的 identity_catalog。
-import { keepFocusHtml } from './simulator-dom.js?v=20261223-1';
+import { keepFocusHtml } from './simulator-dom.js?v=20261223-2';
 
 const INS_STATUS = 177; // 只有它支持选 8 / 12 字节布局
 

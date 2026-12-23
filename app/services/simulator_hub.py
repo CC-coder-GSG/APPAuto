@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import re
 import threading
 import time
 from collections import OrderedDict, deque
@@ -65,19 +66,27 @@ def is_neutral_drive(payload: dict) -> bool:
     return all(drive.get(axis, 0) in (0, 0.0, None) for axis in DRIVE_AXES)
 
 
+FILE_SEPARATORS = r"[\\/]"
+
 OPERATION_LABELS = {
     "create": "新建接收机", "rename": "命名", "delete": "删除接收机", "start": "启用", "stop": "停用",
     "bind": "绑定手机 IP", "bind_connection": "归属辅助通道", "endpoint": "开放独立端口",
     "copy": "复制参数", "link": "持续跟随", "link_many": "持续跟随", "unlink": "解除跟随",
     "group": "共同修改", "ungroup": "解除共同修改", "save": "保存场景", "load": "载入场景",
+    "save_scene": "保存场景", "load_scene": "载入场景", "delete_scene": "删除场景",
 }
 
 # 所有能进「模拟接收机」页的人都能用；其余只限管理员：
-# save / load 读写笔记本上的任意路径，endpoint 会在笔记本上打开新的监听端口。
+# save / load 读写笔记本上的任意路径，endpoint 会在笔记本上打开新的监听端口，
+# load_scene 换掉所有人的接收机，delete_scene 和覆盖同名场景会丢掉别人存的东西。
 MEMBER_OPERATIONS = frozenset({
     "create", "rename", "delete", "start", "stop", "bind", "bind_connection",
-    "copy", "link", "link_many", "unlink", "group", "ungroup",
+    "copy", "link", "link_many", "unlink", "group", "ungroup", "save_scene",
 })
+
+
+def requires_admin(operation: dict) -> bool:
+    return str(operation.get("operation")) not in MEMBER_OPERATIONS or bool(operation.get("overwrite"))
 
 
 def operation_targets(operation: dict, state: dict | None) -> list[str]:
@@ -94,7 +103,7 @@ def operation_targets(operation: dict, state: dict | None) -> list[str]:
     elif name == "ungroup":
         group = ((state or {}).get("groups") or {}).get(operation.get("name")) or {}
         targets = group.get("members")
-    elif name == "load":
+    elif name in ("load", "load_scene"):
         targets = [r.get("id") for r in (state or {}).get("receivers") or []]
     else:
         targets = []
@@ -126,6 +135,15 @@ def describe_payload(payload: dict) -> str:
     if "hardware" in payload:
         # 身份载荷带着整张版本清单，日志里只留型号和 SN
         return f"更换接收机身份：{payload['hardware']} · SN {payload.get('serial_number', '')}"[:300]
+    if isinstance(payload.get("satellites"), list):
+        return f"应用卫星：{len(payload['satellites'])} 颗"
+    for key, label in (("handshake_file", "切换到抓包身份"), ("activate_replay_file", "开始纯回放"),
+                       ("position_source_file", "切换坐标来源")):
+        if payload.get(key):
+            # 日志里只留文件名，不带笔记本上的完整路径
+            return f"{label}：{re.split(FILE_SEPARATORS, str(payload[key]))[-1]}"[:300]
+    if isinstance(payload.get("video"), dict):
+        return "切换实时画面来源" if "host_camera" in payload["video"] else "修改相机视频文件"
     for key, value in payload.items():
         if isinstance(value, (dict, list)):
             text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))

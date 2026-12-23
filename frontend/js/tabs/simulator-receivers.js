@@ -1,7 +1,8 @@
 // 模拟接收机 ·「虚拟接收机」管理视图（2026-12-23，从笔记本 GUI 移植）
 // 新建 / 复制 / 命名 / 绑定 IP / 启停 / 删除，以及手机之间的参数复制、持续跟随、共同修改。
 // 所有成员可用；改到别人占用的接收机时先确认接管。开放独立端口会在笔记本上监听新端口，仅管理员可用。
-import { keepFocusHtml } from './simulator-dom.js?v=20261223-1';
+// 场景：把全部接收机存成笔记本上的一个命名文件；载入、删除和覆盖会影响所有人，仅管理员可用。
+import { keepFocusHtml } from './simulator-dom.js?v=20261223-2';
 
 const ROLES = { main: '主连接', bottom: '底部相机', side: '侧面相机', position: '位置' };
 const MODES = ['复制一次', '持续跟随', '共同修改'];
@@ -11,6 +12,7 @@ const validIp = (v) => IPV4.test(v) && v.split('.').every((n) => Number(n) <= 25
 export function createReceivers(ctx) {
   const { S, esc, toast, manage, confirmDialog, formDialog, promptDialog, receivers, sortReceivers, matchReceiver, receiverName } = ctx;
   const V = { search: '', showOffline: false, sync: { mode: MODES[0], source: '', targets: [], fields: [], offsets: { east_offset: 0, north_offset: 0, up_offset: 0 }, error: '' } };
+  let scenes = null; let scenesDevice = null; let scenesError = ''; let scenesAt = 0; let scenesLoading = false; let sceneBusy = false;
   const $ = (id) => document.getElementById(id);
   const adminOnly = () => (S.me && S.me.is_admin ? '' : 'disabled title="仅管理员可操作"');
   const byId = (id) => receivers().find((r) => r.id === id);
@@ -28,6 +30,7 @@ export function createReceivers(ctx) {
       <section class="sim-card sim-group" id="simMgPending" hidden></section>
       <section class="sim-card sim-group" id="simMgSync"></section>
       <section class="sim-card sim-group" id="simMgLinks"></section>
+      <section class="sim-card sim-group" id="simMgScenes"></section>
       <section class="sim-card sim-group"><header class="sim-group-head"><h3>最近操作</h3></header><ol id="simLog" class="sim-log"></ol></section>
     </div>`;
   }
@@ -38,6 +41,7 @@ export function createReceivers(ctx) {
     renderPending();
     renderSync();
     renderLinks();
+    renderScenes();
   }
 
   function statusOf(r) {
@@ -137,6 +141,55 @@ export function createReceivers(ctx) {
       <button type="button" class="secondary" data-sim-mg="unlink" data-value="${i}">解除</button></li>`).join('')}</ul>` : '<p class="sim-hint">还没有持续关联</p>'}`);
   }
 
+  function loadScenes(force = false) {
+    if (scenesDevice !== S.deviceId) { scenes = null; scenesDevice = S.deviceId; scenesAt = 0; }
+    if (scenesLoading || (!force && Date.now() - scenesAt < (scenes ? 15000 : 3000))) return;
+    const device = S.deviceId;
+    scenesLoading = true; scenesAt = Date.now();
+    ctx.query('scene_list').then((res) => {
+      if (device !== S.deviceId) return;
+      if (res.ok) { scenes = res.data.scenes; scenesError = ''; } else scenesError = res.error;
+    }).finally(() => { scenesLoading = false; update(); });
+  }
+
+  function renderScenes() {
+    const box = $('simMgScenes');
+    const ready = ctx.supports('services');
+    if (ready) loadScenes();
+    const time = (at) => new Date(at * 1000).toLocaleString('zh-CN', { hour12: false });
+    keepFocusHtml(box, `<header class="sim-group-head"><h3>场景</h3><div class="sim-head-tools">${ready ? `<button type="button" data-sim-mg="scene-save" ${sceneBusy ? 'disabled' : ''}>保存当前场景</button>` : ''}</div></header>
+      <p class="sim-hint">场景包含全部接收机的参数和关联，保存在笔记本上。载入场景会替换现有的全部接收机，需要先断开所有手机。</p>
+      ${!ready ? `<p class="sim-hint">${esc(ctx.updateNotice)}</p>` : scenesError ? `<p class="sim-hint is-bad">${esc(scenesError)}</p>` : !scenes ? '<p class="sim-hint">正在读取场景…</p>'
+        : scenes.length ? `<ul class="sim-links">${scenes.map((s, i) => `<li><span>${esc(s.name)}<small>${esc(time(s.modified))}</small></span>
+          <button type="button" class="secondary" data-sim-mg="scene-load" data-value="${i}" ${sceneBusy ? 'disabled' : adminOnly()}>载入</button><button type="button" class="secondary" data-sim-mg="scene-delete" data-value="${i}" ${sceneBusy ? 'disabled' : adminOnly()}>删除</button></li>`).join('')}</ul>` : '<p class="sim-hint">还没有保存过场景</p>'}`);
+  }
+
+  async function runScene(operation, done) {
+    sceneBusy = true; renderScenes();
+    const res = await manage(operation);
+    sceneBusy = false;
+    if (res.ok === false) toast(res.error, 'error'); else toast(res.ok ? done : '已提交，笔记本还在处理');
+    loadScenes(true); renderScenes();
+  }
+
+  async function saveScene() {
+    const admin = S.me && S.me.is_admin;
+    const exists = (v) => (scenes || []).some((s) => s.name.toLowerCase() === v.trim().toLowerCase());
+    const name = await promptDialog({ title: '保存当前场景', label: '场景名称', placeholder: '如 回归测试-双机', validate: (v) => {
+      const text = v.trim();
+      if (!text || [...text].length > 60) return '名称需要 1–60 个字';
+      if (/[\\/:*?"<>|]/.test(text) || /^\.|\.$/.test(text)) return '名称不能包含 \\ / : * ? " < > |，也不能以点开头或结尾';
+      return !admin && exists(text) ? '同名场景已存在，请换个名称' : '';
+    } });
+    if (!name) return;
+    const operation = { operation: 'save_scene', name: name.trim() };
+    if (exists(name)) {
+      if (!(await confirmDialog({ title: '覆盖场景', message: `「${name.trim()}」已存在，保存后原来的内容不能恢复。`, okText: '覆盖', danger: true }))) return;
+      operation.overwrite = true;
+    }
+    runScene(operation, '场景已保存');
+  }
+
   // ── 操作 ──
   async function run(operation, done) {
     const res = await manage(operation);
@@ -217,6 +270,17 @@ export function createReceivers(ctx) {
       case 'target': s.targets = toggle(s.targets, value); s.error = ''; renderSync(); break;
       case 'field': s.fields = toggle(s.fields, value); s.error = ''; renderSync(); break;
       case 'associate': associate(); break;
+      case 'scene-save': saveScene(); break;
+      case 'scene-load': {
+        const scene = scenes[Number(value)];
+        if (scene && await confirmDialog({ title: '载入场景', message: `载入「${scene.name}」会替换现有的全部接收机和关联，所有人的当前设置都会丢失。需要保留的话请先保存当前场景。`, okText: '载入', danger: true })) runScene({ operation: 'load_scene', name: scene.name }, '场景已载入');
+        break;
+      }
+      case 'scene-delete': {
+        const scene = scenes[Number(value)];
+        if (scene && await confirmDialog({ title: '删除场景', message: `「${scene.name}」删除后不能恢复。`, okText: '删除', danger: true })) runScene({ operation: 'delete_scene', name: scene.name }, '场景已删除');
+        break;
+      }
       case 'unlink': { const rel = shown[Number(value)]; if (rel) run(rel.operation, '已解除'); break; }
       default: return false;
     }

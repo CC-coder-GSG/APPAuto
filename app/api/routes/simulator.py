@@ -28,7 +28,7 @@ from app.api.deps import get_current_user, get_db
 from app.core.config import settings
 from app.models import AuditLog, User
 from app.services.permission_service import ensure_admin, ensure_tab_access
-from app.services.simulator_hub import MEMBER_OPERATIONS, SimulatorError, describe_payload, hub, is_continuous
+from app.services.simulator_hub import SimulatorError, describe_payload, hub, is_continuous, requires_admin
 
 router = APIRouter(prefix="/api/simulator", tags=["simulator"])
 logger = logging.getLogger(__name__)
@@ -166,7 +166,7 @@ def _validate_payload(payload: dict, user: User) -> dict:
     if "receivers" in payload:
         if set(payload) != {"receivers"} or not isinstance(payload["receivers"], dict):
             raise HTTPException(status_code=422, detail="接收机管理操作必须单独提交")
-        if str(payload["receivers"].get("operation")) not in MEMBER_OPERATIONS:
+        if requires_admin(payload["receivers"]):
             ensure_admin(user)
     _check_size(payload)
     return payload

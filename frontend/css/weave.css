@@ -10310,7 +10310,7 @@ dialog.lt-dialog { width: min(720px, calc(100vw - 32px)); }
 #tab-simulator .sim-ic { width: 16px; height: 16px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #tab-simulator .sim-placeholder { padding: 28px; color: var(--w-ink-soft); font-size: 13px; }
 #tab-simulator .sim-shell { display: flex; flex-direction: column; gap: 14px; }
-#tab-simulator .sim-hint { margin: 0 0 12px; font-size: 12px; line-height: 1.6; color: var(--w-ink-faint); }
+#tab-simulator .sim-hint { margin: 0 0 12px; font-size: 12px; line-height: 1.6; color: var(--w-ink-faint); overflow-wrap: anywhere; }
 
 /* 自绘按钮统一复位：压过全站 button 的实心底色 / 药丸圆角 / 最小高度 */
 #tab-simulator .sim-rcv, #tab-simulator button.sim-star, #tab-simulator button.sim-tab, #tab-simulator button.sim-preset,
@@ -10459,7 +10459,7 @@ dialog.lt-dialog { width: min(720px, calc(100vw - 32px)); }
 #tab-simulator button.sim-undo-btn:hover { background: rgba(255, 255, 255, 0.24) !important; }
 
 /* 分区标签 */
-#tab-simulator .sim-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: rgba(28, 25, 23, 0.05); overflow-x: auto; scrollbar-width: none; }
+#tab-simulator .sim-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(122px, 1fr)); gap: 4px; padding: 4px; border-radius: 12px; background: rgba(28, 25, 23, 0.05); }
 #tab-simulator button.sim-tab {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: 1 0 auto; height: 36px; padding: 0 14px !important;
   border: 0 !important; border-radius: 9px !important; background: transparent !important; color: var(--w-ink-soft) !important; font-size: 13px !important; white-space: nowrap;
@@ -10475,6 +10475,7 @@ dialog.lt-dialog { width: min(720px, calc(100vw - 32px)); }
 #tab-simulator .sim-cards { columns: 2 360px; column-gap: 14px; }
 #tab-simulator .sim-cards > .sim-group { break-inside: avoid; margin-bottom: 14px; display: block; }
 #tab-simulator .sim-group--wide { column-span: all; }
+#tab-simulator .sim-cards > .sim-group--wide:not(:first-child) { margin-top: 14px; }
 #tab-simulator .sim-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 #tab-simulator .sim-group-head h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--w-ink); }
 #tab-simulator .sim-mode-tag { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px; background: var(--w-accent-soft); color: var(--w-accent-ink); font-size: 11px; font-weight: 600; }
@@ -10685,6 +10686,35 @@ dialog.lt-dialog { width: min(720px, calc(100vw - 32px)); }
 #tab-simulator .sim-links select { width: 260px; flex: 0 0 auto; margin: 0 !important; }
 #tab-simulator .sim-links button { flex: 0 0 auto; height: 28px; min-height: 0 !important; margin: 0 !important; padding: 0 12px !important; font-size: 12px !important; }
 
+/* 卫星 / 素材与视频 / 运行监控（2026-12-23，结构 js/tabs/simulator-{satellites,media,monitor}.js） */
+#tab-simulator .sim-field textarea { width: 100%; box-sizing: border-box; min-height: 72px !important; margin: 0 !important; padding: 8px 10px !important; font-size: 13px !important; line-height: 1.6; font-variant-numeric: tabular-nums; resize: vertical; }
+#tab-simulator .sim-sky { display: flex; justify-content: center; }
+#tab-simulator .sim-sky svg { width: 100%; max-width: 400px; height: auto; }
+#tab-simulator .sim-sky-el { font-size: 9px; fill: var(--w-ink-faint); }
+#tab-simulator .sim-sat { cursor: pointer; }
+#tab-simulator .sim-sat circle { fill: var(--w-accent-soft); stroke: var(--w-accent); stroke-width: 1.4; }
+#tab-simulator .sim-sat text { font-size: 8.5px; font-weight: 600; text-anchor: middle; fill: var(--w-ink); pointer-events: none; }
+#tab-simulator .sim-sat.is-off circle { fill: var(--w-raised); stroke: var(--sim-muted-dot); stroke-dasharray: 2 2; }
+#tab-simulator .sim-sat.is-off text { fill: var(--w-ink-faint); }
+#tab-simulator .sim-sat:hover circle, #tab-simulator .sim-sat.is-selected circle { stroke-width: 3; }
+#tab-simulator .sim-snr { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+#tab-simulator .sim-snr input { padding-left: 8px !important; padding-right: 4px !important; }
+#tab-simulator .sim-group .sim-note { margin-bottom: 10px; }
+#tab-simulator .sim-kv { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 7px 12px; margin: 0; font-size: 12.5px; }
+#tab-simulator .sim-kv dt { color: var(--w-ink-faint); }
+#tab-simulator .sim-kv dd { margin: 0; color: var(--w-ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#tab-simulator .sim-kv dd.is-ok { color: var(--sim-ok); }
+#tab-simulator .sim-kv dd.is-warn { color: var(--sim-warn); }
+#tab-simulator .sim-kv dd.is-muted { color: var(--w-ink-faint); }
+#tab-simulator .sim-logbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 4px 0 8px; }
+#tab-simulator .sim-logbar .sim-hint { margin: 0 0 0 auto; }
+#tab-simulator .sim-commlog { height: 420px; overflow-y: auto; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--w-hairline); background: var(--w-surface); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; line-height: 1.6; color: var(--w-ink); }
+#tab-simulator .sim-commlog > div { display: flex; gap: 8px; }
+#tab-simulator .sim-commlog time { flex: 0 0 auto; color: var(--w-ink-faint); }
+#tab-simulator .sim-commlog b { flex: 0 0 44px; font-weight: 600; color: var(--sim-ok); }
+#tab-simulator .sim-commlog .is-software b { color: var(--w-accent-ink); }
+#tab-simulator .sim-commlog span { min-width: 0; overflow-wrap: anywhere; }
+
 /* 空状态 */
 #tab-simulator .sim-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 44px 20px; text-align: center; }
 #tab-simulator .sim-empty-ic { width: 36px; height: 36px; fill: none; stroke: var(--w-ink-faint); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -10709,7 +10739,8 @@ dialog.lt-dialog { width: min(720px, calc(100vw - 32px)); }
   #tab-simulator .sim-cards { columns: 1; }
   #tab-simulator .sim-fields { grid-template-columns: minmax(0, 1fr); }
   #tab-simulator .sim-tile.is-primary, #tab-simulator .sim-tile.is-wide { grid-column: 1 / -1; }
-  #tab-simulator .sim-tabs button.sim-tab span { display: none; }
+  #tab-simulator .sim-tabs { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
+  #tab-simulator button.sim-tab { padding: 0 4px !important; font-size: 12px !important; gap: 4px; }
   #tab-simulator .sim-hero { padding: 14px; }
 }
 

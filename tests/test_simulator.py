@@ -15,7 +15,7 @@ from app.core.config import settings
 from app.core.exceptions import AppError
 from app.models import AuditLog, User, UserRole
 from app.services.auth_service import AuthService
-from app.services.simulator_hub import hub
+from app.services.simulator_hub import describe_payload, hub
 
 TOKEN = "test-simulator-token"
 AGENT = {"X-Simulator-Token": TOKEN}
@@ -367,8 +367,10 @@ def test_receiver_management_checks_affected_receivers_but_keeps_no_claim(ctx):
     # 成员可以日常管理；读写笔记本文件、开监听端口和不认识的操作仍只限管理员
     assert manage({"operation": "create", "name": "备用"}, alice).status_code == 200
     assert manage({"operation": "copy", "source": "R01", "targets": ["R02"], "fields": ["power"]}, alice).status_code == 200
-    for operation in ({"operation": "save", "path": "x"}, {"operation": "load", "path": "x"}, {"operation": "endpoint", "id": "R01", "bind": "192.168.1.9"}, {"operation": ["create"]}, {}):
+    for operation in ({"operation": "save", "path": "x"}, {"operation": "load", "path": "x"}, {"operation": "endpoint", "id": "R01", "bind": "192.168.1.9"}, {"operation": ["create"]}, {},
+                      {"operation": "load_scene", "name": "x"}, {"operation": "delete_scene", "name": "x"}, {"operation": "save_scene", "name": "x", "overwrite": True}):
         assert manage(operation, alice).status_code == 403, operation
+    assert manage({"operation": "save_scene", "name": "回归"}, alice).status_code == 200
     assert manage({"operation": "rename", "id": "R09", "name": "x"}).status_code == 404
     assert client.post(url, headers=admin, json={"payload": {"receivers": {"operation": "create"}, "battery_a": 1}}).status_code == 422
     assert client.post(url, headers=admin, json={"payload": {"battery_a": 1}}).status_code == 422
@@ -378,8 +380,12 @@ def test_receiver_management_checks_affected_receivers_but_keeps_no_claim(ctx):
     copy = lambda source, target: manage({"operation": "copy", "source": source, "targets": [target], "fields": ["power"]})
     assert copy("R01", "R02").status_code == 409 and copy("R02", "R01").status_code == 200
     assert manage({"operation": "ungroup", "name": "sync-1"}).status_code == 409
+    # 载入场景会换掉全部接收机：有人占用任何一台都要先接管
+    assert manage({"operation": "load_scene", "name": "回归"}).status_code == 409
     detail = client.get("/api/simulator/devices/LAPTOP-1?receiver_id=R02", headers=admin).json()
     assert set(detail["claims"]) == {"R02"}
     assert detail["log"][0]["action"] == "复制参数：R02 → R01"
-    assert "新建接收机：新手机" in [entry["action"] for entry in detail["log"]]
+    assert describe_payload({"position_source_file": "D:\\media\\a b.smtr"}) == "切换坐标来源：a b.smtr"
+    assert describe_payload({"satellites": [{}, {}]}) == "应用卫星：2 颗"
+    assert {"新建接收机：新手机", "保存场景：回归"} <= {entry["action"] for entry in detail["log"]}
     assert detail["receivers"][0]["connections"] == [{"role": "main", "host": "192.168.1.20", "local_ip": "192.168.1.8", "port": 25001}]

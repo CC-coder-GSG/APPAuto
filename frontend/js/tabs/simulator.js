@@ -9,12 +9,16 @@
 //   每个控件就地反馈：发送中 / 已同步 / 被拒绝；当前阶段不能执行的动作直接置灰（enabled_if）。
 // 2026-12-23：从笔记本 GUI 移植「接收机身份」「报文输出」分区和「虚拟接收机」管理视图（simulator-*.js），
 //   它们的目录、校验和预览经只读查询（/query）由笔记本给出；海洋测量是普通的描述文件分区。
+//   同日补齐「卫星」「素材与视频」「运行监控」、场景、折返航点、度分秒坐标、松键保持与 Shift 加速。
 // 特殊交互（气泡、摇杆）按 group.widget 手写；未知 widget / display 退回普通表单。样式 weave.css R34 .sim-*。
 import { api } from '../api.js';
 import { confirmDialog, formDialog, promptDialog } from '../components/dialog.js?v=20261130-bv-1';
-import { createIdentity } from './simulator-identity.js?v=20261223-1';
-import { createMessages } from './simulator-messages.js?v=20261223-1';
-import { createReceivers } from './simulator-receivers.js?v=20261223-1';
+import { createIdentity } from './simulator-identity.js?v=20261223-2';
+import { createMedia } from './simulator-media.js?v=20261223-2';
+import { createMessages } from './simulator-messages.js?v=20261223-2';
+import { createMonitor } from './simulator-monitor.js?v=20261223-2';
+import { createReceivers } from './simulator-receivers.js?v=20261223-2';
+import { createSatellites } from './simulator-satellites.js?v=20261223-2';
 
 const POLL_MS = 500;
 const LIST_MS = 5000;
@@ -28,6 +32,9 @@ const SECTION_KEY = 'omniqa.simulator.section';
 const ADVANCED = 'advanced';
 const IDENTITY = 'identity';
 const MESSAGES = 'messages';
+const SATELLITES = 'satellites';
+const MEDIA = 'media';
+const MONITOR = 'monitor';
 const SEARCH_FROM = 6; // 接收机不少于这么多台时显示搜索框
 const UPDATE_NOTICE = '笔记本上的模拟接收机版本过旧，不支持此功能。请更新代码，并重启模拟接收机服务和远程代理。';
 
@@ -97,6 +104,9 @@ const ICONS = {
   sounder: '<path d="M3 7c2 0 2 1.5 4.5 1.5S10 7 12 7s2 1.5 4.5 1.5S19 7 21 7"/><path d="M12 11v4"/><path d="M8.5 14.5a5 5 0 0 0 7 0"/><path d="M6 17.5a8.5 8.5 0 0 0 12 0"/>',
   identity: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="11" r="2"/><path d="M5.5 16c.6-1.6 1.7-2.4 3-2.4s2.4.8 3 2.4M14.5 10h4M14.5 14h4"/>',
   messages: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
+  satellites: '<path d="m8.5 11.5 4 4 3-3-4-4z"/><path d="m10 10-4-4-3 3 4 4M14 14l4 4 3-3-4-4"/><path d="M14.5 9.5 17 7M4 17a3 3 0 0 0 3 3"/>',
+  media: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10.5 6-3v9l-6-3z"/>',
+  monitor: '<path d="M3 12h4l2.5-6 4.5 12 2.5-6H21"/>',
   misc: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
   star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
@@ -242,8 +252,11 @@ function sections() {
   if (groups().some((g) => !g.section || !ids.has(g.section))) {
     list.push({ id: 'misc', title: declared.length ? '其他' : '控制', icon: 'misc' });
   }
+  list.push({ id: SATELLITES, title: '卫星', icon: 'satellites' });
+  list.push({ id: MEDIA, title: '素材与视频', icon: 'media' });
   list.push({ id: MESSAGES, title: '报文输出', icon: 'messages' });
   list.push({ id: IDENTITY, title: '接收机身份', icon: 'identity' });
+  list.push({ id: MONITOR, title: '运行监控', icon: 'monitor' });
   list.push({ id: ADVANCED, title: '高级', icon: 'advanced' });
   return list;
 }
@@ -291,13 +304,16 @@ function presetActive(preset, receiver) {
 
 // ── 只读查询（目录、身份表单校验）──────────────────────────────────────────
 
-function supportsQuery() { return ((S.detail && S.detail.features) || []).includes('query'); }
+function supports(feature) { return ((S.detail && S.detail.features) || []).includes(feature); }
+function supportsQuery() { return supports('query'); }
 
 async function query(name, args = {}) {
   try {
     const res = await api(`/api/simulator/devices/${enc(S.deviceId)}/query`, { method: 'POST', body: { name, args } });
     const data = await res.json();
-    return data.ok ? { ok: true, data: data.data } : { ok: false, error: data.error || '读取失败' };
+    if (data.ok) return { ok: true, data: data.data };
+    // 代理更新了、模拟接收机服务还是旧的
+    return { ok: false, error: /^unknown query/.test(data.error || '') ? UPDATE_NOTICE : data.error || '读取失败' };
   } catch (err) {
     return { ok: false, error: err.message || '读取失败' };
   }
@@ -373,7 +389,7 @@ function autoSelectReceiver() {
 
 function resetReceiverUi() {
   S.dirty = {}; S.pendingFields = {}; S.groupErrors = {}; S.lastChange = null; S.renderedKey = '';
-  identity.reset();
+  [identity, satellites, media].forEach((page) => page.reset());
 }
 
 function selectDevice(deviceId, { load = true } = {}) {
@@ -390,8 +406,8 @@ function selectDevice(deviceId, { load = true } = {}) {
 // 有没应用的成组修改时先确认，避免切换分区 / 接收机时悄悄丢掉
 async function confirmDiscardDrafts(groupIds = null) {
   const dirty = groups().filter((g) => S.dirty[g.id] && (!groupIds || groupIds.includes(g.id)));
-  // 身份草稿在切换分区时保留，只有换接收机才会丢
-  const names = [...dirty.map((g) => g.title || g.id), ...(groupIds ? [] : identity.dirtyNames())];
+  // 身份、卫星、视频文件的草稿在切换分区时保留，只有换接收机才会丢
+  const names = [...dirty.map((g) => g.title || g.id), ...(groupIds ? [] : [identity, satellites, media].flatMap((page) => page.dirtyNames()))];
   if (!names.length) return true;
   const ok = await confirmDialog({
     title: '有未应用的修改',
@@ -512,7 +528,7 @@ async function manage(operation, retried = false) {
     S.lastListAt = 0;
     S.stateVersion = null;
     setTimeout(() => refresh().catch(() => {}), 150);
-    return { ok: true };
+    return { ok: data.ok === true ? true : null };
   } catch (err) {
     if (err.status !== 409 || !/正在操作/.test(err.message || '') || retried) return { ok: false, error: err.message || '执行失败' };
     const ids = operationTargets(operation);
@@ -525,6 +541,7 @@ async function manage(operation, retried = false) {
 }
 
 function operationTargets(op) {
+  if (op.operation === 'load_scene') return receivers().map((r) => r.id);
   if (op.operation === 'ungroup') return getPath(S.state, 'groups')?.[op.name]?.members || [];
   return op.targets || op.members || [op.id || op.target].filter(Boolean);
 }
@@ -569,7 +586,7 @@ function sendLive(slot, payload, { throttleMs = LIVE_THROTTLE_MS, receiverId = S
 
 const pageContext = {
   S, esc, setHtml, icon, toast, query, send, manage, confirmDialog, formDialog, promptDialog, getPath,
-  currentReceiver, receivers, receiverName, matchReceiver, sortReceivers, supportsQuery, loadCatalog,
+  currentReceiver, receivers, receiverName, matchReceiver, sortReceivers, supports, supportsQuery, loadCatalog,
   catalog: () => S.catalog, updateNotice: UPDATE_NOTICE,
   openConsole: async (receiverId) => {
     if (receiverId !== S.receiverId) await selectReceiver(receiverId);
@@ -579,10 +596,16 @@ const pageContext = {
 const identity = createIdentity(pageContext);
 const messages = createMessages(pageContext);
 const manager = createReceivers(pageContext);
+const satellites = createSatellites(pageContext);
+const media = createMedia(pageContext);
+const monitor = createMonitor(pageContext);
+// 特殊分区：页面模块和它需要的代理能力
+const PAGES = { [IDENTITY]: [identity, 'query'], [MESSAGES]: [messages, 'query'], [SATELLITES]: [satellites, 'services'], [MEDIA]: [media, 'services'], [MONITOR]: [monitor, 'services'] };
 // 当前显示的那个页面：事件先交给它，没处理的再走通用逻辑
 function activePage() {
   if (S.view === 'manage') return manager;
-  return { [IDENTITY]: identity, [MESSAGES]: messages }[activeSection()] || null;
+  const [page, feature] = PAGES[activeSection()] || [];
+  return page && supports(feature) ? page : null;
 }
 
 async function switchView(view) {
@@ -718,7 +741,7 @@ function render() {
   const device = S.detail || {};
   const rec = currentReceiver();
   const usable = !!(device.online && device.service_online && S.schema);
-  const key = [S.deviceId, S.receiverId, S.schemaHash, device.online ? 1 : 0, device.service_online ? 1 : 0, rec ? 1 : 0, activeSection(), S.view, supportsQuery() ? 1 : 0].join('|');
+  const key = [S.deviceId, S.receiverId, S.schemaHash, device.online ? 1 : 0, device.service_online ? 1 : 0, rec ? 1 : 0, activeSection(), S.view, supportsQuery() ? 1 : 0, supports('services') ? 1 : 0].join('|');
   if (key !== S.renderedKey || !root.querySelector('.sim-shell')) {
     root.innerHTML = shellHtml(usable);
     if (!root.dataset.bound) { bindRoot(root); root.dataset.bound = '1'; }
@@ -814,9 +837,9 @@ function sectionNavHtml() {
 }
 
 function sectionPanelHtml(sectionId) {
-  if (sectionId === MESSAGES || sectionId === IDENTITY) {
-    if (!supportsQuery()) return emptyHtml('需要更新笔记本上的模拟接收机', UPDATE_NOTICE);
-    return (sectionId === IDENTITY ? identity : messages).html();
+  if (PAGES[sectionId]) {
+    const [page, feature] = PAGES[sectionId];
+    return supports(feature) ? page.html() : emptyHtml('需要更新笔记本上的模拟接收机', UPDATE_NOTICE);
   }
   if (sectionId === ADVANCED) {
     return `
@@ -895,6 +918,11 @@ function fieldHtml(group, field, index) {
     </div>`;
   } else if (field.type === 'select') {
     control = `<select ${attrs}>${(field.options || []).map((o, i) => `<option value="${i}">${esc(o.label != null ? o.label : o.value)}</option>`).join('')}</select>`;
+  } else if (field.angle) {
+    control = `<input type="text" autocomplete="off" spellcheck="false" ${attrs}>`;
+  } else if (field.multiline) {
+    wide = true;
+    control = `<textarea rows="3" spellcheck="false" ${attrs}></textarea>`;
   } else if (field.type === 'number' || field.type === 'int') {
     const step = field.type === 'int' ? 1 : (field.step || 'any');
     const minmax = `${field.min != null ? `min="${field.min}"` : ''} ${field.max != null ? `max="${field.max}"` : ''}`;
@@ -956,7 +984,8 @@ function joystickHtml() {
         <small>选定后一直保持（松开摇杆也继续升降），选 0 即保持高度；急停或离开页面会自动归 0。</small>
       </div>
       <label class="sim-check"><input type="checkbox" id="simJoyOmni">全向模式（东西 / 南北）</label>
-      <p class="sim-kbd-hint">${icon('keyboard')}点一下摇杆后可用 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 或方向键驾驶，<kbd>Q</kbd><kbd>E</kbd> 按住临时升降，<kbd>空格</kbd> 急停</p>
+      <label class="sim-check"><input type="checkbox" id="simJoyHold">松开 W / S 后保持油门</label>
+      <p class="sim-kbd-hint">${icon('keyboard')}点一下摇杆后可用 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 或方向键驾驶，<kbd>Q</kbd><kbd>E</kbd> 按住临时升降，<kbd>Shift</kbd> 按住时速度上限翻倍，<kbd>空格</kbd> 急停；点到别处等于松开所有按键</p>
     </div>
   </div>`;
 }
@@ -1141,6 +1170,20 @@ function renderPresetsActive() {
 
 // ── 表单读写 ─────────────────────────────────────────────────────────────────
 
+// 十进制度或度分秒（31°21'00"N、121 17 33.6 E、北纬31度21分）；认不出返回 NaN。规则同笔记本 GUI
+function parseAngle(raw, axis) {
+  let text = String(raw).trim().toUpperCase().replace(/北纬/g, 'N').replace(/南纬/g, 'S').replace(/东经/g, 'E').replace(/西经/g, 'W');
+  const marks = text.match(/[NSEW]/g) || [];
+  if (marks.length > 1 || (marks[0] && !(axis === 'latitude' ? 'NS' : 'EW').includes(marks[0]))) return NaN;
+  text = text.replace(/[NSEW]/g, '').trim();
+  const parts = text.split(/[°º度'′’分"″”秒\s,:]+/).filter(Boolean);
+  if (!parts.length || parts.length > 3 || !parts.every((p, i) => (i ? /^\d+(\.\d*)?$/ : /^[+-]?(\d+\.?\d*|\.\d+)$/).test(p))) return NaN;
+  const [d, m = 0, s = 0] = parts.map(Number);
+  const negative = text.startsWith('-');
+  if (m >= 60 || s >= 60 || (parts.length > 1 && !Number.isInteger(d)) || (negative && 'NE'.includes(marks[0] || '-'))) return NaN;
+  return (Math.abs(d) + m / 60 + s / 3600) * (negative || 'SW'.includes(marks[0] || '-') ? -1 : 1);
+}
+
 function readControl(field, el) {
   if (!el) return undefined;
   if (field.type === 'bool') return el.checked;
@@ -1150,7 +1193,8 @@ function readControl(field, el) {
     return raw === '' || raw == null || !opt ? undefined : opt.value;
   }
   if (field.type === 'number' || field.type === 'int') {
-    if (el.value === '') return undefined;
+    if (el.value.trim() === '') return undefined;
+    if (field.angle) return parseAngle(el.value, field.angle);
     const n = Number(el.value);
     return Number.isFinite(n) ? n : NaN;
   }
@@ -1230,7 +1274,7 @@ function applyVisibility(group) {
 function validateValue(field, value) {
   if (field.type === 'number' || field.type === 'int') {
     if (value === undefined) return `${field.label}不能为空`;
-    if (Number.isNaN(value)) return `${field.label}必须是数字`;
+    if (Number.isNaN(value)) return field.angle ? `${field.label}格式不对，可填十进制度或度分秒` : `${field.label}必须是数字`;
     if (field.type === 'int' && !Number.isInteger(value)) return `${field.label}必须是整数`;
     if (field.min != null && value < field.min) return `${field.label}不能小于 ${field.min}`;
     if (field.max != null && value > field.max) return `${field.label}不能大于 ${field.max}`;
@@ -1668,7 +1712,7 @@ function bindAttitude(root) {
 // 爬升率档位（爬升率上限的比例）：滑块很难正好停在 0，残余的小数会让高程一直漂，改成精确档位。
 const CLIMB_STEPS = [-1, -0.5, -0.2, 0, 0.2, 0.5, 1];
 // climbSetting：选定的爬升率，一直保持；keyClimb：按住 Q / E 时的临时升降，优先于选定值
-const JOY = { center: 100, radius: 70, vector: null, climbSetting: 0, keyClimb: 0, timer: null, receiverId: null, keys: new Set(), staticSentAt: 0 };
+const JOY = { center: 100, radius: 70, vector: null, climbSetting: 0, keyClimb: 0, coast: 0, timer: null, receiverId: null, keys: new Set(), staticSentAt: 0 };
 
 function climbValue() { return JOY.keyClimb || JOY.climbSetting; }
 
@@ -1703,6 +1747,7 @@ function driveFrame() {
   const [forward, lateral] = JOY.vector || [0, 0];
   if (omni) Object.assign(drive, { north: Number(forward.toFixed(3)), east: Number(lateral.toFixed(3)), omni: true });
   else Object.assign(drive, { forward: Number(forward.toFixed(3)), turn: Number(lateral.toFixed(3)) });
+  if (JOY.keys.has('boost')) drive.boost = true;
   return drive;
 }
 
@@ -1781,6 +1826,7 @@ function stopDrive(sendNeutral) {
   JOY.vector = null;
   JOY.keyClimb = 0;
   JOY.climbSetting = 0;
+  JOY.coast = 0;
   JOY.keys.clear();
   drawKnob();
   renderClimb();
@@ -1805,12 +1851,15 @@ function emergencyStop() {
 }
 
 const DRIVE_KEYS = {
-  w: 'f', arrowup: 'f', s: 'b', arrowdown: 'b', a: 'l', arrowleft: 'l', d: 'r', arrowright: 'r', q: 'up', e: 'down',
+  w: 'f', arrowup: 'f', s: 'b', arrowdown: 'b', a: 'l', arrowleft: 'l', d: 'r', arrowright: 'r', q: 'up', e: 'down', shift: 'boost',
 };
 
 function keyVector() {
   const k = JOY.keys;
-  const forward = (k.has('f') ? 1 : 0) - (k.has('b') ? 1 : 0);
+  const pressed = k.has('f') || k.has('b');
+  // 松键保持：没按 W / S 时沿用上一次的油门
+  if (pressed || !$('simJoyHold')?.checked) JOY.coast = (k.has('f') ? 1 : 0) - (k.has('b') ? 1 : 0);
+  const forward = JOY.coast;
   const lateral = (k.has('r') ? 1 : 0) - (k.has('l') ? 1 : 0);
   const n = Math.hypot(forward, lateral) || 1;
   JOY.vector = forward || lateral ? [forward / n, lateral / n] : null;
@@ -1856,7 +1905,7 @@ function bindJoystick(root) {
     if (evt.repeat) return;
     JOY.keys.add(dir);
     keyVector();
-    startDrive();
+    if (driveActive()) startDrive();
   });
   pad.addEventListener('keyup', (evt) => {
     const dir = DRIVE_KEYS[evt.key.toLowerCase()];
@@ -1867,8 +1916,9 @@ function bindJoystick(root) {
   });
   pad.addEventListener('blur', () => {
     // 失焦时松开所有按键；选定的爬升率保持
-    if (!JOY.keys.size) return;
+    if (!JOY.keys.size && !JOY.coast) return;
     JOY.keys.clear();
+    JOY.coast = 0;
     keyVector();
     if (!driveActive()) stopDrive(true);
   });

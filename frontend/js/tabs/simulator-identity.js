@@ -2,7 +2,7 @@
 // 型号 / 固件 / SN / 运行时参数 / 固件版本与升级 / 升级异常测试 / 功能注册(929) / 整机能力(1329)。
 // 平台规则（哪些参数生效、电台预设、校验、能力预览）都在笔记本的 identity_service 里：
 // 每次修改把草稿发过去，由它返回整张表单和应用时要发送的控制（payload），网页不重复实现规则。
-import { keepFocusHtml } from './simulator-dom.js?v=20261223-1';
+import { keepFocusHtml } from './simulator-dom.js?v=20261223-2';
 
 const MAX_HITS = 40;
 
@@ -135,7 +135,7 @@ export function createIdentity(ctx) {
       <header class="sim-group-head"><h3>型号与序列号</h3></header>
       <p class="sim-hint">当前生效：${esc(cur.name)} · ${esc(cur.hardware_id)} · SN ${esc(cur.serial)}${cur.mode === 'capture' ? '（抓包身份）' : ''}</p>
       <div class="sim-choice is-segmented" role="radiogroup" aria-label="身份来源">${modeButton('model', '从型号目录选择')}${modeButton('capture', '使用抓包身份')}</div>
-      ${sel.mode === 'capture' ? `<p class="sim-hint sim-idgap">${I.form.capture_file ? `使用 ${esc(I.form.capture_file)} 里的型号、SN 和能力应答。` : '这台接收机没有配置抓包文件，请先在笔记本的「素材与服务」页选择。'}</p>` : `
+      ${sel.mode === 'capture' ? `<p class="sim-hint sim-idgap">${I.form.capture_file ? `使用 ${esc(I.form.capture_file)} 里的型号、SN 和能力应答。` : '这台接收机没有配置抓包文件，请先在「素材与视频」里把一个 SMTR 文件设为抓包身份。'}</p>` : `
       <div class="sim-fields sim-idgap">
         <div class="sim-field is-wide">
           <label class="sim-field-top" for="simIdSearch"><span class="sim-field-label">搜索型号</span></label>
