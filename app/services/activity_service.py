@@ -43,6 +43,7 @@ ACTION_META: dict[str, dict[str, Any]] = {
     "feedback.upload_attachment": {"module": "feedback", "action_text": "上传反馈附件", "level": "info", "important": False},
     "feedback.delete_attachment": {"module": "feedback", "action_text": "删除反馈附件", "level": "info", "important": False},
     "share_code.create": {"module": "share_code", "action_text": "生成附件分享码", "level": "info", "important": False},
+    "zentao_comment.create": {"module": "bug", "action_text": "添加禅道备注", "level": "info", "important": False},
     "feedback.link_bug": {"module": "feedback", "action_text": "关联已有 Bug", "level": "important", "important": True},
     "feedback.create_bug_link": {"module": "feedback", "action_text": "新建并关联 Bug", "level": "important", "important": True},
     "feedback.unlink_bug": {"module": "feedback", "action_text": "解除 Bug 关联", "level": "info", "important": False},

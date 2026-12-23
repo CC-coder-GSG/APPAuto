@@ -7,7 +7,17 @@ by the frontend zentao-hydrator.js module.
 """
 from __future__ import annotations
 
+import html
+import re
 from typing import Any
+
+# 富文本里的禅道文件地址 → 本系统的 /zentao/files/{id} 代理（浏览器没有禅道会话，直连打不开）
+_FILE_URL_RE = re.compile(r'(?:https?://)?[^"\'>\s]*/file-(?:read|download|preview)-(\d+)\.[a-zA-Z0-9]+')
+_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>|<!--.*?-->", re.S)
+
+
+def rewrite_file_urls(content: str | None) -> str:
+    return _FILE_URL_RE.sub(lambda m: f"/zentao/files/{m.group(1)}", content) if content else ""
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +193,19 @@ _BUG_ACTION_ZH: dict[str, str] = {
     "createmr": "创建合并请求",
     "syncprogram": "同步",
     "managed": "维护",
+    "linkparenttask": "关联父任务",
+    "unlinkparenttask": "取消关联父任务",
+    "linkchildtask": "关联子任务",
+    "unlinkchildtask": "取消关联子任务",
+    "createchildren": "创建子任务",
+    "deletechildrentask": "删除子任务",
+    "editeffort": "编辑工时",
+    "deleteeffort": "删除工时",
+    "deleteworkhour": "删除工时",
+    "editcomment": "编辑备注",
+    "storychanged": "需求变更",
+    "confirmstorychange": "确认需求变更",
+    "autobychild": "随子任务更新",
 }
 
 # 字典里没有的代码按前缀兜底翻译，避免英文原样露出。
@@ -213,6 +236,115 @@ def bug_action_zh(action_code: str) -> str:
             noun = _ACTION_OBJECT_ZH[rest]
             return template.format(noun) if "{}" in template else f"{template}{noun}"
     return "其他操作"
+
+
+# 历史记录里的字段名 → 中文（Bug / 任务共用）；未收录的保留禅道字段名
+_FIELD_ZH: dict[str, str] = {
+    "status": "状态", "subStatus": "子状态", "assignedTo": "指派给", "assignedDate": "指派日期",
+    "title": "标题", "name": "名称", "desc": "描述", "steps": "重现步骤", "comment": "备注",
+    "spec": "需求描述", "verify": "验收标准",
+    "pri": "优先级", "severity": "严重程度", "type": "类型", "color": "标题颜色", "keywords": "关键词", "mailto": "抄送给",
+    "product": "所属产品", "project": "所属项目", "execution": "所属执行", "module": "所属模块", "plan": "所属计划",
+    "branch": "所属分支", "story": "相关需求", "storyVersion": "需求版本", "task": "相关任务", "case": "相关用例",
+    "parent": "父任务", "isParent": "是否父任务", "design": "相关设计", "designVersion": "设计版本",
+    "confirmed": "是否确认", "resolution": "解决方案", "resolvedBuild": "解决版本", "resolvedBy": "解决者",
+    "resolvedDate": "解决日期", "openedBuild": "影响版本", "openedBy": "创建者", "openedDate": "创建日期",
+    "closedBy": "关闭者", "closedDate": "关闭日期", "closedReason": "关闭原因", "activatedCount": "激活次数",
+    "activatedDate": "激活日期", "duplicateBug": "重复 Bug", "relatedBug": "相关 Bug", "os": "操作系统", "browser": "浏览器",
+    "injection": "引入阶段", "identify": "发现阶段", "feedbackBy": "反馈者", "notifyEmail": "通知邮箱",
+    "estimate": "预计工时", "consumed": "总计消耗", "left": "预计剩余", "deadline": "截止日期",
+    "estStarted": "预计开始", "realStarted": "实际开始", "finishedBy": "完成者", "finishedDate": "完成日期",
+    "finishedList": "完成者列表", "canceledBy": "取消者", "canceledDate": "取消日期", "realDuration": "实际工期",
+    "planDuration": "计划工期", "lastEditedBy": "最后修改", "lastEditedDate": "最后修改日期",
+    "addDiff": "新增附件", "delDiff": "删除附件", "files": "附件",
+}
+_LONG_FIELDS = {"desc", "steps", "comment", "spec", "verify"}
+_CHANGE_TEXT_LIMIT = 600
+
+
+def plain_text(value: Any) -> str:
+    """富文本 → 纯文本（段落、换行转成 \n），展示时由前端转义。"""
+    text = re.sub(r"(?i)<br\s*/?>|</(?:p|div|li|h[1-6]|tr)>", "\n", str(value or ""))
+    text = html.unescape(_TAG_RE.sub("", text)).replace("\xa0", " ")
+    return re.sub(r"\n{2,}", "\n", text).strip()
+
+
+def _change_value(value: Any) -> str:
+    text = plain_text(value)
+    if text.startswith("0000-00-00"):
+        return ""
+    return text if len(text) <= _CHANGE_TEXT_LIMIT else f"{text[:_CHANGE_TEXT_LIMIT]}…"
+
+
+def _normalize_changes(history: Any) -> list[dict]:
+    rows = []
+    for item in _rows(history):
+        field = str(item.get("field") or "")
+        old, new, diff = item.get("old"), item.get("new"), item.get("diff")
+        if not field:
+            continue
+        if not old and not new:
+            if not diff:
+                continue
+            new = diff  # 附件增删只在 diff 里写文件名
+        old_text, new_text = _change_value(old), _change_value(new)
+        if old_text == new_text:
+            if field not in _LONG_FIELDS:
+                continue  # 只有转义差异，等于没改
+            old_text, new_text = "", "内容格式或图片有调整"
+        rows.append({"field": field, "label": _FIELD_ZH.get(field, field), "old": old_text, "new": new_text,
+                     "long": field in _LONG_FIELDS})
+    return rows
+
+
+def _action_label(code: str, extra: Any, users: dict) -> str:
+    """动作名 + extra 里的关键信息：指派给谁、解决方案、工时、关联对象。"""
+    label = bug_action_zh(code)
+    raw = str(extra or "").strip()
+    if not raw:
+        return label
+    if code == "assigned":
+        return f"指派给 {users.get(raw) or raw}"
+    if code == "resolved":
+        return f"{label}（{_BUG_RESOLUTION_ZH.get(raw, raw)}）"
+    if code in {"recordestimate", "recordworkhour"}:
+        return f"{label} {raw} h"
+    text = " ".join(plain_text(raw).split())
+    # 其余 extra 多为内部编号 / 标记，只有链接（带标题）或中文说明才给人看
+    return f"{label} {text}" if text and (text != raw or re.search(r"[\u4e00-\u9fff]", text)) else label
+
+
+def _rows(value: Any) -> list[dict]:
+    if isinstance(value, dict):
+        value = value.values()
+    return [v for v in value if isinstance(v, dict)] if value and not isinstance(value, (str, bool)) else []
+
+
+def normalize_actions(raw_actions: Any, users: Any = None, kind: str = "bug") -> list[dict]:
+    """禅道历史记录（Bug / 任务共用）：动作、备注、备注附件、字段变更。"""
+    users = users if isinstance(users, dict) else {}
+    out = []
+    for item in _rows(raw_actions):
+        code = str(item.get("action") or item.get("objectType") or "").lower()
+        actor = _extract_person_name(item.get("actor") or item.get("actionBy") or item.get("createdBy"))
+        files = zentao_files(item.get("files"))
+        comment = str(item.get("comment") or "")
+        if files and comment.strip() == ",".join(f["title"] for f in files):
+            comment = ""  # 只传附件时禅道自动把文件名填成备注，下面已列出附件
+        if comment and not _TAG_RE.search(comment):
+            comment = comment.replace("\n", "<br>")
+        out.append({
+            "id": item.get("id"),
+            "date": item.get("date") or item.get("createdDate") or "",
+            "actor": users.get(actor) or actor,
+            "action": code,
+            "action_zh": "创建" if kind == "task" and code == "opened" else _action_label(code, item.get("extra"), users),
+            "comment": rewrite_file_urls(comment),
+            "files": files,
+            # 备注附件已单独列出，不再重复「新增附件」
+            "changes": [c for c in _normalize_changes(item.get("history")) if not (files and c["field"] == "addDiff")],
+        })
+    return out
 
 
 def normalize_bug_detail(raw: dict, base_url: str = "") -> dict:
@@ -267,6 +399,7 @@ def normalize_bug_detail(raw: dict, base_url: str = "") -> dict:
                 "title": file_title,
                 "url": file_url,
                 "extension": extension,
+                "size": _safe_int(item.get("size")),
                 "is_image": _is_image_file(
                     file_title,
                     extension=extension,
@@ -275,23 +408,11 @@ def normalize_bug_detail(raw: dict, base_url: str = "") -> dict:
             }
         )
 
-    actions = []
-    raw_actions = bug.get("actions") or []
-    if isinstance(raw_actions, dict):
-        raw_actions = raw_actions.values()
-    for item in raw_actions:
-        if not isinstance(item, dict):
-            continue
-        action_code = str(item.get("action") or item.get("objectType") or "").lower()
-        actions.append(
-            {
-                "date": item.get("date") or item.get("createdDate") or "",
-                "actor": _extract_person_name(item.get("actor") or item.get("actionBy") or item.get("createdBy")),
-                "action": action_code,
-                "action_zh": bug_action_zh(action_code),
-                "comment": item.get("comment") or item.get("extra") or "",
-            }
-        )
+    users = bug.get("users") if isinstance(bug.get("users"), dict) else {}
+
+    def person(value: Any) -> str:
+        name = _extract_person_name(value)
+        return users.get(name) or name
 
     zentao_url = ""
     if base_url and bug_id:
@@ -314,13 +435,13 @@ def normalize_bug_detail(raw: dict, base_url: str = "") -> dict:
         "execution": _extract_simple_value(bug.get("executionName") or bug.get("execution")),
         "story_title": _extract_simple_value(bug.get("storyTitle") or bug.get("story")),
         "project": _extract_simple_value(bug.get("projectName") or bug.get("project")),
-        "opened_by": _extract_person_name(bug.get("openedBy")),
+        "opened_by": person(bug.get("openedBy")),
         "opened_date": bug.get("openedDate") or "",
-        "assigned_to": _extract_person_name(bug.get("assignedTo")),
+        "assigned_to": person(bug.get("assignedTo")),
         "deadline": bug.get("deadline") or "",
-        "resolved_by": _extract_person_name(bug.get("resolvedBy")),
+        "resolved_by": person(bug.get("resolvedBy")),
         "resolved_date": bug.get("resolvedDate") or "",
-        "closed_by": _extract_person_name(bug.get("closedBy")),
+        "closed_by": person(bug.get("closedBy")),
         "closed_date": bug.get("closedDate") or "",
         "opened_build": _extract_build_name(bug.get("openedBuild") or bug.get("foundBuild")),
         "resolved_build": normalize_resolved_build(bug.get("resolvedBuild")),
@@ -328,7 +449,8 @@ def normalize_bug_detail(raw: dict, base_url: str = "") -> dict:
         "keywords": _extract_simple_value(bug.get("keywords")),
         "zentao_url": zentao_url,
         "files": files,
-        "actions": actions,
+        "actions": normalize_actions(bug.get("actions"), users),
+        "history_unavailable": "actions" not in bug,
         "deleted": str(bug.get("deleted") or "").strip().lower() in {"1", "true", "yes"},
     }
 
@@ -355,6 +477,20 @@ _STORY_STAGE_ZH: dict[str, str] = {
     "verified": "已验收",
     "released": "已发布",
 }
+
+
+def story_status_zh(status: Any) -> str:
+    return _STORY_STATUS_ZH.get(str(status or ""), str(status or ""))
+
+
+_TASK_TYPE_ZH: dict[str, str] = {
+    "design": "设计", "devel": "开发", "request": "需求", "test": "测试", "study": "研究",
+    "discuss": "讨论", "ui": "界面", "affair": "事务", "misc": "其他",
+}
+
+
+def task_type_zh(task_type: Any) -> str:
+    return _TASK_TYPE_ZH.get(str(task_type or ""), str(task_type or ""))
 
 
 def normalize_story(raw: dict) -> dict:
@@ -465,23 +601,27 @@ def story_label_gaps(story: dict) -> tuple[bool, list[int]]:
     return module_gap, plan_ids
 
 
+def zentao_files(files: Any) -> list[dict]:
+    """禅道附件列表（数组或 {编号: 附件}）→ 预览用附件，地址走本系统的 /zentao/files 代理。"""
+    rows = []
+    for f in _rows(files):
+        if not str(f.get("id") or "").isdigit() or str(f.get("deleted") or "0") == "1":
+            continue
+        title = str(f.get("title") or f.get("name") or "附件")
+        extension = str(f.get("extension") or "").strip().lower()
+        rows.append({"id": f.get("id"), "title": title, "url": f"/zentao/files/{int(f['id'])}",
+                     "extension": extension, "is_image": _is_image_file(title, extension=extension),
+                     "size": _safe_int(f.get("size"))})
+    return rows
+
+
 def story_files(raw: dict | None, page: dict | None = None) -> list[dict]:
     """需求附件（走本系统的 /zentao/files 代理）。详情接口没带附件时取需求页面 JSON 里的。"""
     for source in (raw, page):
         if not isinstance(source, dict):
             continue
         story = source.get("story") if isinstance(source.get("story"), dict) else {}
-        files = story.get("files") or source.get("files") or []
-        if isinstance(files, dict):
-            files = list(files.values())
-        rows = []
-        for f in files if isinstance(files, list) else []:
-            if not isinstance(f, dict) or not str(f.get("id") or "").isdigit():
-                continue
-            title = str(f.get("title") or f.get("name") or "附件")
-            extension = str(f.get("extension") or "").strip().lower()
-            rows.append({"id": f.get("id"), "title": title, "url": f"/zentao/files/{int(f['id'])}",
-                         "extension": extension, "is_image": _is_image_file(title, extension=extension)})
+        rows = zentao_files(story.get("files") or source.get("files"))
         if rows:
             return rows
     return []
@@ -751,6 +891,7 @@ def _is_image_file(name: Any, *, extension: str = "", mime: Any = None) -> bool:
 
 
 __all__ = [
+    "normalize_actions",
     "normalize_bug",
     "normalize_bug_detail",
     "normalize_story",

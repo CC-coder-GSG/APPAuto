@@ -11,6 +11,9 @@ class _TaskClient:
     def __init__(self, task):
         self.task = task
 
+    def get_task_with_fallback(self, task_id):
+        return self.get_task(task_id)
+
     def get_task(self, task_id):
         assert task_id == 42
         return self.task
@@ -20,6 +23,9 @@ class _ExecutionListFallbackClient:
     def __init__(self, task):
         self.task = task
         self.list_calls = []
+
+    def get_task_with_fallback(self, task_id):
+        return self.get_task(task_id)
 
     def get_task(self, task_id):
         if task_id == 17682:

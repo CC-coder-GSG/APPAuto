@@ -116,6 +116,9 @@ def _guarded_form_post(client, url: str, **kwargs):
 
 def _fail_reason(payload) -> str:
     if isinstance(payload, dict):
+        if isinstance(payload.get("message"), dict):  # 字段校验：{"actioncomment": ["不能为空"]}
+            return "；".join("、".join(map(str, v)) if isinstance(v, list) else str(v)
+                             for v in payload["message"].values())
         load = payload.get("load")
         if isinstance(load, dict) and load.get("alert"):
             return str(load["alert"])
@@ -647,6 +650,80 @@ def _parse_page_data(text: str) -> dict:
     if not isinstance(data, dict):
         raise ZentaoWebSessionError("禅道页面 JSON 缺少 data")
     return data
+
+
+# ── 备注（action-comment）──────────────────────────────────────────────────────
+# IPD 5.6 实测（2026-12-23）：v2 没有备注接口，网页「添加备注」表单为
+#   POST action-comment-{task|bug}-{id}.html，字段 actioncomment（HTML）、uid、files[]（可多个，总计 100MB）。
+# 附件挂在新增的 commented 动作上（objectType=comment），在详情页 JSON 的 actions[].files 里返回。
+# 提交前后各读一次详情：能认出本人新增的那条备注，超时 / 响应异常时据此判断是否已保存，绝不重发。
+_COMMENT_TIMEOUT = httpx.Timeout(300.0, connect=10.0)
+
+
+def _read_object_page(client, base: str, object_type: str, object_id: int) -> dict:
+    page = _parse_page_data(client.get(f"{base}/{object_type}-view-{object_id}.json").text)
+    obj = page.get(object_type)
+    if not isinstance(obj, dict) or str(obj.get("id")) != str(object_id):
+        raise ZentaoWebSessionError("禅道中找不到该对象，或当前禅道账号无权查看")
+    return page
+
+
+def _page_actions(page: dict) -> list[dict]:
+    raw = page.get("actions") or []
+    return [a for a in (raw.values() if isinstance(raw, dict) else raw) if isinstance(a, dict)]
+
+
+def add_comment_via_web(login: ZentaoWebLogin, object_type: str, object_id: int, *, comment: str,
+                        files: list[tuple] = ()) -> tuple[dict | None, dict | None]:
+    """以本人账号添加一条备注（可带附件）。files 为 (文件名, 文件对象或 bytes, 类型)。
+
+    返回 (提交后的详情页数据, 新增的动作)；禅道已明确成功但回读失败时对应项为 None。
+    """
+    if object_type not in {"bug", "task"} or int(object_id) <= 0:
+        raise ZentaoWebSessionError("不支持的备注对象")
+    base = login.base_url.rstrip("/")
+    object_id = int(object_id)
+
+    def run(client):
+        before = {str(a.get("id")) for a in _page_actions(_read_object_page(client, base, object_type, object_id))}
+        payload, problem = None, None
+        try:
+            response = _guarded_form_post(
+                client, f"{base}/action-comment-{object_type}-{object_id}.html",
+                files=[("actioncomment", (None, comment)), ("uid", (None, "")), *(("files[]", f) for f in files)],
+                headers={"X-Requested-With": "XMLHttpRequest", "X-Zui-Modal": "true"}, timeout=_COMMENT_TIMEOUT,
+            )
+        except _SessionExpired:
+            raise
+        except ZentaoWebSessionError as exc:
+            if not exc.outcome_unknown:
+                raise
+            problem = exc
+        else:
+            try:
+                payload = _loads_lenient(response.text)
+            except ValueError:
+                payload = None
+        payload = payload if isinstance(payload, dict) else {}
+        if "fail" in (payload.get("result"), payload.get("status")):
+            raise ZentaoWebSessionError(f"禅道未保存备注：{_fail_reason(payload)}")
+        page = None
+        try:
+            page = _read_object_page(client, base, object_type, object_id)
+        except Exception as exc:  # noqa: BLE001 — 备注可能已保存，不能因回读失败报错让人重发
+            logger.warning("comment readback failed %s#%s: %s", object_type, object_id, type(exc).__name__)
+        mine = [a for a in _page_actions(page or {}) if str(a.get("id")) not in before
+                and str(a.get("action")).lower() == "commented"
+                and str(a.get("actor") or "").lower() == login.account.lower()]
+        if mine:
+            return page, max(mine, key=lambda a: int(a["id"]))
+        if "success" in (payload.get("result"), payload.get("status")):
+            return page, None
+        if page is not None and isinstance(payload.get("load"), dict) and payload["load"].get("alert"):
+            raise ZentaoWebSessionError(f"禅道未保存备注：{_fail_reason(payload)}")
+        raise problem or ZentaoWebSessionError("禅道没有确认备注已保存", outcome_unknown=True)
+
+    return _with_session(login, run)
 
 
 def _normalize_efforts(raw) -> list[dict]:

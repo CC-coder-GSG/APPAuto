@@ -37,7 +37,6 @@ from app.core.db_lifecycle import release_read_transaction
 
 import asyncio
 import logging
-import re
 from concurrent.futures import ThreadPoolExecutor
 from threading import BoundedSemaphore
 
@@ -53,28 +52,21 @@ from app.services.zentao_auth_service import get_valid_token, invalidate_token
 from app.services.zentao_client_service import ZentaoClient, ZentaoAPIError
 from app.services.zentao_build_names import local_build_names
 from app.services.zentao_normalizer import (
+    normalize_actions,
     normalize_bug,
     normalize_story,
     normalize_story_detail,
     normalize_testcase_detail,
+    rewrite_file_urls as _rewrite_file_urls,
     story_files,
     story_label_gaps,
+    story_module_label,
     story_plan_label,
+    story_status_zh,
+    task_type_zh,
+    zentao_files,
 )
 from app.services.zentao_task_status import effective_task_status, task_story_change_pending
-
-# Rewrite Zentao file URLs inside rich-text HTML to the local /zentao/files/{id}
-# proxy so the browser can load them without a direct Zentao session. Mirrors
-# the regex used in app/api/routes/zentao_bug_actions.py.
-_FILE_URL_RE = re.compile(
-    r'(?:https?://)?[^"\'>\s]*/file-(?:read|download|preview)-(\d+)\.[a-zA-Z0-9]+'
-)
-
-
-def _rewrite_file_urls(html: str | None) -> str:
-    if not html:
-        return ""
-    return _FILE_URL_RE.sub(lambda m: f"/zentao/files/{m.group(1)}", html)
 
 logger = logging.getLogger(__name__)
 
@@ -393,7 +385,7 @@ def get_task_detail(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """拉取单个禅道任务详情，供需求测试台「子任务预览」用。
+    """禅道任务详情：基本信息、相关研发需求、附件、子任务、关联 Bug、历史记录（含备注附件）。
 
     时刻字段转上海本地；assignedTo 兼容对象/字符串。失败时返回 error 键。
     """
@@ -406,7 +398,7 @@ def get_task_detail(
 
     def _fetch(c: ZentaoClient):
         try:
-            return c.get_task(task_id), None
+            return c.get_task_with_fallback(task_id), None
         except ZentaoAPIError as exc:
             return None, exc.status_code
         except Exception as exc:  # noqa: BLE001
@@ -442,10 +434,19 @@ def get_task_detail(
             return {"error": "not_found", "message": f"禅道中找不到任务 #{task_id}"}
         return {"error": "fetch_failed", "message": "拉取禅道任务详情失败"}
 
+    users = raw.get("users") if isinstance(raw.get("users"), dict) else {}
+
     def _acc(v, realname=None):
         if isinstance(v, dict):
             return v.get("realname") or realname or v.get("account") or ""
-        return str(realname or v or "")
+        return str(realname or users.get(v) or v or "")
+
+    def _items(value):
+        value = value.values() if isinstance(value, dict) else value or []
+        return [v for v in value if isinstance(v, dict) and v.get("id")]
+
+    def _positive(value):
+        return int(value) if str(value or "").isdigit() and int(value) > 0 else None
 
     def _local(v):
         dt = parse_external_datetime_to_local_naive(v) if v else None
@@ -457,8 +458,8 @@ def get_task_detail(
         parent_id = int(raw.get("parent") or 0)
     except (TypeError, ValueError):
         parent_id = 0
-    parent_name = None
-    if parent_id > 0:
+    parent_name = raw.get("parentName") or None
+    if parent_id > 0 and not parent_name:
         try:
             pctx = _get_client_ctx(current_user.id, db)
             if pctx:
@@ -468,10 +469,42 @@ def get_task_detail(
         except Exception:  # noqa: BLE001
             parent_name = None
 
+    story_id = _positive(raw.get("story"))
+    story_detail = {
+        "id": story_id,
+        "title": raw.get("storyTitle") or "",
+        "status": raw.get("storyStatus") or "",
+        "status_zh": story_status_zh(raw.get("storyStatus")),
+        "version": raw.get("latestStoryVersion") or raw.get("storyVersion"),
+        "spec": _rewrite_file_urls(raw.get("storySpec")),
+        "verify": _rewrite_file_urls(raw.get("storyVerify")),
+        "files": zentao_files(raw.get("storyFiles")),
+        # 只从执行列表找回的任务没有需求正文，前端提示去看需求详情
+        "content_unavailable": "storySpec" not in raw,
+    } if story_id else None
+
     return {
         "id": raw.get("id"),
         "name": raw.get("name"),
         "type": raw.get("type"),
+        "type_zh": task_type_zh(raw.get("type")),
+        "execution": raw.get("executionName") or "",
+        "module": story_module_label(raw, {"modulePath": raw.get("modulePath")}),
+        "keywords": raw.get("keywords") or "",
+        "mailto": "、".join(_acc(a.strip()) for a in str(raw.get("mailto") or "").split(",") if a.strip()),
+        "opened_by": _acc(raw.get("openedBy")),
+        "opened_date": _local(raw.get("openedDate")),
+        "closed_by": _acc(raw.get("closedBy")),
+        "closed_date": _local(raw.get("closedDate")),
+        "deleted": str(raw.get("deleted") or "0") in ("1", "True", "true"),
+        "story_detail": story_detail,
+        "files": zentao_files(raw.get("files")),
+        "children": [{"id": c["id"], "name": c.get("name") or "", "status": c.get("status") or "",
+                      "assigned_to": _acc(c.get("assignedTo"), c.get("assignedToRealName"))}
+                     for c in _items(raw.get("children"))],
+        "linked_bugs": [{"id": b["id"], "title": b.get("title") or ""} for b in _items(raw.get("linkedBugs"))],
+        "actions": normalize_actions(raw.get("actions"), users, "task"),
+        "history_unavailable": "actions" not in raw,
         "status": effective_task_status(raw),
         "task_story_change_pending": task_story_change_pending(raw),
         "task_story_version": raw.get("storyVersion"),

@@ -547,37 +547,42 @@ class ZentaoClient:
         v2 详情几乎从不带 actions，原先是"先 v2、再页面"两次串行往返；
         两个都是只读请求，这里并行发出，预览等待时间从两次之和降为较慢的一次。
         """
-        page_future = _BUG_PAGE_POOL.submit(self.get_page, f"bug-view-{bug_id}.json")
+        return self._detail_with_page('bug', bug_id, self.get_bug)
+
+    def get_task_with_fallback(self, task_id: int) -> dict | None:
+        """任务详情 + 页面 JSON 里的历史记录、用户姓名、所属执行、关联 Bug；两个只读请求并行。"""
+        return self._detail_with_page('task', task_id, self.get_task)
+
+    def _detail_with_page(self, kind: str, object_id: int, getter) -> dict | None:
+        page_future = _BUG_PAGE_POOL.submit(self.get_page, f"{kind}-view-{object_id}.json")
         raw: dict | list | None = None
         try:
-            raw = self.get_bug(bug_id)
+            raw = getter(object_id)
         except ZentaoAPIError as exc:
             if exc.status_code == 401:
                 page_future.cancel()
                 raise
-            logger.info("get_bug_with_fallback: v2 失败 bug_id=%s status=%s，回退页面 JSON",
-                        bug_id, exc.status_code)
+            logger.info("%s detail: v2 失败 id=%s status=%s，回退页面 JSON", kind, object_id, exc.status_code)
             raw = None
-        if raw and 'actions' in raw:
-            page_future.cancel()
-            return raw
-
         try:
             page = page_future.result()
         except Exception:
             if not raw:
                 raise
-            logger.warning('Bug #%s page history unavailable; v2 detail remains readable', bug_id)
+            logger.warning('%s #%s page history unavailable; v2 detail remains readable', kind, object_id)
             return raw
         if isinstance(page, dict):
-            bug = page.get("bug") or page
-            if not isinstance(bug, dict) or str(bug.get('id')) != str(bug_id):
+            obj = page.get(kind) or page
+            if not isinstance(obj, dict) or str(obj.get('id')) != str(object_id):
                 return raw or None
             if isinstance(raw, dict):
-                bug = {**bug, **raw}
-            if isinstance(bug, dict) and "actions" not in bug and "actions" in page:
-                bug = {**bug, "actions": page["actions"]}
-            return bug
+                obj = {**obj, **raw}
+            for key in ("actions", "users", "linkedBugs", "modulePath"):
+                if key not in obj and key in page:
+                    obj = {**obj, key: page[key]}
+            if not obj.get("executionName") and isinstance(page.get("execution"), dict):
+                obj = {**obj, "executionName": page["execution"].get("name")}
+            return obj
         return raw or None
 
     def get_story(self, story_id: int) -> dict | None:

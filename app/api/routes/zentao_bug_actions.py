@@ -48,7 +48,7 @@ from app.services.zentao_auth_service import get_valid_token, invalidate_token
 from app.services.zentao_build_names import clean_build_name, resolve_build_labels
 from app.services.zentao_bug_form import BugFormAccessError, read_bug_create_form, sanitize_steps_html
 from app.services.zentao_client_service import ZentaoClient, ZentaoAPIError
-from app.services.zentao_normalizer import normalize_bug_detail
+from app.services.zentao_normalizer import normalize_bug_detail, rewrite_file_urls
 from app.utils.time_utils import local_now
 
 logger = logging.getLogger(__name__)
@@ -945,20 +945,8 @@ def get_bug_preview(
         except Exception as exc:  # noqa: BLE001 — 名称解析失败时保留编号，不影响预览
             logger.warning("bug preview build name resolve failed bug=%s err=%s", zt_id, exc)
 
-    # 将 steps / actions.comment / file url 里的 file-read/file-download 内联
-    # 图片 URL 替换为 OmniQA 代理路径。兼容绝对路径 (http://...) 和相对路径
-    # (/zentao/file-read-xxx.png)。
-    _FILE_URL_RE = re.compile(r'(?:https?://)?[^"\'>\s]*/file-(?:read|download|preview)-(\d+)\.[a-zA-Z0-9]+')
-
-    def _rewrite(html: str) -> str:
-        return _FILE_URL_RE.sub(lambda m: f"/zentao/files/{m.group(1)}", html)
-
-    if preview.get("steps"):
-        preview["steps"] = _rewrite(preview["steps"])
-
-    for act in preview.get("actions") or []:
-        if act.get("comment"):
-            act["comment"] = _rewrite(act["comment"])
+    # steps / 附件里的禅道文件地址换成本系统代理路径（actions 的备注已在归一化时处理）
+    preview["steps"] = rewrite_file_urls(preview.get("steps"))
 
     # 附件：直接用 file_id 构建代理 URL，比正则解析 URL 更可靠
     for f in preview.get("files") or []:
@@ -966,7 +954,7 @@ def get_bug_preview(
         if fid:
             f["url"] = f"/zentao/files/{fid}"
         elif f.get("url"):
-            f["url"] = _rewrite(f["url"])
+            f["url"] = rewrite_file_urls(f["url"])
 
     return preview
 

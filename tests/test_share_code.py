@@ -193,7 +193,7 @@ def test_purge_only_touches_expired_folders_created_here(cloud):
 def test_story_files_come_from_detail_or_page_and_use_the_local_proxy():
     from app.services.zentao_normalizer import story_files
     row = {"id": "7", "title": "坐标系", "extension": "LOC", "webPath": "http://zentao.internal/x"}
-    expected = [{"id": "7", "title": "坐标系", "url": "/zentao/files/7", "extension": "loc", "is_image": False}]
+    expected = [{"id": "7", "title": "坐标系", "url": "/zentao/files/7", "extension": "loc", "is_image": False, "size": None}]
     assert story_files({"files": {"7": row}}) == expected
     assert story_files({"story": {"id": 1, "files": [row, {"id": "bad"}]}}) == expected
     assert story_files({"id": 1}, {"story": {"files": {"7": row}}}) == expected

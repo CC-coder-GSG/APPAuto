@@ -1,6 +1,7 @@
 import { wireImageViewer, closeImageViewer } from './image-viewer.js';
 import { api } from '../api.js';
 import { renderTaskStoryChangeBadge } from '../utils.js?v=20261126-hc-1';
+import { commentActive, fmtSize, mountComment, openComment } from './preview-comment.js?v=20261223-cm-1';
 
 // Unified preview modal for Zentao stories / bugs / testcases / tasks.
 // Exposes:
@@ -14,6 +15,8 @@ import { renderTaskStoryChangeBadge } from '../utils.js?v=20261126-hc-1';
 //  - 网络：同一实体的并发请求合并；60 秒内直接用缓存，10 分钟内先显示缓存再后台刷新；
 //    鼠标在预览按钮上停留 120ms 即预取，点开时多半已就绪。
 //  - 测试工作台原有的独立 Bug 预览弹窗（overall-test.js）已并入这里。
+// 2026-12-23：任务预览补齐相关研发需求 / 附件 / 子任务 / 关联 Bug / 历史记录；Bug 与任务可直接添加备注
+//   （preview-comment.js）；备注里的附件与正文附件一样可下载、可生成分享码。样式 weave.css R36。
 
 const MODAL_ID = 'entityPreviewModal';
 const FRESH_MS = 60_000;
@@ -21,6 +24,8 @@ const KEEP_MS = 10 * 60_000;
 const PREFETCH_DELAY_MS = 120;
 const _cache = { story: new Map(), bug: new Map(), testcase: new Map(), task: new Map() };
 const _inflight = new Map();
+const _revision = new Map(); // `${kind}:${id}` → 本页写入次数；写入前发出的读取结果作废
+let _trail = [];             // 在弹窗里点开关联对象时的返回路径
 let _previewGeneration = 0;
 let _current = null; // { kind, id }
 let _lastFocus = null;
@@ -55,10 +60,12 @@ function _cacheSet(type, id, data) {
 function _fetchDetail(kind, id) {
   const key = `${kind}:${id}`;
   if (_inflight.has(key)) return _inflight.get(key);
+  const revision = _revision.get(key);
   const promise = (async () => {
     const res = await api(_ENDPOINT[kind](id));
     const data = await res.json();
     if (!data || data.error) throw new Error(data?.message || '加载失败');
+    if (_revision.get(key) !== revision) return _cache[kind].get(id)?.data || data; // 期间刚加了备注，别用旧内容盖掉
     _cacheSet(kind, id, data);
     return data;
   })();
@@ -216,7 +223,7 @@ function _wireProxyDownloads(containerEl) {
     a.dataset.proxyWired = '1';
     const url = a.getAttribute('href');
     const filename = a.getAttribute('data-filename') || _filenameFromUrl(url);
-    const share = _shareBtn(url, a.getAttribute('data-filename') || '');
+    const share = 'noShare' in a.dataset ? '' : _shareBtn(url, a.getAttribute('data-filename') || '');
     if (!a.title) a.title = `下载：${a.getAttribute('data-filename') || a.textContent.trim() || filename}`;
     if (share) { // 与 shareGroup() 同结构；链接来自富文本，移动原节点而不是重拼 HTML
       const group = document.createElement('span');
@@ -267,6 +274,9 @@ const _ICON = {
   steps: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>',
   gear: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   file: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
+  down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>',
+  back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
+  note: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/><path d="M13 8.5v7"/><path d="M9.5 12h7"/></svg>',
   alert: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
 };
 
@@ -289,6 +299,8 @@ function ensureModalRoot() {
           <div id="entityPreviewMeta" class="epv-meta"></div>
         </div>
         <div class="epv-actions">
+          <button type="button" id="entityPreviewBack" class="epv-open" hidden>${_ICON.back}<span>返回</span></button>
+          <button type="button" id="entityPreviewNote" class="epv-open" hidden>${_ICON.note}<span>添加备注</span></button>
           <a id="entityPreviewExtLink" class="epv-open" target="_blank" rel="noopener noreferrer" hidden>${_ICON.external}<span>在禅道打开</span></a>
           <button type="button" id="entityPreviewClose" class="epv-close" aria-label="关闭预览" title="关闭（Esc）">${_ICON.x}</button>
         </div>
@@ -301,6 +313,17 @@ function ensureModalRoot() {
   root.addEventListener('mousedown', (e) => { root._downOnBackdrop = e.target === root; });
   root.addEventListener('click', (e) => { if (e.target === root && root._downOnBackdrop) close(); });
   root.querySelector('#entityPreviewClose').addEventListener('click', close);
+  root.querySelector('#entityPreviewNote').addEventListener('click', () => { if (_current) openComment(_current.kind, _current.id); });
+  root.querySelector('#entityPreviewBack').addEventListener('click', () => { const prev = _trail.pop(); if (prev) _genericOpen(prev.kind, prev.id); });
+  root.addEventListener('click', (e) => {
+    const link = e.target.closest('[data-epv-open]');
+    if (link) {
+      const [kind, id] = link.dataset.epvOpen.split(':');
+      if (_current && _RENDER[kind]) { _trail.push(_current); _genericOpen(kind, id); }
+    }
+    const more = e.target.closest('[data-epv-more]');
+    if (more) { more.previousElementSibling.classList.remove('is-clamped'); more.remove(); }
+  });
   return root;
 }
 
@@ -323,6 +346,7 @@ function close() {
   releasePreviewImages();
   _previewGeneration++;
   _current = null;
+  _trail = [];
   const root = document.getElementById(MODAL_ID);
   if (!root || root.hidden) return;
   root.hidden = true;
@@ -362,6 +386,8 @@ function _setKicker(kind, id) {
   badge.textContent = info.label;
   badge.className = `epv-kind epv-kind--${kind}`;
   root.querySelector('#entityPreviewId').textContent = `${info.prefix}${id}`;
+  root.querySelector('#entityPreviewBack').hidden = !_trail.length;
+  root.querySelector('#entityPreviewNote').hidden = true; // 由 _renderHistory 按能否备注打开
 }
 
 function _setHeader(kind, data, chips = []) {
@@ -376,9 +402,9 @@ function _setHeader(kind, data, chips = []) {
   return { meta };
 }
 
-const section = (title, icon, content, { tone = '', count = null } = {}) => `
+const section = (title, icon, content, { tone = '', count = null, tools = '' } = {}) => `
   <section class="epv-section${tone ? ` epv-section--${tone}` : ''}">
-    <div class="epv-section-head">${icon || ''}<span>${escapeHtml(title)}</span>${count != null ? `<span class="epv-count">${count}</span>` : ''}</div>
+    <div class="epv-section-head">${icon || ''}<span>${escapeHtml(title)}</span>${count != null ? `<span class="epv-count">${count}</span>` : ''}${tools}</div>
     <div class="epv-section-body">${content}</div>
   </section>`;
 
@@ -458,19 +484,84 @@ function _fileName(f) {
   return title && f.extension && !title.toLowerCase().endsWith(`.${f.extension}`) ? `${title}.${f.extension}` : title;
 }
 
+const _fileList = (files) => (Array.isArray(files) ? files.filter((f) => f && f.url) : []);
+
 function _renderFiles(files) {
-  const list = Array.isArray(files) ? files.filter((f) => f && f.url) : [];
-  if (!list.length) return '';
+  const count = _fileList(files).length;
+  return count ? section('附件', _ICON.clip, _filesHtml(files), { count }) : '';
+}
+
+// 附件列表：图片出缩略图，其余出文件条；都带下载和分享码。正文附件、需求附件、备注附件共用
+function _filesHtml(files) {
+  const list = _fileList(files);
   const images = list.filter((f) => f.is_image);
   const others = list.filter((f) => !f.is_image);
   const gallery = images.length ? `<div class="epv-gallery">${images.map((f) => `
       <figure class="epv-thumb">
         <img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.title || '图片附件')}" data-caption="${escapeHtml(f.title || '')}" loading="lazy">
-        <figcaption><span title="${escapeHtml(f.title || '')}">${escapeHtml(f.title || '图片附件')}</span>${_shareBtn(f.url, _fileName(f), { label: '' })}</figcaption>
+        <figcaption><span title="${escapeHtml(f.title || '')}">${escapeHtml(f.title || '图片附件')}</span><a class="epv-dl" href="${escapeHtml(f.url)}" data-filename="${escapeHtml(_fileName(f) || '图片附件')}" data-no-share title="下载：${escapeHtml(f.title || '图片附件')}" aria-label="下载 ${escapeHtml(f.title || '图片附件')}">${_ICON.down}</a>${_shareBtn(f.url, _fileName(f), { label: '' })}</figcaption>
       </figure>`).join('')}</div>` : '';
   const fileLinks = others.length ? `<div class="epv-files">${others.map((f) => `
-      <a class="epv-file" href="${escapeHtml(f.url)}" data-filename="${escapeHtml(_fileName(f))}" target="_blank" rel="noopener noreferrer">${_ICON.file}<span>${escapeHtml(f.title || f.url)}</span></a>`).join('')}</div>` : '';
-  return section('附件', _ICON.clip, gallery + fileLinks, { count: list.length });
+      <a class="epv-file" href="${escapeHtml(f.url)}" data-filename="${escapeHtml(_fileName(f))}" target="_blank" rel="noopener noreferrer">${_ICON.file}<span>${escapeHtml(f.title || f.url)}</span>${f.size ? `<small>${fmtSize(f.size)}</small>` : ''}${_ICON.down}</a>`).join('')}</div>` : '';
+  return gallery + fileLinks;
+}
+
+// ─── 历史记录 + 添加备注（Bug / 任务共用）─────────────────────────────────────
+function _changesHtml(changes) {
+  if (!changes?.length) return '';
+  const labels = [...new Set(changes.map((c) => c.label))];
+  return `<details class="epv-tl-changes"><summary>修改了 ${escapeHtml(labels.slice(0, 4).join('、'))}${labels.length > 4 ? ` 等 ${labels.length} 项` : ''}</summary>
+    <ul>${changes.map((c) => `<li${c.long ? ' class="is-long"' : ''}><b>${escapeHtml(c.label)}</b>${c.old ? `<del>${escapeHtml(c.old)}</del>` : ''}${c.new ? `<ins>${escapeHtml(c.new)}</ins>` : '<i>清空</i>'}</li>`).join('')}</ul></details>`;
+}
+
+function _historySection(data) {
+  const actions = Array.isArray(data.actions) ? data.actions : [];
+  const list = actions.length ? `<ol class="epv-timeline">${actions.map((a) => `
+        <li${a.id ? ` data-action-id="${escapeHtml(a.id)}"` : ''}${a.action === 'commented' ? ' class="is-comment"' : ''}>
+          <div class="epv-tl-head"><b>${escapeHtml(a.actor || '系统')}</b><span>${escapeHtml(a.action_zh || a.action || '')}</span><time>${escapeHtml(_shortDate(a.date))}</time></div>
+          ${a.comment ? `<div class="entity-preview-rich epv-rich epv-tl-body">${_sanitize(a.comment)}</div>` : ''}
+          ${_fileList(a.files).length ? `<div class="epv-tl-files">${_filesHtml(a.files)}</div>` : ''}
+          ${_changesHtml(a.changes)}
+        </li>`).join('')}
+      </ol>`
+    : `<span class="epv-empty">${data.history_unavailable ? '历史记录暂时读取不到，可稍后重新打开，或在禅道查看' : '暂无历史记录'}</span>`;
+  return section('历史记录', _ICON.history, `${data.deleted ? '' : '<div id="epvCommentHost" hidden></div>'}${list}`, { count: actions.length || null });
+}
+
+function _mountComment(kind, data) {
+  const host = document.getElementById('epvCommentHost');
+  if (!host) return;
+  const id = Number(data.id);
+  document.getElementById('entityPreviewNote').hidden = false;
+  mountComment(host, { kind, id, label: _KIND[kind].label, onSaved: (result) => _onCommentSaved(kind, id, result) });
+}
+
+function _onCommentSaved(kind, id, result) {
+  const key = `${kind}:${id}`;
+  _revision.set(key, (_revision.get(key) || 0) + 1);
+  _inflight.delete(key);
+  const data = _cache[kind].get(id)?.data;
+  const showing = _current?.kind === kind && _current.id === id;
+  if (!data || !result.actions) { // 已保存但没读回历史：重新拉取
+    _cache[kind].delete(id);
+    if (showing) _genericOpen(kind, id, { force: true });
+    return;
+  }
+  const next = { ...data, actions: result.actions, history_unavailable: false };
+  _cacheSet(kind, id, next);
+  if (!showing) return;
+  _rerender(kind, next);
+  const row = document.querySelector(`#entityPreviewBody [data-action-id="${Number(result.action_id)}"]`);
+  row?.classList.add('is-new');
+  row?.scrollIntoView({ block: 'center' });
+}
+
+function _rerender(kind, data) {
+  const panel = document.getElementById(MODAL_ID);
+  const top = panel.scrollTop;
+  releasePreviewImages();
+  _RENDER[kind](data);
+  panel.scrollTop = top;
 }
 
 function _renderBug(data) {
@@ -483,14 +574,6 @@ function _renderBug(data) {
     data.resolution_zh ? chip(data.resolution_zh, 'ok') : '',
   ]);
   const body = document.getElementById('entityPreviewBody');
-  const actions = Array.isArray(data.actions) ? data.actions : [];
-  const timeline = actions.length ? section('流转记录', _ICON.history, `
-      <ol class="epv-timeline">${actions.map((a) => `
-        <li>
-          <div class="epv-tl-head"><b>${escapeHtml(a.actor || '系统')}</b><span>${escapeHtml(a.action_zh || a.action || '')}</span><time>${escapeHtml(_shortDate(a.date))}</time></div>
-          ${a.comment ? `<div class="entity-preview-rich epv-rich epv-tl-body">${_sanitize(a.comment)}</div>` : ''}
-        </li>`).join('')}
-      </ol>`, { count: actions.length }) : '';
   body.innerHTML = `
     ${facts([
       ['指派给', data.assigned_to],
@@ -508,9 +591,10 @@ function _renderBug(data) {
     ])}
     ${section('复现步骤', _ICON.bug, rich(data.steps, '无步骤描述'), { tone: 'bad' })}
     ${_renderFiles(data.files)}
-    ${timeline}
+    ${_historySection(data)}
   `;
   _afterRender(body);
+  _mountComment('bug', data);
 }
 
 // ─── Testcase renderer ──────────────────────────────────────────────────────
@@ -552,16 +636,42 @@ function _renderTestcase(data) {
 const _TASK_STATUS_ZH = { wait: '未开始', doing: '进行中', changed: '进行中', done: '已完成', pause: '已暂停', cancel: '已取消', closed: '已关闭' };
 const _TASK_TONE = { wait: '', doing: 'info', changed: 'info', done: 'ok', pause: 'warn', cancel: 'muted', closed: 'muted' };
 
+const _entityLink = (kind, id, text, extra = '') => `<li><button type="button" class="epv-link" data-epv-open="${kind}:${Number(id)}"><b>${_KIND[kind].prefix}${Number(id)}</b><span>${escapeHtml(text)}</span></button>${extra}</li>`;
+const _linkList = (title, icon, items) => (items.length ? section(title, icon, `<ul class="epv-links">${items.join('')}</ul>`, { count: items.length }) : '');
+
+function _taskStorySection(story) {
+  if (!story?.id) return '';
+  const content = story.content_unavailable
+    ? '<span class="epv-empty">需求内容暂时读取不到，可点上方标题查看需求详情</span>'
+    : `<div class="epv-clamp is-clamped"><h4>需求描述</h4>${rich(story.spec, '该需求暂无描述')}
+        ${story.verify ? `<h4>验收标准</h4>${rich(story.verify, '')}` : ''}</div>
+      <button type="button" class="secondary epv-more" data-epv-more>展开全部需求内容</button>`;
+  return section('相关研发需求', _ICON.doc, `
+    <ul class="epv-links">${_entityLink('story', story.id, story.title || '查看需求详情', `${chip(story.status_zh, story.status === 'closed' ? 'muted' : 'info')}${story.version ? chip(`v${story.version}`) : ''}`)}</ul>
+    ${content}
+    ${_fileList(story.files).length ? `<h4>需求附件</h4>${_filesHtml(story.files)}` : ''}`);
+}
+
+// 需求内容较短时不需要「展开」；图片加载完高度会变，所以加载后再量一次
+function _fitClamps(body) {
+  body.querySelectorAll('.epv-clamp.is-clamped').forEach((box) => {
+    const more = box.nextElementSibling;
+    if (more?.matches('[data-epv-more]')) more.hidden = box.scrollHeight <= box.clientHeight + 4;
+  });
+}
+
 function _renderTask(data) {
   const statusZh = _TASK_STATUS_ZH[data.status] || data.status || '';
   const isCompleted = data.status === 'done' || data.status === 'closed';
   const hierarchy = data.is_parent
     ? chip('父任务', 'info')
-    : (data.parent ? chip(`子任务 · 父任务 ${data.parent_name || `#${data.parent}`}`, 'purple') : '');
+    : (data.parent ? chip('子任务', 'purple') : '');
   _setHeader('task', data, [
     chip(statusZh, _TASK_TONE[data.status] || ''),
     hierarchy,
-    data.story ? chip(`关联需求 s#${data.story}`) : '',
+    data.deleted ? chip('禅道已删除', 'bad') : '',
+    chip(data.type_zh),
+    Number(data.pri) ? chip(`P${data.pri}`, Number(data.pri) <= 1 ? 'bad' : '') : '',
   ]);
   const body = document.getElementById('entityPreviewBody');
   const hours = (v) => (v != null && v !== '' ? `${v} h` : '');
@@ -569,6 +679,9 @@ function _renderTask(data) {
     ${renderTaskStoryChangeBadge(data, data.id) ? `<div class="epv-banner">${renderTaskStoryChangeBadge(data, data.id)}</div>` : ''}
     ${facts([
       ['指派', data.assigned_to],
+      ['所属执行', data.execution],
+      ['所属模块', data.module],
+      ['创建', who(data.opened_by, data.opened_date)],
       ['预计工时', hours(data.estimate)],
       ['已消耗', hours(data.consumed)],
       ['剩余', hours(data.left)],
@@ -577,14 +690,25 @@ function _renderTask(data) {
       ['实际开始', _shortDate(data.real_started)],
       ['完成者', isCompleted ? (data.finished_by || '禅道未记录') : ''],
       ['完成时间', _shortDate(data.finished_date)],
+      ['关闭', who(data.closed_by, data.closed_date)],
+      ['抄送', data.mailto],
+      ['关键词', data.keywords],
     ])}
-    ${data.desc ? section('任务描述', _ICON.doc, rich(data.desc, '')) : ''}
+    ${data.parent ? `<ul class="epv-links epv-parent">${_entityLink('task', data.parent, `父任务：${data.parent_name || ''}`)}</ul>` : ''}
+    ${section('任务描述', _ICON.steps, rich(data.desc, '该任务暂无描述'))}
+    ${_taskStorySection(data.story_detail)}
+    ${_renderFiles(data.files)}
+    ${_linkList('子任务', _ICON.check, (data.children || []).map((c) => _entityLink('task', c.id, c.name, `${c.status !== 'closed' && c.assigned_to ? `<small>${escapeHtml(c.assigned_to)}</small>` : ''}${chip(_TASK_STATUS_ZH[c.status] || c.status, _TASK_TONE[c.status] || '')}`)))}
+    ${_linkList('关联 Bug', _ICON.bug, (data.linked_bugs || []).map((b) => _entityLink('bug', b.id, b.title)))}
+    ${_historySection(data)}
   `;
   _afterRender(body);
+  _mountComment('task', data);
 }
 
 function _afterRender(body) {
-  _loadProxyImages(body);
+  _fitClamps(body);
+  _loadProxyImages(body).then(() => _fitClamps(body));
   _wireProxyDownloads(body);
 }
 
@@ -616,11 +740,8 @@ async function _genericOpen(kind, id, { force = false } = {}) {
       const data = await _fetchDetail(kind, numericId);
       if (generation !== _previewGeneration) return;
       if (JSON.stringify(data) !== JSON.stringify(hit.data) && !_viewerOpen()) {
-        const panel = document.querySelector(`#${MODAL_ID}`);
-        const top = panel ? panel.scrollTop : 0;
-        releasePreviewImages();
-        renderFn(data);
-        if (panel) panel.scrollTop = top;
+        if (commentActive(kind, numericId)) { _setFoot('禅道内容有更新，写完备注后重新打开即可看到'); return; }
+        _rerender(kind, data);
         _setFoot('已更新为禅道最新数据');
       } else {
         _setFoot(_FOOT_NOTE);
@@ -643,10 +764,12 @@ async function _genericOpen(kind, id, { force = false } = {}) {
   }
 }
 
-function openStory(id) { return _genericOpen('story', id); }
-function openBug(id) { return _genericOpen('bug', id); }
-function openTestcase(id) { return _genericOpen('testcase', id); }
-function openTask(id) { return _genericOpen('task', id); }
+// 从页面上打开是新的起点；弹窗内点关联对象走 data-epv-open，保留返回路径
+function _openFresh(kind, id) { _trail = []; return _genericOpen(kind, id); }
+function openStory(id) { return _openFresh('story', id); }
+function openBug(id) { return _openFresh('bug', id); }
+function openTestcase(id) { return _openFresh('testcase', id); }
+function openTask(id) { return _openFresh('task', id); }
 
 /** 预取（悬停预览按钮时调用）：缓存新鲜或已在途则什么都不做 */
 function prefetch(kind, id) {
@@ -773,6 +896,7 @@ async function openTaskStoryChange(id) {
   if (!taskId) return;
   const generation = ++_previewGeneration;
   _current = { kind: 'task-story-change', id: taskId };
+  _trail = [];
   openModal();
   _renderLoading('task', taskId);
   try {
