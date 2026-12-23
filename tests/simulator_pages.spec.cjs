@@ -27,7 +27,10 @@ const schema = { version: 2, sections: [{ id: 'sounder', title: '海洋测量', 
   { id: 'path', section: 'motion', title: '路径', mode: 'apply', submit_label: '开始路径', fields: [{ key: 'motion_path.params.legs', label: '航点', type: 'text', multiline: true, default: '1 1 1 0' }] },
   { id: 'joy', section: 'motion', title: '摇杆', widget: 'joystick' },
   { id: 'inject', section: 'sounder', title: '注入', mode: 'apply', submit_label: '注入一行', fields: [{ key: 'sounder.inject', label: '内容', type: 'text', default: 'A', presets: [{ label: '南方', value: '@SIC' }] }] },
-  { id: 'log', section: 'sounder', title: '记录', widget: 'log', log: { state: 'sounder.traffic', newest_first: true, columns: [{ key: 'time', label: '时间' }, { key: 'text', label: '内容' }] } }] };
+  { id: 'log', section: 'sounder', title: '记录', widget: 'log', log: { state: 'sounder.traffic', newest_first: true, columns: [{ key: 'time', label: '时间' }, { key: 'text', label: '内容' }] } },
+  { id: 'biglog', section: 'sounder', title: '通信', widget: 'log', wide: true, log: { state: 'sounder.traffic', query: 'sounder_log', newest_first: true, columns: [{ key: 'direction', label: '方向', map: { p: '软件 → 接收机', r: '接收机 → 软件' } }, { key: 'text', label: '内容', mono: true }],
+    filters: [{ key: 'sender', label: '发送方', options: [{ value: 'phone', label: '软件' }, { value: 'receiver', label: '接收机' }] }, { key: 'kind', label: '内容', options: [{ value: 'depth', label: '水深' }, { value: 'link', label: '供电' }] }] } }] };
+const bigLog = Array.from({ length: 700 }, (_, i) => ({ seq: i + 1, time: '10:00:00.000', direction: i % 100 ? 'r' : 'p', sender: i % 100 ? 'receiver' : 'phone', kind: i % 100 ? 'depth' : 'link', text: i % 100 ? `水深 ${i + 1}` : `<b>供电 ${i + 1}</b>` }));
 
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -37,6 +40,7 @@ const schema = { version: 2, sections: [{ id: 'sounder', title: '海洋测量', 
       page.setDefaultTimeout(5000);
       const sent = [];
       let onlinePolls = 0;
+      const soundersLog = ({ after, epoch }) => { const all = [...bigLog, ...page.__extra || []].filter((r) => epoch !== 'e' || r.seq > after); const records = all.slice(0, 400); return { epoch: 'e', last: records.length ? records.at(-1).seq : after, more: all.length > 400, capacity: 5000, records }; };
       let conflict = busy;
       const list = [receiver(20, true), receiver(3, true), ...Array.from({ length: 8 }, (_, i) => receiver(100 + i, false))];
       const form = (draft) => {
@@ -54,7 +58,7 @@ const schema = { version: 2, sections: [{ id: 'sounder', title: '海洋测量', 
         if (url.pathname === '/api/simulator/devices') return route.fulfill({ json: { agent_enabled: true, devices: [{ device_id: 'D', name: '笔记本', online: true }] } });
         const body = req.method() === 'POST' ? req.postDataJSON() : null;
         if (url.pathname.endsWith('/query')) { await new Promise((r) => setTimeout(r, 60));
-          const answer = body.name === 'identity_catalog' ? catalog : body.name === 'service_log' ? { last: 3, lines: logLines.filter((l) => l.seq > body.args.after) }
+          const answer = body.name === 'identity_catalog' ? catalog : body.name === 'sounder_log' ? soundersLog(body.args) : body.name === 'service_log' ? { last: 3, lines: logLines.filter((l) => l.seq > body.args.after) }
             : body.name === 'satellite_online' ? (onlinePolls++ < 1 ? { pending: true } : { satellites: [sat(7, 5, 5)], missing: ['QZSS'], stale: [], errors: [] }) : data[body.name] || form(body.args.draft);
           return route.fulfill({ json: { ok: true, data: answer } }); }
         if (url.pathname.endsWith('/claim')) { conflict = false; sent.push({ claim: body.receiver_ids, takeover: body.takeover }); return route.fulfill({ json: {} }); }
@@ -96,6 +100,42 @@ const schema = { version: 2, sections: [{ id: 'sounder', title: '海洋测量', 
     await page.click('button:has-text("注入一行")');
     await page.waitForFunction(() => document.querySelector('[data-sim-grouplog] tbody td:nth-child(2)').textContent === '新');
     assert.deepEqual(sent.at(-1).payload, { sounder: { inject: '@SIC' } });
+
+    // 通信记录：完整记录分页读完；按发送方、内容、文字筛选；翻看旧记录时不跳；暂停、清空、恢复
+    const log = '[data-sim-logtools="biglog"]';
+    const texts = () => page.$$eval(`${log} tbody td:nth-child(2)`, (els) => els.map((el) => el.textContent));
+    const note = (text) => page.waitForFunction(([sel, want]) => document.querySelector(`${sel} [data-sim-lognote]`).textContent.includes(want), [log, text]);
+    await note('符合 700 条，共 700 条');
+    assert.deepEqual([(await texts()).length, (await texts())[0]], [300, '水深 700']);
+    await page.click(`${log} [data-sim-logop="more"]`);
+    assert.equal((await texts()).length, 600);
+    await page.click(`${log} button:has-text("软件 7")`);
+    await note('符合 7 条');
+    assert.equal((await texts())[0], '<b>供电 601</b>');
+    await page.click(`${log} button:has-text("水深 693")`);
+    await page.waitForSelector(`${log} >> text=没有符合条件的记录`);
+    await page.click(`${log} button:has-text("软件 7")`);
+    await page.fill(`${log} [data-sim-logsearch]`, '接收机 69');
+    await note('符合 17 条');
+    await page.fill(`${log} [data-sim-logsearch]`, '');
+    await page.click(`${log} [data-sim-logchip="kind"][data-value=""]`);
+    const box = page.locator(`${log} [data-sim-grouplog]`);
+    const topRow = () => box.evaluate((el) => { const y = el.getBoundingClientRect().top + el.querySelector('thead').offsetHeight; return [...el.querySelectorAll('tbody tr')].find((tr) => tr.getBoundingClientRect().bottom > y + 1).dataset.seq; });
+    await box.evaluate((el) => { el.scrollTop = 2000; });
+    const anchored = await topRow();
+    page.__extra = [{ seq: 701, direction: 'p', sender: 'phone', kind: 'link', text: '新到' }];
+    await note('共 701 条');
+    assert.equal(await topRow(), anchored);
+    await page.click(`${log} [data-sim-logop="pause"]`);
+    page.__extra.push({ seq: 702, direction: 'p', sender: 'phone', kind: 'link', text: '暂停后' });
+    await note('已暂停，新到 1 条');
+    assert.equal((await texts())[0], '新到');
+    await page.click(`${log} [data-sim-logop="pause"]`);
+    assert.equal((await texts())[0], '暂停后');
+    await page.click(`${log} [data-sim-logop="clear"]`);
+    await page.waitForSelector(`${log} >> text=已清空显示`);
+    await page.click(`${log} [data-sim-logop="clear"]`);
+    assert.equal((await texts())[0], '暂停后');
 
     // 身份：搜索型号；校验不过不能应用；没失焦直接点应用时用最新输入；切分区不丢草稿
     await page.click('[data-sim-section="identity"]');

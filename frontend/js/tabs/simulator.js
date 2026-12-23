@@ -14,6 +14,7 @@
 import { api } from '../api.js';
 import { confirmDialog, formDialog, promptDialog } from '../components/dialog.js?v=20261130-bv-1';
 import { createIdentity } from './simulator-identity.js?v=20261223-2';
+import { createLogs } from './simulator-log.js?v=20261223-3';
 import { createMedia } from './simulator-media.js?v=20261223-2';
 import { createMessages } from './simulator-messages.js?v=20261223-2';
 import { createMonitor } from './simulator-monitor.js?v=20261223-2';
@@ -599,6 +600,7 @@ const manager = createReceivers(pageContext);
 const satellites = createSatellites(pageContext);
 const media = createMedia(pageContext);
 const monitor = createMonitor(pageContext);
+const logs = createLogs({ ...pageContext, findGroup });
 // 特殊分区：页面模块和它需要的代理能力
 const PAGES = { [IDENTITY]: [identity, 'query'], [MESSAGES]: [messages, 'query'], [SATELLITES]: [satellites, 'services'], [MEDIA]: [media, 'services'], [MONITOR]: [monitor, 'services'] };
 // 当前显示的那个页面：事件先交给它，没处理的再走通用逻辑
@@ -865,7 +867,7 @@ function groupHtml(group) {
   const more = fields.map((f, i) => (f.advanced ? fieldHtml(group, f, i) : '')).join('');
   const widget = group.widget === 'attitude' ? attitudeHtml()
     : group.widget === 'joystick' ? joystickHtml()
-      : group.widget === 'log' && group.log ? `<div class="sim-tablewrap is-tall" data-sim-grouplog="${esc(group.id)}"></div>` : '';
+      : group.widget === 'log' && group.log ? logs.html(group) : '';
   const presets = !group.quick && (group.presets || []).length
     ? `<div class="sim-presets">${presetButtons(group)}</div>` : '';
   const readouts = (group.readouts || []).length ? `<div class="sim-mini" data-sim-greadouts="${esc(group.id)}"></div>` : '';
@@ -893,7 +895,7 @@ function groupHtml(group) {
     ${more ? `<details class="sim-more"><summary>更多参数</summary><div class="sim-fields">${more}</div></details>` : ''}
     ${applyBar}${actions}
     <p class="sim-group-error" data-sim-gerror="${esc(group.id)}" role="alert" hidden></p>`;
-  const cls = `sim-card sim-group sim-group--${esc(group.widget || 'form')}${group.widget ? ' sim-group--widget' : ''}`;
+  const cls = `sim-card sim-group sim-group--${esc(group.widget || 'form')}${group.widget ? ' sim-group--widget' : ''}${group.wide ? ' sim-group--wide' : ''}`;
   if (group.collapsed) {
     return `<details class="${cls} sim-group--collapsible" data-sim-group="${esc(group.id)}">
       <summary class="sim-group-head"><h3>${esc(group.title || group.id)}</h3>${liveTag}</summary>${body}</details>`;
@@ -998,7 +1000,7 @@ function updateLive() {
   renderLog();
   renderHero();
   renderGroupReadouts();
-  renderGroupLogs();
+  logs.update();
   syncFields();
   renderActions();
   renderPresetsActive();
@@ -1122,26 +1124,6 @@ function renderGroupReadouts() {
   document.querySelectorAll('[data-sim-greadouts]').forEach((box) => {
     const group = findGroup(box.dataset.simGreadouts);
     setHtml(box, ((group && group.readouts) || []).map((spec) => tileHtml(spec, rec, false)).join(''));
-  });
-}
-
-function renderGroupLogs() {
-  const rec = currentReceiver();
-  document.querySelectorAll('[data-sim-grouplog]').forEach((box) => {
-    const spec = (findGroup(box.dataset.simGrouplog) || {}).log;
-    if (!spec) return;
-    const items = getPath(rec, spec.state);
-    const rows = Array.isArray(items) ? [...items] : [];
-    if (spec.newest_first) rows.reverse();
-    const cell = (item, c) => {
-      const value = item == null ? undefined : item[c.key];
-      const text = value == null ? '' : (c.map && c.map[String(value)] != null ? c.map[String(value)] : String(value));
-      const tone = (c.tone && c.tone[String(value)]) || '';
-      return `<td class="${c.mono ? 'is-mono' : ''} ${tone ? `tone-${esc(tone)}` : ''}">${esc(text)}</td>`;
-    };
-    setHtml(box, rows.length
-      ? `<table class="sim-table"><thead><tr>${spec.columns.map((c) => `<th>${esc(c.label || c.key)}</th>`).join('')}</tr></thead><tbody>${rows.map((item) => `<tr>${spec.columns.map((c) => cell(item, c)).join('')}</tr>`).join('')}</tbody></table>`
-      : `<p class="sim-hint">${esc(spec.empty || '暂无记录')}</p>`);
   });
 }
 
@@ -1450,6 +1432,7 @@ async function onClick(e) {
   if (t.closest('[data-sim-offline]')) { S.showOffline = !S.showOffline; updateLive(); return; }
   const page = activePage();
   if (page && await page.onClick(e)) return;
+  if (logs.onClick(e)) return;
   const star = t.closest('[data-sim-star]');
   if (star) {
     e.stopPropagation();
@@ -1550,6 +1533,7 @@ function onInput(e) {
   if (t.id === 'simRcvSearch') { S.search = t.value; renderReceiverList(); return; }
   const page = activePage();
   if (page && page.onInput && page.onInput(e)) return;
+  if (logs.onInput(e)) return;
   if (t.dataset.simRange) {
     // 滑块：同步到数字框；即时组拖动中连续下发
     const number = $(t.dataset.simRange);

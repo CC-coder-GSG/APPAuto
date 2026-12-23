@@ -10714,6 +10714,20 @@ dialog.lt-dialog { width: min(720px, calc(100vw - 32px)); }
 #tab-simulator .sim-commlog b { flex: 0 0 44px; font-weight: 600; color: var(--sim-ok); }
 #tab-simulator .sim-commlog .is-software b { color: var(--w-accent-ink); }
 #tab-simulator .sim-commlog span { min-width: 0; overflow-wrap: anywhere; }
+/* 记录表的筛选工具（结构 js/tabs/simulator-log.js） */
+#tab-simulator .sim-logfilters { display: grid; gap: 8px; margin-bottom: 10px; }
+#tab-simulator .sim-logfilters[hidden], #tab-simulator .sim-logmore[hidden] { display: none; }
+#tab-simulator .sim-logfilter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#tab-simulator .sim-logfilter > span { flex: 0 0 48px; font-size: 12px; color: var(--w-ink-faint); }
+#tab-simulator button.sim-logchip { width: auto; height: 28px; min-height: 0 !important; margin: 0 !important; padding: 0 12px !important; border: 1px solid var(--w-hairline-strong) !important; border-radius: 999px !important; background: var(--w-raised) !important; box-shadow: none !important; color: var(--w-ink-soft) !important; font-size: 12px !important; font-weight: 500 !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#tab-simulator button.sim-logchip:hover { color: var(--w-accent-ink) !important; }
+#tab-simulator button.sim-logchip.is-on { border-color: var(--w-accent) !important; background: var(--w-accent-soft) !important; color: var(--w-accent-ink) !important; }
+#tab-simulator .sim-logtools .sim-logbar .sim-search { flex: 0 1 280px; width: auto; margin: 0 !important; }
+#tab-simulator .sim-logtools .sim-logbar .sim-hint { flex: 1 1 160px; margin: 0; }
+#tab-simulator .sim-logtools .sim-logbar button { width: auto; height: 32px; min-height: 0 !important; margin: 0 !important; padding: 0 14px !important; font-size: 12.5px !important; white-space: nowrap; }
+#tab-simulator .sim-logtable { position: relative; }
+#tab-simulator .sim-logtable .sim-table td.is-nowrap { width: 1%; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#tab-simulator button.sim-logmore { width: 100%; height: 32px; min-height: 0 !important; margin: 8px 0 0 !important; font-size: 12.5px !important; }
 
 /* 空状态 */
 #tab-simulator .sim-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 44px 20px; text-align: center; }
