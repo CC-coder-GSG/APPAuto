@@ -10625,6 +10625,7 @@ dialog.lt-dialog { width: min(720px, calc(100vw - 32px)); }
 #tab-simulator input.sim-search { width: 100%; box-sizing: border-box; height: 32px !important; min-height: 0 !important; margin: 0 0 8px !important; padding: 0 10px !important; font-size: 12.5px !important; }
 #tab-simulator input.sim-search[hidden] { display: none; }
 #tab-simulator .sim-rail .sim-rcv-list { max-height: min(52vh, 560px); overflow-y: auto; }
+#tab-simulator .sim-rcv-list > *, #tab-simulator .sim-hits > * { flex: 0 0 auto; } /* 超高时滚动，不压扁每一行 */
 #tab-simulator button.sim-linkbtn { padding: 2px 4px !important; border: 0 !important; background: transparent !important; color: var(--w-accent-ink) !important; font-size: 12px !important; font-weight: 500; white-space: nowrap; }
 #tab-simulator button.sim-linkbtn:hover:not(:disabled) { text-decoration: underline; }
 #tab-simulator button.sim-linkbtn:disabled { opacity: 0.4; cursor: not-allowed; }

@@ -35,8 +35,8 @@ const schema = { version: 2, sections: [{ id: 'sounder', title: '海洋测量', 
       await page.route('http://omniqa.test/**', async (route) => {
         const req = route.request();
         const url = new URL(req.url());
-        if (url.pathname === '/') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<section id="tab-simulator"><div id="simulatorRoot"></div></section><script type="module">window.showMessage = () => {}; import '/static/js/tabs/simulator.js'; OmniQASimulatorTab.activate();</script>` });
-        if (url.pathname.startsWith('/static/')) return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(root, url.pathname.slice(8)), 'utf8') });
+        if (url.pathname === '/') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<link rel="stylesheet" href="/static/css/main.css"><link rel="stylesheet" href="/static/css/weave.css"><section id="tab-simulator" class="tab-content active"><div id="simulatorRoot"></div></section><script type="module">window.showMessage = () => {}; import '/static/js/tabs/simulator.js'; OmniQASimulatorTab.activate();</script>` });
+        if (url.pathname.startsWith('/static/')) return route.fulfill({ contentType: url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript', body: fs.readFileSync(path.join(root, url.pathname.slice(8)), 'utf8') });
         if (url.pathname === '/api/simulator/devices') return route.fulfill({ json: { agent_enabled: true, devices: [{ device_id: 'D', name: '笔记本', online: true }] } });
         const body = req.method() === 'POST' ? req.postDataJSON() : null;
         if (url.pathname.endsWith('/query')) { await new Promise((r) => setTimeout(r, 60)); return route.fulfill({ json: { ok: true, data: body.name === 'identity_catalog' ? catalog : form(body.args.draft) } }); }
@@ -46,7 +46,7 @@ const schema = { version: 2, sections: [{ id: 'sounder', title: '海洋测量', 
           sent.push(body); return route.fulfill({ json: { ok: true } });
         }
         const current = list.find((r) => r.id === url.searchParams.get('receiver_id'));
-        return route.fulfill({ json: { device_id: 'D', name: '笔记本', online: true, service_online: true, features, schema, schema_hash: 'h', state_version: 1, state: { receivers: current ? [full(current)] : [], links: [], groups: {}, pending_auxiliary: {} }, receivers: list, claims: {}, log: [], me: { id: 1, is_admin: admin } } });
+        return route.fulfill({ json: { device_id: 'D', name: '笔记本', online: true, service_online: true, features, ...(url.searchParams.get('schema_hash') === 'h' ? {} : { schema }), schema_hash: 'h', state_version: 1, state: { receivers: current ? [full(current)] : [], links: [], groups: {}, pending_auxiliary: {} }, receivers: list, claims: {}, log: [], me: { id: 1, is_admin: admin } } });
       });
       await page.goto('http://omniqa.test/');
       await page.waitForSelector('.sim-tabs');
@@ -59,6 +59,15 @@ const schema = { version: 2, sections: [{ id: 'sounder', title: '海洋测量', 
     const hosts = () => page.$$eval('#simReceiverList [data-sim-receiver] strong', (els) => els.map((el) => el.textContent));
     assert.deepEqual(await hosts(), ['192.168.1.3', '192.168.1.20']);
     assert.ok(await page.isVisible('text=显示未连接的 8 台'));
+    // 行数超过列表高度时滚动，不能把每行压扁（IP 和名称会叠在一起）
+    await page.click('[data-sim-offline]');
+    const squashed = await page.$$eval('#simReceiverList .sim-rcv', (rows) => rows.filter((row) => {
+      const [ip, name] = ['strong', 'small'].map((tag) => row.querySelector(tag).getBoundingClientRect());
+      return ip.bottom > name.top + 0.5 || name.bottom > row.getBoundingClientRect().bottom + 0.5;
+    }).length);
+    assert.equal(squashed, 0);
+    assert.ok(await page.$eval('#simReceiverList', (el) => el.scrollHeight > el.clientHeight + 50));
+    await page.click('[data-sim-offline]');
     await page.fill('#simRcvSearch', '105');
     assert.deepEqual(await hosts(), ['192.168.1.105']);
     await page.fill('#simRcvSearch', '1.3');
