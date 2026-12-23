@@ -28,6 +28,7 @@ MAX_LOG = 200
 MAX_SLOTS = 500
 SLOT_IDLE_SECONDS = 600.0
 LOG_MERGE_SECONDS = 5.0
+QUERY_WAIT_SECONDS = 8.0
 DRIVE_AXES = ("forward", "turn", "climb", "east", "north")
 
 # 拖动滑块 / 气泡时连续下发的字段：只记内存日志并合并，不逐条写审计。
@@ -64,9 +65,67 @@ def is_neutral_drive(payload: dict) -> bool:
     return all(drive.get(axis, 0) in (0, 0.0, None) for axis in DRIVE_AXES)
 
 
+OPERATION_LABELS = {
+    "create": "新建接收机", "rename": "命名", "delete": "删除接收机", "start": "启用", "stop": "停用",
+    "bind": "绑定手机 IP", "bind_connection": "归属辅助通道", "endpoint": "开放独立端口",
+    "copy": "复制参数", "link": "持续跟随", "link_many": "持续跟随", "unlink": "解除跟随",
+    "group": "共同修改", "ungroup": "解除共同修改", "save": "保存场景", "load": "载入场景",
+}
+
+# 所有能进「模拟接收机」页的人都能用；其余只限管理员：
+# save / load 读写笔记本上的任意路径，endpoint 会在笔记本上打开新的监听端口。
+MEMBER_OPERATIONS = frozenset({
+    "create", "rename", "delete", "start", "stop", "bind", "bind_connection",
+    "copy", "link", "link_many", "unlink", "group", "ungroup",
+})
+
+
+def operation_targets(operation: dict, state: dict | None) -> list[str]:
+    """虚拟接收机管理操作会改动哪些接收机：用于占用检查和操作日志。来源接收机只被读取，不算。"""
+    name = operation.get("operation")
+    if name in ("rename", "delete", "start", "stop", "bind", "bind_connection", "endpoint"):
+        targets = [operation.get("id")]
+    elif name in ("copy", "link_many"):
+        targets = operation.get("targets")
+    elif name in ("link", "unlink"):
+        targets = [operation.get("target")]
+    elif name == "group":
+        targets = operation.get("members")
+    elif name == "ungroup":
+        group = ((state or {}).get("groups") or {}).get(operation.get("name")) or {}
+        targets = group.get("members")
+    elif name == "load":
+        targets = [r.get("id") for r in (state or {}).get("receivers") or []]
+    else:
+        targets = []
+    return [str(t) for t in targets if t] if isinstance(targets, (list, tuple)) else []
+
+
+def _describe_operation(operation: dict) -> str:
+    name = str(operation.get("operation"))
+    text = OPERATION_LABELS.get(name, name)
+    source = operation.get("source") or operation.get("controller")
+    targets = [t for t in operation_targets(operation, None) if t != source]
+    if source:
+        text += f"：{source} → {'、'.join(targets) or operation.get('id') or '新接收机'}"
+    elif targets or operation.get("id") or operation.get("name"):
+        text += f"：{'、'.join(targets) or operation.get('id') or operation['name']}"
+    if name == "rename":
+        text += f" → {operation.get('name') or '（恢复自动命名）'}"
+    elif operation.get("host") or operation.get("bind"):
+        text += f"（{operation.get('host') or operation['bind']}）"
+    return text
+
+
 def describe_payload(payload: dict) -> str:
     """操作日志里的一行摘要：字段名 + 简短取值。"""
     parts = []
+    operation = payload.get("receivers")
+    if isinstance(operation, dict):
+        return _describe_operation(operation)[:300]
+    if "hardware" in payload:
+        # 身份载荷带着整张版本清单，日志里只留型号和 SN
+        return f"更换接收机身份：{payload['hardware']} · SN {payload.get('serial_number', '')}"[:300]
     for key, value in payload.items():
         if isinstance(value, (dict, list)):
             text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
@@ -118,6 +177,8 @@ class Device:
     seen_at: float = 0.0
     seen_wall: Optional[str] = None
     registered_wall: Optional[str] = None
+    # 代理声明的能力；旧版代理没有 query，网页据此提示更新笔记本
+    features: tuple = ()
     service_online: bool = False
     service_error: Optional[str] = None
     state: Optional[dict] = None
@@ -129,6 +190,7 @@ class Device:
     command_waiters: list = field(default_factory=list)
     results: "OrderedDict[str, dict]" = field(default_factory=OrderedDict)
     result_waiters: dict = field(default_factory=dict)
+    queries: set = field(default_factory=set)   # 等待回传数据的查询 ID
     claims: dict = field(default_factory=dict)
     log: deque = field(default_factory=lambda: deque(maxlen=MAX_LOG))
     # (user_id, receivers, slot) -> 最新已受理的序号：比它旧的指令说明在路上被超车了，直接丢弃
@@ -184,6 +246,7 @@ class SimulatorHub:
             for key in ("name", "hostname", "agent_version"):
                 if data.get(key):
                     setattr(device, key, str(data[key]))
+            device.features = tuple(data.get("features") or ())
             device.service_online = bool(data.get("service_online"))
             device.service_error = None if device.service_online else (data.get("service_error") or "模拟接收机服务未运行")
             if data.get("schema") is not None:
@@ -206,6 +269,11 @@ class SimulatorHub:
         out = []
         while device.queue:
             command = device.queue.popleft()
+            if "query" in command:
+                # 页面早已不等的查询不再打扰笔记本
+                if now - command["created"] <= QUERY_WAIT_SECONDS:
+                    out.append({"id": command["id"], "query": command["query"]})
+                continue
             payload = command["payload"]
             if (is_drive_only(payload) and not is_neutral_drive(payload)
                     and now - command["created"] > MOTION_DRIVE_MAX_AGE_SECONDS):
@@ -244,7 +312,11 @@ class SimulatorHub:
                 if not command_id:
                     continue
                 ok = bool(item.get("ok"))
-                self._store_result(device, command_id, {"ok": ok, "error": None if ok else (item.get("error") or "执行失败")})
+                result = {"ok": ok, "error": None if ok else (item.get("error") or "执行失败")}
+                if command_id in device.queries:
+                    device.queries.discard(command_id)
+                    result["data"] = item.get("data")
+                self._store_result(device, command_id, result)
                 count += 1
             return count
 
@@ -279,7 +351,7 @@ class SimulatorHub:
         return receiver_id
 
     def _claim_locked(self, device: Device, receiver_ids: list[str], user_id: int, user_name: str,
-                      takeover: bool) -> list[dict]:
+                      takeover: bool, hold: bool = True) -> list[dict]:
         now = time.monotonic()
         taken = []
         for rid in receiver_ids:
@@ -289,7 +361,7 @@ class SimulatorHub:
                     raise SimulatorError(
                         f"{claim.user_name} 正在操作「{self._receiver_label(device, rid)}」，可接管后再操作", 409)
                 taken.append({"receiver_id": rid, "from": claim.user_name})
-        for rid in receiver_ids:
+        for rid in receiver_ids if hold else ():
             claim = self._active_claim(device, rid, now)
             if claim is not None and claim.user_id == user_id:
                 claim.active_at = now
@@ -317,9 +389,41 @@ class SimulatorHub:
                     released.append(rid)
             return {"ok": True, "released": released}
 
+    def _require_ready(self, device: Device, now: float) -> None:
+        if not self._online(device, now):
+            raise SimulatorError("笔记本上的远程代理已离线，请检查代理窗口是否在运行", 409)
+        if not device.service_online:
+            raise SimulatorError("模拟接收机服务未启动，请在笔记本上点击「启动服务」", 409)
+
+    async def query(self, device_id: str, name: str, args: dict) -> dict:
+        """只读查询（身份目录、表单校验与预览）：不占用接收机、不进操作日志，结果取走即删。"""
+        with self._lock:
+            device = self._device(device_id)
+            now = time.monotonic()
+            self._require_ready(device, now)
+            if "query" not in device.features:
+                raise SimulatorError("笔记本上的模拟接收机版本过旧，不支持此功能：请更新代码并重启服务和远程代理", 409)
+            command_id = f"q{next(self._ids)}"
+            device.queries.add(command_id)
+            device.queue.append({"id": command_id, "query": {"name": name, "args": args}, "created": now})
+            for waiter in device.command_waiters:
+                waiter.wake()
+            device.command_waiters.clear()
+        try:
+            result = await self.wait_result(device_id, command_id, QUERY_WAIT_SECONDS)
+        finally:
+            with self._lock:
+                device.queries.discard(command_id)
+                device.results.pop(command_id, None)
+        if result is None:
+            raise SimulatorError("笔记本没有及时应答，请稍后重试", 504)
+        return result
+
     def submit(self, device_id: str, receiver_ids: list[str], payload: dict, user_id: int, user_name: str,
-               *, slot: str | None = None, seq: int | None = None) -> tuple[str, Optional[dict]]:
+               *, slot: str | None = None, seq: int | None = None, hold: bool = True) -> tuple[str, Optional[dict]]:
         """受理一条指令，返回 (指令 ID, 立即结果)。
+
+        hold=False：只检查有没有被别人占用，不给自己留占用（管理操作一次可能涉及很多台）。
 
         slot/seq 用于连续控制（拖动滑块、气泡、摇杆）：同一用户对同一组接收机的同一 slot，
         - 序号比已受理的旧 → 是被后发请求超车的旧值，直接丢弃（立即结果 superseded）；
@@ -328,11 +432,8 @@ class SimulatorHub:
         with self._lock:
             device = self._device(device_id)
             now = time.monotonic()
-            if not self._online(device, now):
-                raise SimulatorError("笔记本上的远程代理已离线，请检查代理窗口是否在运行", 409)
-            if not device.service_online:
-                raise SimulatorError("模拟接收机服务未启动，请在笔记本上点击「启动服务」", 409)
-            self._claim_locked(device, receiver_ids, user_id, user_name, takeover=False)
+            self._require_ready(device, now)
+            self._claim_locked(device, receiver_ids, user_id, user_name, takeover=False, hold=hold)
             command_id = f"c{next(self._ids)}"
             if slot is None and is_drive_only(payload):
                 slot = "motion_drive"
@@ -360,6 +461,7 @@ class SimulatorHub:
             device.queue.append(command)
             while len(device.queue) > MAX_QUEUE:
                 dropped = device.queue.popleft()
+                device.queries.discard(dropped["id"])
                 self._store_result(device, dropped["id"], {"ok": False, "error": "指令积压过多，已丢弃"})
             self._log(device, user_name, receiver_ids, describe_payload(payload),
                       merge=is_continuous(payload), command_id=command_id, keys=tuple(sorted(payload)))
@@ -433,7 +535,10 @@ class SimulatorHub:
     def _receivers_brief(device: Device) -> list[dict]:
         brief = []
         for receiver in (device.state or {}).get("receivers") or []:
-            brief.append({key: receiver.get(key) for key in ("id", "label", "name", "serial", "online", "enabled", "last_host")})
+            row = {key: receiver.get(key) for key in ("id", "label", "name", "serial", "online", "enabled", "last_host")}
+            row["connections"] = [{key: c.get(key) for key in ("role", "host", "local_ip", "port")}
+                                  for c in receiver.get("connections") or []]
+            brief.append(row)
         return brief
 
     def _base_view(self, device: Device, now: float) -> dict:
@@ -443,6 +548,7 @@ class SimulatorHub:
             "name": device.name or device.device_id,
             "hostname": device.hostname,
             "agent_version": device.agent_version,
+            "features": list(device.features),
             "remote_addr": device.remote_addr,
             "online": online,
             "service_online": online and device.service_online,
@@ -483,6 +589,10 @@ class SimulatorHub:
             ][:100]
             view["claim_ttl_seconds"] = self.claim_ttl_seconds
             return view
+
+    def operation_targets(self, device_id: str, operation: dict) -> list[str]:
+        with self._lock:
+            return operation_targets(operation, self._device(device_id).state)
 
     def known_receiver_ids(self, device_id: str) -> set[str]:
         with self._lock:

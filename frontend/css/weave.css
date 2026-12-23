@@ -10617,6 +10617,73 @@ dialog.lt-dialog { width: min(720px, calc(100vw - 32px)); }
 #tab-simulator .sim-raw { width: 100%; box-sizing: border-box; min-height: 110px !important; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace !important; font-size: 12.5px !important; }
 #tab-simulator .sim-state { max-height: 480px; overflow: auto; margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--w-surface); border: 1px solid var(--w-hairline); font-size: 11.5px; line-height: 1.5; color: var(--w-ink-soft); }
 
+/* 移植自笔记本 GUI 的页面（2026-12-23）：接收机身份 / 报文输出 / 虚拟接收机；结构 js/tabs/simulator-*.js */
+#tab-simulator .sim-hits > button, #tab-simulator button.sim-linkbtn {
+  min-height: 0 !important; margin: 0 !important; box-shadow: none !important; transform: none !important; letter-spacing: 0 !important; cursor: pointer;
+}
+#tab-simulator .sim-view { flex: 0 0 auto; }
+#tab-simulator input.sim-search { width: 100%; box-sizing: border-box; height: 32px !important; min-height: 0 !important; margin: 0 0 8px !important; padding: 0 10px !important; font-size: 12.5px !important; }
+#tab-simulator input.sim-search[hidden] { display: none; }
+#tab-simulator .sim-rail .sim-rcv-list { max-height: min(52vh, 560px); overflow-y: auto; }
+#tab-simulator button.sim-linkbtn { padding: 2px 4px !important; border: 0 !important; background: transparent !important; color: var(--w-accent-ink) !important; font-size: 12px !important; font-weight: 500; white-space: nowrap; }
+#tab-simulator button.sim-linkbtn:hover:not(:disabled) { text-decoration: underline; }
+#tab-simulator button.sim-linkbtn:disabled { opacity: 0.4; cursor: not-allowed; }
+#tab-simulator button.sim-rcv-fold { padding: 8px 10px !important; text-align: left; }
+#tab-simulator .sim-rail-head span { white-space: nowrap; }
+
+#tab-simulator .sim-tablewrap { overflow-x: auto; }
+#tab-simulator .sim-tablewrap.is-tall { max-height: 440px; overflow-y: auto; }
+#tab-simulator .sim-table { width: 100%; margin: 0; border-collapse: collapse; font-size: 12.5px; background: transparent; }
+#tab-simulator .sim-table th, #tab-simulator .sim-table td { padding: 6px 8px; border: 0; border-bottom: 1px solid var(--w-hairline); text-align: left; vertical-align: middle; font-weight: 400; color: var(--w-ink); background: transparent; }
+#tab-simulator .sim-table thead th { position: sticky; top: 0; z-index: 1; background: var(--w-raised); font-size: 11.5px; color: var(--w-ink-faint); white-space: nowrap; }
+#tab-simulator .sim-table tbody th { color: var(--w-ink) !important; font-size: 12.5px !important; font-weight: 500 !important; }
+#tab-simulator .sim-table small { display: block; font-size: 11px; color: var(--w-ink-faint); }
+#tab-simulator .sim-table small.is-bad, #tab-simulator .sim-hint.is-bad { color: var(--sim-bad); }
+#tab-simulator .sim-table tbody tr.is-changed > th { font-weight: 600 !important; color: var(--w-accent-ink) !important; }
+#tab-simulator .sim-table input:not([type="checkbox"]), #tab-simulator .sim-table select { width: 100%; min-width: 76px; box-sizing: border-box; height: 30px !important; min-height: 0 !important; margin: 0 !important; padding: 0 8px !important; font-size: 12.5px !important; font-variant-numeric: tabular-nums; }
+#tab-simulator .sim-table select { min-width: 124px; }
+#tab-simulator .sim-table input[type="checkbox"] { width: 16px; height: 16px; min-height: 0 !important; margin: 0 !important; accent-color: var(--w-accent); }
+#tab-simulator .sim-table td.is-mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+#tab-simulator .sim-table td.tone-bad { color: var(--sim-bad); }
+#tab-simulator .sim-table td.tone-warn { color: var(--sim-warn); }
+#tab-simulator .sim-table td.tone-accent { color: var(--w-accent-ink); }
+#tab-simulator .sim-table .sim-ops { white-space: nowrap; }
+#tab-simulator .sim-tablebar { position: sticky; bottom: 0; }
+
+#tab-simulator .sim-cards > .sim-group[hidden], #tab-simulator .sim-manage > .sim-group[hidden] { display: none; }
+#tab-simulator .sim-identity .sim-group--wide { margin-top: 14px; }
+#tab-simulator .sim-idgap { margin-top: 12px; margin-bottom: 0; }
+#tab-simulator .sim-subhead { margin: 12px 0 8px; font-size: 12.5px; font-weight: 600; color: var(--w-ink-soft); }
+#tab-simulator .sim-fields.is-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#tab-simulator .sim-field.is-inactive { opacity: 0.5; }
+#tab-simulator .sim-hits { display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; margin-top: 6px; border: 1px solid var(--w-hairline); border-radius: 10px; }
+#tab-simulator .sim-hits > button { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 7px 10px !important; border: 0 !important; border-bottom: 1px solid var(--w-hairline) !important; border-radius: 0 !important; background: transparent !important; color: var(--w-ink) !important; font-size: 12.5px !important; font-weight: 400; text-align: left; }
+#tab-simulator .sim-hits > button:hover, #tab-simulator .sim-hits > button[aria-selected="true"] { background: var(--w-accent-soft) !important; }
+#tab-simulator .sim-hits span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tab-simulator .sim-hits small { color: var(--w-ink-faint); }
+#tab-simulator .sim-preview { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.8; color: var(--w-ink); }
+#tab-simulator .sim-upgrade-text { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--w-ink); }
+#tab-simulator .sim-upgrade-text.is-bad { color: var(--sim-bad); }
+#tab-simulator .sim-upgrade-text.is-ok { color: var(--sim-ok); }
+#tab-simulator .sim-idbar { display: none; position: sticky; bottom: 12px; z-index: 5; align-items: center; gap: 8px; margin-bottom: 14px; padding: 10px 14px; border-radius: 12px; background: var(--w-raised); border: 1px solid var(--w-hairline-strong); box-shadow: 0 6px 20px rgba(28, 25, 23, 0.12); }
+#tab-simulator .sim-idbar.is-dirty { display: flex; }
+#tab-simulator .sim-idbar-tip { margin-right: auto; font-size: 12.5px; color: var(--sim-warn); overflow-wrap: anywhere; }
+#tab-simulator .sim-idbar.is-error .sim-idbar-tip { color: var(--sim-bad); }
+#tab-simulator .sim-idbar button { flex: 0 0 auto; height: 32px; min-height: 0 !important; margin: 0 !important; padding: 0 14px !important; font-size: 12.5px !important; }
+
+#tab-simulator .sim-manage { display: flex; flex-direction: column; gap: 14px; }
+#tab-simulator .sim-note { margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--sim-warn-bg); color: var(--sim-warn); font-size: 12.5px; }
+#tab-simulator .sim-head-tools { display: flex; align-items: center; gap: 8px; }
+#tab-simulator .sim-head-tools .sim-search { width: 240px; margin: 0 !important; }
+#tab-simulator .sim-head-tools button { height: 32px; min-height: 0 !important; margin: 0 !important; padding: 0 14px !important; font-size: 12.5px !important; white-space: nowrap; }
+#tab-simulator .sim-choice.is-scroll { max-height: 148px; overflow-y: auto; }
+#tab-simulator .sim-links { list-style: none; margin: 0; padding: 0; }
+#tab-simulator .sim-links li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--w-hairline); font-size: 12.5px; color: var(--w-ink); }
+#tab-simulator .sim-links li > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+#tab-simulator .sim-links small { display: block; color: var(--w-ink-faint); }
+#tab-simulator .sim-links select { width: 260px; flex: 0 0 auto; margin: 0 !important; }
+#tab-simulator .sim-links button { flex: 0 0 auto; height: 28px; min-height: 0 !important; margin: 0 !important; padding: 0 12px !important; font-size: 12px !important; }
+
 /* 空状态 */
 #tab-simulator .sim-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 44px 20px; text-align: center; }
 #tab-simulator .sim-empty-ic { width: 36px; height: 36px; fill: none; stroke: var(--w-ink-faint); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }

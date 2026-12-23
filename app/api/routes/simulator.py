@@ -8,6 +8,7 @@
   GET  /api/simulator/devices                 设备列表
   GET  /api/simulator/devices/{id}            详情（状态 / 描述 / 占用 / 操作日志）
   POST /api/simulator/devices/{id}/commands   下发控制（透明转发给模拟器）
+  POST /api/simulator/devices/{id}/query      只读查询（接收机身份目录、表单校验与预览）
   POST /api/simulator/devices/{id}/claim      占用 / 接管
   POST /api/simulator/devices/{id}/release    释放占用
   DELETE /api/simulator/devices/{id}          移除离线设备（管理员）
@@ -27,7 +28,7 @@ from app.api.deps import get_current_user, get_db
 from app.core.config import settings
 from app.models import AuditLog, User
 from app.services.permission_service import ensure_admin, ensure_tab_access
-from app.services.simulator_hub import SimulatorError, describe_payload, hub, is_continuous
+from app.services.simulator_hub import MEMBER_OPERATIONS, SimulatorError, describe_payload, hub, is_continuous
 
 router = APIRouter(prefix="/api/simulator", tags=["simulator"])
 logger = logging.getLogger(__name__)
@@ -69,6 +70,7 @@ class AgentSyncPayload(BaseModel):
     name: Optional[str] = Field(default=None, max_length=80)
     hostname: Optional[str] = Field(default=None, max_length=80)
     agent_version: Optional[str] = Field(default=None, max_length=32)
+    features: list[str] = Field(default_factory=list, max_length=20)
     service_online: bool = False
     service_error: Optional[str] = Field(default=None, max_length=500)
     state: Optional[dict[str, Any]] = None
@@ -84,6 +86,7 @@ class AgentResultItem(BaseModel):
     id: str = Field(max_length=64)
     ok: bool = False
     error: Optional[str] = Field(default=None, max_length=2000)
+    data: Optional[dict[str, Any]] = None
 
 
 class AgentResultsPayload(BaseModel):
@@ -116,12 +119,18 @@ async def agent_results(payload: AgentResultsPayload, request: Request):
 # ── 用户侧 ────────────────────────────────────────────────────────────────────
 
 class CommandPayload(BaseModel):
-    receiver_ids: list[str] = Field(min_length=1, max_length=50)
+    # 虚拟接收机管理操作（payload.receivers）按操作内容判断涉及的接收机，这里可以为空
+    receiver_ids: list[str] = Field(default_factory=list, max_length=50)
     payload: dict[str, Any]
     wait: bool = True
     # 连续控制的通道名和递增序号：平台据此丢弃被超车的旧值、合并排队中的同类指令
     slot: Optional[str] = Field(default=None, max_length=64)
     seq: Optional[int] = Field(default=None, ge=0)
+
+
+class QueryPayload(BaseModel):
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")
+    args: dict[str, Any] = Field(default_factory=dict)
 
 
 class ClaimPayload(BaseModel):
@@ -155,15 +164,21 @@ def _validate_payload(payload: dict, user: User) -> dict:
     if reserved:
         raise HTTPException(status_code=422, detail=f"不允许下发的字段：{', '.join(sorted(reserved))}")
     if "receivers" in payload:
-        # 增删实例 / 关联关系影响所有人，仅管理员可在高级面板操作。
-        ensure_admin(user)
+        if set(payload) != {"receivers"} or not isinstance(payload["receivers"], dict):
+            raise HTTPException(status_code=422, detail="接收机管理操作必须单独提交")
+        if str(payload["receivers"].get("operation")) not in MEMBER_OPERATIONS:
+            ensure_admin(user)
+    _check_size(payload)
+    return payload
+
+
+def _check_size(payload: dict) -> None:
     try:
         size = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
     except (TypeError, ValueError):
         raise HTTPException(status_code=422, detail="控制内容不是合法 JSON")
     if size > MAX_PAYLOAD_BYTES:
         raise HTTPException(status_code=413, detail="控制内容过大")
-    return payload
 
 
 def _audit(db: Session, user: User, device_id: str, receiver_ids: list[str], payload: dict, command_id: str) -> None:
@@ -214,9 +229,13 @@ async def send_command(device_id: str, body: CommandPayload,
     _configure_hub()
     payload = _validate_payload(body.payload, current_user)
     try:
-        receiver_ids = _check_receivers(device_id, body.receiver_ids)
+        managing = "receivers" in payload
+        if not managing and not body.receiver_ids:
+            raise HTTPException(status_code=422, detail="请先选择接收机")
+        receiver_ids = _check_receivers(
+            device_id, hub.operation_targets(device_id, payload["receivers"]) if managing else body.receiver_ids)
         command_id, immediate = hub.submit(device_id, receiver_ids, payload, current_user.id, _user_name(current_user),
-                                           slot=body.slot, seq=body.seq)
+                                           slot=body.slot, seq=body.seq, hold=not managing)
     except SimulatorError as error:
         raise _http(error)
     if immediate is not None:
@@ -229,6 +248,17 @@ async def send_command(device_id: str, body: CommandPayload,
     if result is None:
         return {"id": command_id, "ok": None, "pending": True}
     return {"id": command_id, **result}
+
+
+@router.post("/devices/{device_id}/query")
+async def query_device(device_id: str, body: QueryPayload, current_user: User = Depends(get_current_user)):
+    ensure_tab_access(current_user, TAB_KEY)
+    _configure_hub()
+    _check_size(body.args)
+    try:
+        return await hub.query(device_id, body.name, body.args)
+    except SimulatorError as error:
+        raise _http(error)
 
 
 @router.post("/devices/{device_id}/claim")

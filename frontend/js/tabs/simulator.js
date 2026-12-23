@@ -7,9 +7,14 @@
 //   分区标签：定位 / 姿态 / 运动 / 电源与差分 / 惯导标定 / 高级，一次只看一类任务；不常用参数收进「更多参数」。
 //   即时生效为主：单个值改完立即下发；只有必须成组提交的（坐标）才出现「应用」。
 //   每个控件就地反馈：发送中 / 已同步 / 被拒绝；当前阶段不能执行的动作直接置灰（enabled_if）。
+// 2026-12-23：从笔记本 GUI 移植「接收机身份」「报文输出」分区和「虚拟接收机」管理视图（simulator-*.js），
+//   它们的目录、校验和预览经只读查询（/query）由笔记本给出；海洋测量是普通的描述文件分区。
 // 特殊交互（气泡、摇杆）按 group.widget 手写；未知 widget / display 退回普通表单。样式 weave.css R34 .sim-*。
 import { api } from '../api.js';
-import { confirmDialog } from '../components/dialog.js?v=20261130-bv-1';
+import { confirmDialog, formDialog, promptDialog } from '../components/dialog.js?v=20261130-bv-1';
+import { createIdentity } from './simulator-identity.js?v=20261223-1';
+import { createMessages } from './simulator-messages.js?v=20261223-1';
+import { createReceivers } from './simulator-receivers.js?v=20261223-1';
 
 const POLL_MS = 500;
 const LIST_MS = 5000;
@@ -21,6 +26,10 @@ const MY_HOST_KEY = 'omniqa.simulator.myHost';
 const DEVICE_KEY = 'omniqa.simulator.device';
 const SECTION_KEY = 'omniqa.simulator.section';
 const ADVANCED = 'advanced';
+const IDENTITY = 'identity';
+const MESSAGES = 'messages';
+const SEARCH_FROM = 6; // 接收机不少于这么多台时显示搜索框
+const UPDATE_NOTICE = '笔记本上的模拟接收机版本过旧，不支持此功能。请更新代码，并重启模拟接收机服务和远程代理。';
 
 const S = {
   devices: [],
@@ -34,6 +43,10 @@ const S = {
   receiverId: null,
   me: null,
   section: readStored(SECTION_KEY) || '',
+  view: 'console',     // console 操作台 | manage 虚拟接收机管理
+  search: '',          // 左栏接收机搜索
+  showOffline: false,  // 左栏是否展开未连接的接收机
+  catalog: null,       // 笔记本给出的型号目录与名称表，每台设备取一次
   dirty: {},           // groupId -> true：成组提交的表单改过、尚未应用
   pendingFields: {},   // 字段元素 id -> { value, until }：刚发出的值，状态追上前不用旧状态覆盖
   groupErrors: {},     // groupId -> { message, until }
@@ -81,6 +94,9 @@ const ICONS = {
   power: '<rect x="3" y="7" width="16" height="10" rx="2"/><path d="M21 10.5v3"/><path d="M10.5 9l-2 3h3l-2 3"/>',
   ins: '<path d="M12 3l7 4v5c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V7z"/><path d="M9 12l2 2 4-4"/>',
   advanced: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+  sounder: '<path d="M3 7c2 0 2 1.5 4.5 1.5S10 7 12 7s2 1.5 4.5 1.5S19 7 21 7"/><path d="M12 11v4"/><path d="M8.5 14.5a5 5 0 0 0 7 0"/><path d="M6 17.5a8.5 8.5 0 0 0 12 0"/>',
+  identity: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="11" r="2"/><path d="M5.5 16c.6-1.6 1.7-2.4 3-2.4s2.4.8 3 2.4M14.5 10h4M14.5 14h4"/>',
+  messages: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
   misc: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
   star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
@@ -130,6 +146,20 @@ function deepMerge(target, source) {
 
 // 全部接收机的摘要（列表用）；完整状态只拉当前选中的那台
 function receivers() { return (S.detail && S.detail.receivers) || []; }
+// 自动标签里的 IP 会单独显示，这里只留自定义名称和编号
+function receiverName(r) {
+  const label = r.label || r.id;
+  return [`手机 ${r.last_host} · ${r.id}`, `模拟接收机 ${r.id}`, r.id].includes(label) ? r.id : `${label} · ${r.id}`;
+}
+function matchReceiver(r, query) {
+  const text = [r.id, r.label, r.last_host, r.name, r.serial].filter(Boolean).join(' ').toLowerCase();
+  return String(query || '').toLowerCase().split(/\s+/).every((word) => text.includes(word));
+}
+// 在线的在前，再按 IP 数值排
+function sortReceivers(list) {
+  const ip = (r) => (r.last_host ? r.last_host.split('.').reduce((n, part) => n * 256 + (Number(part) || 0), 0) : Infinity);
+  return [...list].sort((a, b) => (b.online - a.online) || (ip(a) === ip(b) ? 0 : ip(a) - ip(b)) || String(a.id).localeCompare(String(b.id)));
+}
 function currentReceiver() { return ((S.state && S.state.receivers) || []).find((r) => r.id === S.receiverId) || null; }
 
 function stateValue(spec, receiver) {
@@ -212,6 +242,8 @@ function sections() {
   if (groups().some((g) => !g.section || !ids.has(g.section))) {
     list.push({ id: 'misc', title: declared.length ? '其他' : '控制', icon: 'misc' });
   }
+  list.push({ id: MESSAGES, title: '报文输出', icon: 'messages' });
+  list.push({ id: IDENTITY, title: '接收机身份', icon: 'identity' });
   list.push({ id: ADVANCED, title: '高级', icon: 'advanced' });
   return list;
 }
@@ -255,6 +287,35 @@ function presetActive(preset, receiver) {
     }
   }
   return compared > 0;
+}
+
+// ── 只读查询（目录、身份表单校验）──────────────────────────────────────────
+
+function supportsQuery() { return ((S.detail && S.detail.features) || []).includes('query'); }
+
+async function query(name, args = {}) {
+  try {
+    const res = await api(`/api/simulator/devices/${enc(S.deviceId)}/query`, { method: 'POST', body: { name, args } });
+    const data = await res.json();
+    return data.ok ? { ok: true, data: data.data } : { ok: false, error: data.error || '读取失败' };
+  } catch (err) {
+    return { ok: false, error: err.message || '读取失败' };
+  }
+}
+
+let catalogLoading = null;
+let catalogRetryAt = 0;
+function loadCatalog() {
+  if (S.catalog) return Promise.resolve(true);
+  if (catalogLoading) return catalogLoading;
+  if (!supportsQuery() || Date.now() < catalogRetryAt) return Promise.resolve(false);
+  const deviceId = S.deviceId;
+  catalogLoading = query('identity_catalog').then((res) => {
+    if (deviceId !== S.deviceId) return false;
+    if (res.ok) S.catalog = res.data; else catalogRetryAt = Date.now() + 3000;
+    return res.ok;
+  }).finally(() => { catalogLoading = null; });
+  return catalogLoading;
 }
 
 // ── 数据加载 ─────────────────────────────────────────────────────────────────
@@ -312,6 +373,7 @@ function autoSelectReceiver() {
 
 function resetReceiverUi() {
   S.dirty = {}; S.pendingFields = {}; S.groupErrors = {}; S.lastChange = null; S.renderedKey = '';
+  identity.reset();
 }
 
 function selectDevice(deviceId, { load = true } = {}) {
@@ -319,6 +381,7 @@ function selectDevice(deviceId, { load = true } = {}) {
   S.deviceId = deviceId;
   S.detail = null; S.schema = null; S.schemaHash = null; S.state = null; S.stateVersion = null;
   S.receiverId = null;
+  S.catalog = null; S.search = ''; S.view = 'console';
   resetReceiverUi();
   if (deviceId) writeStored(DEVICE_KEY, deviceId);
   if (load) refresh().catch((err) => toast(err.message || '加载失败', 'error'));
@@ -327,10 +390,12 @@ function selectDevice(deviceId, { load = true } = {}) {
 // 有没应用的成组修改时先确认，避免切换分区 / 接收机时悄悄丢掉
 async function confirmDiscardDrafts(groupIds = null) {
   const dirty = groups().filter((g) => S.dirty[g.id] && (!groupIds || groupIds.includes(g.id)));
-  if (!dirty.length) return true;
+  // 身份草稿在切换分区时保留，只有换接收机才会丢
+  const names = [...dirty.map((g) => g.title || g.id), ...(groupIds ? [] : identity.dirtyNames())];
+  if (!names.length) return true;
   const ok = await confirmDialog({
     title: '有未应用的修改',
-    message: `「${dirty.map((g) => g.title || g.id).join('」「')}」里的修改还没有应用，离开后会丢失。确定离开？`,
+    message: `「${names.join('」「')}」里的修改还没有应用，离开后会丢失。确定离开？`,
     okText: '放弃修改并离开',
   });
   if (ok) dirty.forEach((g) => { S.dirty[g.id] = false; });
@@ -423,10 +488,10 @@ async function send(payload, { wait = true, quiet = false, receiverId = S.receiv
   }
 }
 
-async function claim(takeover) {
+async function claim(takeover, receiverIds = [S.receiverId]) {
   try {
     const res = await api(`/api/simulator/devices/${enc(S.deviceId)}/claim`, {
-      method: 'POST', body: { receiver_ids: [S.receiverId], takeover: !!takeover },
+      method: 'POST', body: { receiver_ids: receiverIds, takeover: !!takeover },
     });
     const data = await res.json();
     if (data.taken_over && data.taken_over.length) toast(`已接管（原操作人：${data.taken_over.map((t) => t.from).join('、')}）`);
@@ -436,6 +501,32 @@ async function claim(takeover) {
     toast(err.message || '占用失败', 'error');
     return false;
   }
+}
+
+// 虚拟接收机管理操作（新建 / 删除 / 关联…）：涉及哪些接收机由平台按操作内容判断
+async function manage(operation, retried = false) {
+  try {
+    const res = await api(`/api/simulator/devices/${enc(S.deviceId)}/commands`, { method: 'POST', body: { receiver_ids: [], payload: { receivers: operation }, wait: true } });
+    const data = await res.json();
+    if (data.ok === false) return { ok: false, error: data.error || '执行失败' };
+    S.lastListAt = 0;
+    S.stateVersion = null;
+    setTimeout(() => refresh().catch(() => {}), 150);
+    return { ok: true };
+  } catch (err) {
+    if (err.status !== 409 || !/正在操作/.test(err.message || '') || retried) return { ok: false, error: err.message || '执行失败' };
+    const ids = operationTargets(operation);
+    const ok = await confirmDialog({
+      title: '接收机正在被其他人操作', message: `${err.message}\n\n接管后对方的操作会被拦截，确定接管并继续？`, okText: '接管并继续', icon: 'i-alert',
+    });
+    if (!ok || !ids.length || !(await claim(true, ids))) return { ok: false, error: '未接管，操作未执行' };
+    return manage(operation, true);
+  }
+}
+
+function operationTargets(op) {
+  if (op.operation === 'ungroup') return getPath(S.state, 'groups')?.[op.name]?.members || [];
+  return op.targets || op.members || [op.id || op.target].filter(Boolean);
 }
 
 async function release() {
@@ -472,6 +563,34 @@ function sendLive(slot, payload, { throttleMs = LIVE_THROTTLE_MS, receiverId = S
       .finally(() => { s.inflight = false; pump(); });
   };
   pump();
+}
+
+// ── 从笔记本 GUI 移植的三个页面 ─────────────────────────────────────────────
+
+const pageContext = {
+  S, esc, setHtml, icon, toast, query, send, manage, confirmDialog, formDialog, promptDialog, getPath,
+  currentReceiver, receivers, receiverName, matchReceiver, sortReceivers, supportsQuery, loadCatalog,
+  catalog: () => S.catalog, updateNotice: UPDATE_NOTICE,
+  openConsole: async (receiverId) => {
+    if (receiverId !== S.receiverId) await selectReceiver(receiverId);
+    if (receiverId === S.receiverId) switchView('console');
+  },
+};
+const identity = createIdentity(pageContext);
+const messages = createMessages(pageContext);
+const manager = createReceivers(pageContext);
+// 当前显示的那个页面：事件先交给它，没处理的再走通用逻辑
+function activePage() {
+  if (S.view === 'manage') return manager;
+  return { [IDENTITY]: identity, [MESSAGES]: messages }[activeSection()] || null;
+}
+
+async function switchView(view) {
+  if (S.view === view) return;
+  if (S.view === 'console' && !(await confirmDiscardDrafts(groupsOf(activeSection()).map((g) => g.id)))) return;
+  stopDrive(true);
+  S.view = view;
+  render();
 }
 
 // ── 反馈：字段状态 / 组错误 / 撤销 ──────────────────────────────────────────
@@ -599,7 +718,7 @@ function render() {
   const device = S.detail || {};
   const rec = currentReceiver();
   const usable = !!(device.online && device.service_online && S.schema);
-  const key = [S.deviceId, S.receiverId, S.schemaHash, device.online ? 1 : 0, device.service_online ? 1 : 0, rec ? 1 : 0, activeSection()].join('|');
+  const key = [S.deviceId, S.receiverId, S.schemaHash, device.online ? 1 : 0, device.service_online ? 1 : 0, rec ? 1 : 0, activeSection(), S.view, supportsQuery() ? 1 : 0].join('|');
   if (key !== S.renderedKey || !root.querySelector('.sim-shell')) {
     root.innerHTML = shellHtml(usable);
     if (!root.dataset.bound) { bindRoot(root); root.dataset.bound = '1'; }
@@ -624,6 +743,8 @@ function shellHtml(usable) {
     main = emptyHtml('模拟接收机服务未启动', `${device.service_error || ''}\n请在笔记本的模拟接收机界面点击「启动服务」。`);
   } else if (!S.schema) {
     main = emptyHtml('等待控制项描述', '代理已连接，正在上报控制项描述文件…');
+  } else if (S.view === 'manage') {
+    main = manager.html();
   } else if (!rec && receivers().length) {
     main = '<div class="sim-placeholder">正在读取接收机状态…</div>';
   } else if (!rec) {
@@ -637,14 +758,16 @@ function shellHtml(usable) {
         ${S.devices.length > 1
           ? `<select id="simDeviceSelect" class="sim-device-select" aria-label="选择模拟接收机设备">${deviceOptions}</select>`
           : `<strong class="sim-device-name">${esc(device.name || S.deviceId || '')}</strong>`}
+        ${usable ? `<div class="sim-choice is-segmented sim-view" role="radiogroup" aria-label="视图">${[['console', '操作台'], ['manage', '虚拟接收机']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${S.view === v}" data-sim-view="${v}">${l}</button>`).join('')}</div>` : ''}
         <div class="sim-chips" id="simChips"></div>
         ${S.me && S.me.is_admin && !device.online ? '<button type="button" class="secondary" id="simRemoveDevice">移除此设备</button>' : ''}
       </div>
-      <div class="sim-layout ${usable ? '' : 'is-single'}">
-        ${usable ? `
+      <div class="sim-layout ${usable && S.view === 'console' ? '' : 'is-single'}">
+        ${usable && S.view === 'console' ? `
         <aside class="sim-rail">
           <section class="sim-card sim-rail-card">
-            <div class="sim-rail-head"><h3>虚拟接收机</h3><span>每台手机一台</span></div>
+            <div class="sim-rail-head"><h3>接收机</h3><span id="simRcvCount"></span></div>
+            <input type="text" class="sim-search" id="simRcvSearch" placeholder="搜索 IP 末段、名称、型号" aria-label="搜索接收机" autocomplete="off" value="${esc(S.search)}" hidden>
             <div id="simReceiverList" class="sim-rcv-list" role="listbox" aria-label="虚拟接收机"></div>
           </section>
           <section class="sim-card sim-rail-card">
@@ -691,6 +814,10 @@ function sectionNavHtml() {
 }
 
 function sectionPanelHtml(sectionId) {
+  if (sectionId === MESSAGES || sectionId === IDENTITY) {
+    if (!supportsQuery()) return emptyHtml('需要更新笔记本上的模拟接收机', UPDATE_NOTICE);
+    return (sectionId === IDENTITY ? identity : messages).html();
+  }
   if (sectionId === ADVANCED) {
     return `
       <div class="sim-cards">
@@ -714,7 +841,8 @@ function groupHtml(group) {
   const main = fields.map((f, i) => (f.advanced ? '' : fieldHtml(group, f, i))).join('');
   const more = fields.map((f, i) => (f.advanced ? fieldHtml(group, f, i) : '')).join('');
   const widget = group.widget === 'attitude' ? attitudeHtml()
-    : group.widget === 'joystick' ? joystickHtml() : '';
+    : group.widget === 'joystick' ? joystickHtml()
+      : group.widget === 'log' && group.log ? `<div class="sim-tablewrap is-tall" data-sim-grouplog="${esc(group.id)}"></div>` : '';
   const presets = !group.quick && (group.presets || []).length
     ? `<div class="sim-presets">${presetButtons(group)}</div>` : '';
   const readouts = (group.readouts || []).length ? `<div class="sim-mini" data-sim-greadouts="${esc(group.id)}"></div>` : '';
@@ -778,12 +906,12 @@ function fieldHtml(group, field, index) {
     } else {
       control = number;
     }
-    if ((field.presets || []).length) {
-      control += `<div class="sim-steps">${field.presets.map((p, i) => `<button type="button" data-sim-fpreset="${esc(group.id)}:${index}:${i}">${esc(p.label)}</button>`).join('')}</div>`;
-      wide = true;
-    }
   } else {
-    control = `<input type="text" ${attrs}>`;
+    control = `<input type="text" autocomplete="off" spellcheck="false" ${attrs}>`;
+  }
+  if (field.type !== 'select' && (field.presets || []).length) {
+    control += `<div class="sim-steps">${field.presets.map((p, i) => `<button type="button" data-sim-fpreset="${esc(group.id)}:${index}:${i}">${esc(p.label)}</button>`).join('')}</div>`;
+    wide = true;
   }
   return `<div class="sim-field ${wide ? 'is-wide' : ''}" data-sim-wrap="${id}"><label class="sim-field-top" for="${id}">${label}</label>${control}<span class="sim-field-note" role="status"></span></div>`;
 }
@@ -841,6 +969,7 @@ function updateLive() {
   renderLog();
   renderHero();
   renderGroupReadouts();
+  renderGroupLogs();
   syncFields();
   renderActions();
   renderPresetsActive();
@@ -848,6 +977,8 @@ function updateLive() {
   renderClimb();
   renderGroupErrors();
   renderUndo();
+  const page = activePage();
+  if (page) page.update();
   const stateEl = $('simStateJson');
   if (stateEl) setHtml(stateEl, esc(JSON.stringify(currentReceiver(), null, 2)));
 }
@@ -871,8 +1002,20 @@ function renderReceiverList() {
   if (!box) return;
   const claims = (S.detail && S.detail.claims) || {};
   const host = myHost();
-  const list = [...receivers()].sort((a, b) => (b.online - a.online) || String(a.id).localeCompare(String(b.id)));
-  setHtml(box, list.map((r) => {
+  const all = receivers();
+  const online = all.filter((r) => r.online).length;
+  setHtml($('simRcvCount'), `在线 ${online} / 共 ${all.length} 台`);
+  const searchBox = $('simRcvSearch');
+  if (searchBox) searchBox.hidden = all.length < SEARCH_FROM && !S.search;
+  const searching = !!S.search.trim();
+  const list = sortReceivers(all.filter((r) => matchReceiver(r, S.search)));
+  // 未连接的默认收成一行，只留当前选中的和设为“我的手机”的；台数少时没必要收
+  const folded = searching || S.showOffline || !online || all.length < SEARCH_FROM ? [] : list.filter((r) => !r.online && r.id !== S.receiverId && !(host && r.last_host === host));
+  const offlineCount = list.filter((r) => !r.online).length;
+  const fold = !searching && online && all.length >= SEARCH_FROM && offlineCount && (folded.length || S.showOffline)
+    ? `<button type="button" class="sim-linkbtn sim-rcv-fold" data-sim-offline="1">${folded.length ? `显示未连接的 ${folded.length} 台` : '收起未连接的'}</button>` : '';
+  const rows = list.filter((r) => !folded.includes(r));
+  setHtml(box, rows.map((r) => {
     const claim = claims[r.id];
     const mine = !!host && r.last_host === host;
     const byMe = claim && S.me && claim.user_id === S.me.id;
@@ -881,14 +1024,14 @@ function renderReceiverList() {
     return `<div class="sim-rcv ${active ? 'is-active' : ''}" role="option" aria-selected="${active}" tabindex="0" data-sim-receiver="${esc(r.id)}">
         <span class="sim-dot ${r.online ? 'is-on' : ''}" title="${r.online ? '手机已连接' : '手机未连接'}"></span>
         <span class="sim-rcv-main">
-          <strong>${esc(r.label || r.id)}</strong>
-          <small>${esc(r.name || '')}${r.serial ? ' · ' + esc(r.serial) : ''}</small>
+          <strong>${esc(r.last_host || receiverName(r))}</strong>
+          <small>${r.last_host ? `${esc(receiverName(r))} · ` : ''}${esc(r.name || '')}${r.serial ? ' · ' + esc(r.serial) : ''}</small>
           ${holder ? `<i class="sim-tag ${byMe ? 'is-me' : 'is-busy'}">${esc(holder)}</i>` : ''}
         </span>
         ${r.last_host ? `<button type="button" class="sim-star ${mine ? 'is-on' : ''}" data-sim-star="${esc(r.last_host)}"
           title="${mine ? '取消“我的手机”' : `把 ${esc(r.last_host)} 设为我的手机，下次打开自动选中`}" aria-pressed="${mine}">${icon('star')}</button>` : ''}
       </div>`;
-  }).join('') || '<div class="sim-hint">暂无接收机</div>');
+  }).join('') + fold || `<div class="sim-hint">${searching ? '没有匹配的接收机' : '暂无接收机'}</div>`);
 }
 
 function renderLog() {
@@ -950,6 +1093,26 @@ function renderGroupReadouts() {
   document.querySelectorAll('[data-sim-greadouts]').forEach((box) => {
     const group = findGroup(box.dataset.simGreadouts);
     setHtml(box, ((group && group.readouts) || []).map((spec) => tileHtml(spec, rec, false)).join(''));
+  });
+}
+
+function renderGroupLogs() {
+  const rec = currentReceiver();
+  document.querySelectorAll('[data-sim-grouplog]').forEach((box) => {
+    const spec = (findGroup(box.dataset.simGrouplog) || {}).log;
+    if (!spec) return;
+    const items = getPath(rec, spec.state);
+    const rows = Array.isArray(items) ? [...items] : [];
+    if (spec.newest_first) rows.reverse();
+    const cell = (item, c) => {
+      const value = item == null ? undefined : item[c.key];
+      const text = value == null ? '' : (c.map && c.map[String(value)] != null ? c.map[String(value)] : String(value));
+      const tone = (c.tone && c.tone[String(value)]) || '';
+      return `<td class="${c.mono ? 'is-mono' : ''} ${tone ? `tone-${esc(tone)}` : ''}">${esc(text)}</td>`;
+    };
+    setHtml(box, rows.length
+      ? `<table class="sim-table"><thead><tr>${spec.columns.map((c) => `<th>${esc(c.label || c.key)}</th>`).join('')}</tr></thead><tbody>${rows.map((item) => `<tr>${spec.columns.map((c) => cell(item, c)).join('')}</tr>`).join('')}</tbody></table>`
+      : `<p class="sim-hint">${esc(spec.empty || '暂无记录')}</p>`);
   });
 }
 
@@ -1115,6 +1278,7 @@ function buildPayload(group, indices = null) {
 
 function liveField(group, index) {
   const touched = clampDependents(group, index);
+  applyVisibility(group);
   const indices = group.atomic ? null : [index, ...touched];
   const { payload, error, index: badIndex } = buildPayload(group, indices);
   const target = fieldEl(group, badIndex != null ? badIndex : index);
@@ -1208,6 +1372,7 @@ function bindRoot(root) {
   root.addEventListener('input', onInput);
   root.addEventListener('change', onChange);
   root.addEventListener('keydown', onKeydown);
+  root.addEventListener('toggle', (e) => { const page = activePage(); if (page && page.onToggle) page.onToggle(e); }, true);
 }
 
 function bindShell(root) {
@@ -1236,6 +1401,11 @@ function parseRef(value, n) { const parts = String(value).split(':'); return par
 
 async function onClick(e) {
   const t = e.target;
+  const view = t.closest('[data-sim-view]');
+  if (view) { switchView(view.dataset.simView); return; }
+  if (t.closest('[data-sim-offline]')) { S.showOffline = !S.showOffline; updateLive(); return; }
+  const page = activePage();
+  if (page && await page.onClick(e)) return;
   const star = t.closest('[data-sim-star]');
   if (star) {
     e.stopPropagation();
@@ -1333,6 +1503,9 @@ function fieldFromEl(el) {
 
 function onInput(e) {
   const t = e.target;
+  if (t.id === 'simRcvSearch') { S.search = t.value; renderReceiverList(); return; }
+  const page = activePage();
+  if (page && page.onInput && page.onInput(e)) return;
   if (t.dataset.simRange) {
     // 滑块：同步到数字框；即时组拖动中连续下发
     const number = $(t.dataset.simRange);
@@ -1353,6 +1526,9 @@ function onInput(e) {
 
 function onChange(e) {
   const t = e.target;
+  t.__simCommitted = t.value;
+  const page = activePage();
+  if (page && page.onChange(e)) return;
   if (t.dataset.simRange) return;
   const hit = fieldFromEl(t);
   if (!hit) return;
@@ -1361,6 +1537,14 @@ function onChange(e) {
 
 function onKeydown(e) {
   const t = e.target;
+  if (t.id === 'simRcvSearch' && (e.key === 'Enter' || e.key === 'Escape')) {
+    // 回车选中第一个匹配；Esc 清空
+    const first = e.key === 'Enter' && S.search.trim() && document.querySelector('#simReceiverList [data-sim-receiver]');
+    if (e.key === 'Escape' || first) { S.search = ''; t.value = ''; }
+    if (first) selectReceiver(first.dataset.simReceiver);
+    renderReceiverList();
+    return;
+  }
   if ((e.key === 'Enter' || e.key === ' ') && t.matches && t.matches('[data-sim-receiver], [data-sim-goto]')) {
     e.preventDefault();
     t.click();

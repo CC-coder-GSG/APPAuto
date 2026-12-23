@@ -169,7 +169,7 @@ def test_reserved_and_admin_only_fields_are_rejected(ctx):
                         json={"receiver_ids": ["R01"], "payload": payload})
         assert r.status_code == 422, payload
     r = client.post("/api/simulator/devices/LAPTOP-1/commands", headers=headers,
-                    json={"receiver_ids": ["R01"], "payload": {"receivers": {"operation": "create"}}})
+                    json={"receiver_ids": ["R01"], "payload": {"receivers": {"operation": "save", "path": "x.json"}}})
     assert r.status_code == 403
     r = client.post("/api/simulator/devices/LAPTOP-1/commands", headers=headers,
                     json={"receiver_ids": ["R09"], "payload": {"battery_a": 1}})
@@ -313,3 +313,73 @@ def test_detail_can_return_only_the_selected_receiver_state(ctx):
     data = client.get("/api/simulator/devices/LAPTOP-1?receiver_id=R02", headers=people["alice"][1]).json()
     assert [r["id"] for r in data["state"]["receivers"]] == ["R02"]
     assert [r["id"] for r in data["receivers"]] == ["R01", "R02"]
+
+
+def test_query_returns_data_without_claim_log_or_audit(ctx):
+    client, people, db = ctx
+    _sync(client, features=["query"])
+    replies = {"identity_form": {"ok": True, "data": {"preview": ["预览"]}}, "broken": {"ok": False, "error": "unknown query: broken"}}
+    stop = threading.Event()
+    seen = []
+
+    def agent():
+        while not stop.is_set():
+            for command in client.get("/api/simulator/agent/commands?device_id=LAPTOP-1&wait=1", headers=AGENT).json()["commands"]:
+                seen.append(command)
+                client.post("/api/simulator/agent/results", headers=AGENT, json={
+                    "device_id": "LAPTOP-1", "results": [{"id": command["id"], **replies[command["query"]["name"]]}]})
+
+    thread = threading.Thread(target=agent, daemon=True)
+    thread.start()
+    try:
+        url = "/api/simulator/devices/LAPTOP-1/query"
+        ok = client.post(url, headers=people["alice"][1], json={"name": "identity_form", "args": {"receiver_id": "R01"}})
+        assert ok.status_code == 200 and ok.json()["data"] == {"preview": ["预览"]}
+        assert seen[0]["query"] == {"name": "identity_form", "args": {"receiver_id": "R01"}} and "payload" not in seen[0]
+        assert client.post(url, headers=people["alice"][1], json={"name": "broken"}).json()["ok"] is False
+        assert client.post(url, headers=people["partner"][1], json={"name": "identity_form"}).status_code == 403
+        assert client.post(url, headers=people["alice"][1], json={"name": "../x"}).status_code == 422
+    finally:
+        stop.set()
+        thread.join(timeout=5)
+    device = hub._devices["LAPTOP-1"]
+    assert not device.claims and not device.log and not device.results and not device.queries
+    assert db.query(AuditLog).filter(AuditLog.target_type == "simulator").count() == 0
+
+
+def test_query_needs_an_agent_that_supports_it(ctx):
+    client, people, _ = ctx
+    _sync(client)
+    r = client.post("/api/simulator/devices/LAPTOP-1/query", headers=people["alice"][1], json={"name": "identity_catalog"})
+    assert r.status_code == 409 and "版本过旧" in r.json()["detail"]
+
+
+def test_receiver_management_checks_affected_receivers_but_keeps_no_claim(ctx):
+    client, people, _ = ctx
+    state = _state(("R01", "192.168.1.20"), ("R02", "192.168.1.21"))
+    state["groups"] = {"sync-1": {"members": ["R01", "R02"], "controller": "R01", "fields": ["power"], "writable": "any"}}
+    state["receivers"][0]["connections"] = [{"session": "s", "role": "main", "host": "192.168.1.20", "local_ip": "192.168.1.8", "port": 25001}]
+    _sync(client, state=state)
+    admin, alice = people["admin1"][1], people["alice"][1]
+    url = "/api/simulator/devices/LAPTOP-1/commands"
+    manage = lambda operation, headers=admin: client.post(url, headers=headers, json={"payload": {"receivers": operation}, "wait": False})
+    assert manage({"operation": "create", "name": "新手机"}).status_code == 200
+    # 成员可以日常管理；读写笔记本文件、开监听端口和不认识的操作仍只限管理员
+    assert manage({"operation": "create", "name": "备用"}, alice).status_code == 200
+    assert manage({"operation": "copy", "source": "R01", "targets": ["R02"], "fields": ["power"]}, alice).status_code == 200
+    for operation in ({"operation": "save", "path": "x"}, {"operation": "load", "path": "x"}, {"operation": "endpoint", "id": "R01", "bind": "192.168.1.9"}, {"operation": ["create"]}, {}):
+        assert manage(operation, alice).status_code == 403, operation
+    assert manage({"operation": "rename", "id": "R09", "name": "x"}).status_code == 404
+    assert client.post(url, headers=admin, json={"payload": {"receivers": {"operation": "create"}, "battery_a": 1}}).status_code == 422
+    assert client.post(url, headers=admin, json={"payload": {"battery_a": 1}}).status_code == 422
+    # 只看会被改动的接收机：R02 被占用时不能改它，但可以拿它当复制来源
+    client.post("/api/simulator/devices/LAPTOP-1/claim", headers=alice, json={"receiver_ids": ["R02"]})
+    assert manage({"operation": "delete", "id": "R02"}).status_code == 409
+    copy = lambda source, target: manage({"operation": "copy", "source": source, "targets": [target], "fields": ["power"]})
+    assert copy("R01", "R02").status_code == 409 and copy("R02", "R01").status_code == 200
+    assert manage({"operation": "ungroup", "name": "sync-1"}).status_code == 409
+    detail = client.get("/api/simulator/devices/LAPTOP-1?receiver_id=R02", headers=admin).json()
+    assert set(detail["claims"]) == {"R02"}
+    assert detail["log"][0]["action"] == "复制参数：R02 → R01"
+    assert "新建接收机：新手机" in [entry["action"] for entry in detail["log"]]
+    assert detail["receivers"][0]["connections"] == [{"role": "main", "host": "192.168.1.20", "local_ip": "192.168.1.8", "port": 25001}]
