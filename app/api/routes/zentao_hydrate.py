@@ -51,6 +51,7 @@ from app.models.zentao_task_mirror import ZentaoTaskMirror
 from app.services.zentao_auth_service import get_valid_token, invalidate_token
 from app.services.zentao_client_service import ZentaoClient, ZentaoAPIError
 from app.services.zentao_build_names import local_build_names
+from app.services.zentao_module_names import fill_with_client
 from app.services.zentao_normalizer import (
     normalize_actions,
     normalize_bug,
@@ -362,8 +363,8 @@ def get_testcase_detail(
         ctx2 = _get_client_ctx(current_user.id, db)
         if ctx2 is None:
             return {"error": "no_binding", "message": "禅道 token 失效且无法续期"}
-        client2, base_url = ctx2
-        raw, err_code = _fetch(client2)
+        client, base_url = ctx2
+        raw, err_code = _fetch(client)
 
     if raw is None:
         if err_code == 404:
@@ -371,6 +372,7 @@ def get_testcase_detail(
         return {"error": "fetch_failed", "message": "拉取禅道用例详情失败"}
 
     detail = normalize_testcase_detail(raw, base_url=base_url)
+    fill_with_client(detail, raw, "case", client, db)
     detail["precondition"] = _rewrite_file_urls(detail.get("precondition"))
     for step in detail.get("steps") or []:
         if isinstance(step, dict):
@@ -483,13 +485,13 @@ def get_task_detail(
         "content_unavailable": "storySpec" not in raw,
     } if story_id else None
 
-    return {
+    detail = {
         "id": raw.get("id"),
         "name": raw.get("name"),
         "type": raw.get("type"),
         "type_zh": task_type_zh(raw.get("type")),
         "execution": raw.get("executionName") or "",
-        "module": story_module_label(raw, {"modulePath": raw.get("modulePath")}),
+        "module": story_module_label(raw, {"modulePath": raw.get("modulePath")}) or str(_positive(raw.get("module")) or ""),
         "keywords": raw.get("keywords") or "",
         "mailto": "、".join(_acc(a.strip()) for a in str(raw.get("mailto") or "").split(",") if a.strip()),
         "opened_by": _acc(raw.get("openedBy")),
@@ -527,6 +529,7 @@ def get_task_detail(
         "desc": _rewrite_file_urls(raw.get("desc")),
         "url": f"{base_url}/task-view-{task_id}.html",
     }
+    return fill_with_client(detail, raw, "task", client, db)
 
 
 def _fetch_task_from_execution_list(

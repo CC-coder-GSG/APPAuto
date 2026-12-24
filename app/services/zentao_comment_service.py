@@ -12,9 +12,10 @@ from sqlalchemy.orm import Session
 from app.core.db_lifecycle import release_read_transaction
 from app.services.audit_service import audit
 from app.services.zentao_bug_form import DEFAULT_DANGER_TYPES
+from app.services.zentao_module_names import fill_module_names
 from app.services.zentao_normalizer import normalize_actions
 from app.services.zentao_system_client import get_user_zentao_web_login
-from app.services.zentao_web_session import ZentaoWebSessionError, add_comment_via_web
+from app.services.zentao_web_session import ZentaoWebSessionError, add_comment_via_web, request_page_via_web
 
 # 禅道备注表单的限制：所有附件合计 100MB
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
@@ -74,6 +75,11 @@ def add_comment(db: Session, user_id: int, object_type: str, object_id: int, tex
         raise HTTPException(502, "连接禅道失败，备注未提交，请稍后重试",
                             headers={"X-Operation-Outcome": "not-started"}) from exc
     actions = normalize_actions(page.get("actions"), page.get("users"), object_type) if page else None
+    if actions:  # 返回的历史记录会整段替换预览里的，模块同样要显示名称
+        raw = page.get(object_type) if isinstance(page.get(object_type), dict) else {}
+        fill_module_names({"actions": actions}, {**raw, "modulePath": page.get("modulePath")}, object_type, db=db,
+                          get_page=lambda path: request_page_via_web(login, path),
+                          scope=(login.base_url.rstrip("/"), login.account.lower()))
     action_id = action.get("id") if action else None
     saved = len(next((a["files"] for a in actions or [] if a["id"] == action_id), [])) if action else None
     audit(db, action="zentao_comment.create", target_type=object_type, actor_id=user_id, target_id=str(object_id),

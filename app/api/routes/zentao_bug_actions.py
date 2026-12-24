@@ -48,6 +48,7 @@ from app.services.zentao_auth_service import get_valid_token, invalidate_token
 from app.services.zentao_build_names import clean_build_name, resolve_build_labels
 from app.services.zentao_bug_form import BugFormAccessError, read_bug_create_form, sanitize_steps_html
 from app.services.zentao_client_service import ZentaoClient, ZentaoAPIError
+from app.services.zentao_module_names import fill_with_client
 from app.services.zentao_normalizer import normalize_bug_detail, rewrite_file_urls
 from app.utils.time_utils import local_now
 
@@ -933,6 +934,8 @@ def get_bug_preview(
 
     if preview.get("deleted"):
         _mark_local_bug_deleted(db, zt_id)
+
+    fill_with_client(preview, raw.get("bug") or raw, "bug", client, db)
 
     # 发现 / 解决版本常只给构建编号（如 5432），翻译成构建版本名；原编号另存供悬停提示
     opened_ref = preview.get("opened_build") or ""
