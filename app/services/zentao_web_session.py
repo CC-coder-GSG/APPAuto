@@ -25,6 +25,7 @@ import threading
 import time
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlsplit, unquote
 
 import httpx
@@ -510,6 +511,45 @@ def fetch_file_via_web(login: ZentaoWebLogin, file_id: int):
             raise ZentaoAPIError(response.status_code, "禅道附件获取失败")
         raise ZentaoAPIError(502, "禅道附件返回了页面，请检查权限")
     raise ZentaoAPIError(502, "禅道附件获取失败")
+
+
+def download_file_via_web(login: ZentaoWebLogin, file_id: int, target: Path | None, *, max_bytes: int) -> None:
+    """以本人会话把附件流式写入 target，不整段读进内存（视频可能上百 MB）。
+
+    target 为 None 时只确认本人能读到该附件，不取内容。
+    """
+    if int(file_id) <= 0:
+        raise ZentaoAPIError(400, "附件编号无效")
+    url = f"{login.base_url}/file-read-{int(file_id)}.html"
+    client, error = None, ZentaoAPIError(502, "禅道附件获取失败")
+    for _attempt in range(2):
+        try:
+            client = _file_session(login, stale=client)
+            with client.stream("GET", url) as response:
+                if response.status_code != 200:
+                    error = ZentaoAPIError(response.status_code, "禅道附件获取失败")
+                    continue
+                if "text/html" in response.headers.get("content-type", "").lower():
+                    error = ZentaoAPIError(502, "禅道附件返回了页面，请检查权限")
+                    continue  # 缓存会话可能已过期：重新登录再试一次
+                if target is None:
+                    return
+                size = 0
+                with open(target, "wb") as out:
+                    for chunk in response.iter_bytes(1024 * 1024):
+                        size += len(chunk)
+                        if size > max_bytes:
+                            raise ZentaoAPIError(413, "附件过大，请下载后查看")
+                        out.write(chunk)
+                return
+        except ZentaoAPIError:
+            raise
+        except ZentaoWebSessionError as exc:
+            error = ZentaoAPIError(502, str(exc))
+        except httpx.HTTPError as exc:
+            logger.warning("zentao file download failed file=%s err=%s", file_id, exc)
+            error = ZentaoAPIError(502, "连接禅道失败，请稍后重试")
+    raise error
 
 
 def _logout_quietly(client: httpx.Client, base: str) -> None:

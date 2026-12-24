@@ -30,6 +30,8 @@ bugly-backups/
 .codex-tmp/surveymaster-jenkins-20261020/
 # Database comparison uploads, generated results and isolated acceptance artifacts.
 uploads/database_compare/
+# Videos fetched from Zentao / Jenkins for in-page playback; rebuilt on demand.
+uploads/media_cache/
 .codex-tmp/database-compare-*/
 .codex-tmp/database-comparison-*.sqlite
 # Local PostgreSQL binaries, credentials, production snapshot reports and rehearsal data.

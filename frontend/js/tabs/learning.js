@@ -130,7 +130,8 @@ async function renderTopicDetail(topicId) {
     const materialsHtml = (t.materials || []).map((m) => {
       const previewBtn = m.previewable
         ? `<button class="secondary" style="padding:2px 8px;font-size:12px;" onclick="OmniQALearningTab.previewMaterial(${m.id},'${m.preview_kind}','${esc(m.original_name)}')">预览</button>`
-        : '';
+        : window.OmniQAVideo?.isVideo(m.original_name)
+          ? window.OmniQAVideo.playButton(`/learning/materials/${m.id}/download`, m.original_name) : '';
       const delBtn = `<button class="danger" style="padding:2px 8px;font-size:12px;" onclick="OmniQALearningTab.deleteMaterial(${m.id},${topicId})">删除</button>`;
       return `<div class="lc-row">
         <span>📄 ${esc(m.original_name)} <span class="muted" style="font-size:12px;">(${(m.file_size / 1024).toFixed(0)} KB)</span></span>

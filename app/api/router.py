@@ -5,6 +5,7 @@ from app.api.routes import database_compare
 from app.api.routes import build_verify
 from app.api.routes import simulator
 from app.api.routes import share_code
+from app.api.routes import media
 
 from app.api.routes import admin, auth, bot_api, bugs, cad_test, competitor_analysis, device_integrations, executions, export, feature_tree, feedback, field_test, final_test, jenkins, learning, overall_test, push, reports, requirements, retest, software, sse, stage5 as overall_test_legacy, task_board, terminals, user_ai_config, users, versions, workbench, zentao_ai, zentao_binding, zentao_bug_actions, zentao_comments, zentao_hydrate, zentao_testcases, zentao_version
 
@@ -51,3 +52,4 @@ api_router.include_router(sse.router)
 api_router.include_router(build_verify.router)
 api_router.include_router(simulator.router)
 api_router.include_router(share_code.router)
+api_router.include_router(media.router)

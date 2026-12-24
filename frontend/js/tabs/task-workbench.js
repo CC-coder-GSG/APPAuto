@@ -438,7 +438,30 @@ export async function refreshTaskWorkbench() {
 }
 
 // 跳转到需求工作台中对应需求卡片：切到需求子页 → 选中大版本并加载 → 展开/滚动/流光。
-export async function jumpToLinkedRequirement(reqId, majorVersionId) {
+/** 滚动到刚加载出来的内容。工作台容器高度有过渡、卡片还在补数据，只滚一次会落空：
+ *  反复对准直到位置稳定；用户自己开始滚动或操作就停。 */
+function scrollToWhenSettled(el) {
+  const abort = new AbortController();
+  ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach((type) => window.addEventListener(type, () => abort.abort(), { passive: true, signal: abort.signal }));
+  const deadline = Date.now() + 3500;
+  let calm = 0;
+  const step = () => {
+    if (abort.signal.aborted || !el.isConnected) return;
+    const tall = el.offsetHeight > window.innerHeight * 0.6; // 高卡片对齐标题，留出吸顶标题栏
+    const before = el.getBoundingClientRect().top;
+    el.style.scrollMarginTop = '200px';
+    el.scrollIntoView({ behavior: 'instant', block: tall ? 'start' : 'center' });
+    el.style.scrollMarginTop = '';
+    calm = Math.abs(el.getBoundingClientRect().top - before) < 2 ? calm + 1 : 0;
+    if (calm < 6 && Date.now() < deadline) setTimeout(step, 100);
+    else abort.abort();
+  };
+  step();
+}
+
+/** 打开需求工作台里的某个需求；focusSelector 指定时定位到卡片内的该元素。返回定位到的元素 */
+export async function jumpToLinkedRequirement(reqId, majorVersionId, focusSelector = '') {
+  window.OmniQAMineTab?.clearMineSearch?.(); // 留着搜索词会把目标卡片过滤掉
   if (typeof window.switchWorkbenchSubtab === 'function') {
     await window.switchWorkbenchSubtab('demand', { load: false });
   }
@@ -455,11 +478,13 @@ export async function jumpToLinkedRequirement(reqId, majorVersionId) {
   if (el) {
     el.open = true;
     if (typeof window.rememberMineReqFold === 'function') window.rememberMineReqFold(reqId, true);
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const target = (focusSelector && el.querySelector(focusSelector)) || el;
+    scrollToWhenSettled(target);
     window.OmniQASSE?.pulseBoundaryGlow?.(el, 'blue');
-  } else {
-    window.showMessage && window.showMessage('该需求不在你的需求工作台列表中（可能非本人负责或不在当前版本）', 'info');
+    return target;
   }
+  window.showMessage && window.showMessage('该需求不在你的需求工作台列表中（可能非本人负责或不在当前版本）', 'info');
+  return null;
 }
 
 export async function taskWorkbenchOperate(taskId, action) {

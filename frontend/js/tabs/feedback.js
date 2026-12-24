@@ -465,13 +465,23 @@ export async function openFeedbackDetail(feedbackId) {
   const admin = isAdmin();
   const attachments = detail.attachments || [];
   const images = attachments.filter((a) => a.is_image);
-  const files = attachments.filter((a) => !a.is_image);
+  const videos = attachments.filter((a) => !a.is_image && window.OmniQAVideo?.isVideo(a.original_name));
+  const files = attachments.filter((a) => !a.is_image && !videos.includes(a));
+  const downloadUrl = (a) => `/feedbacks/attachments/${a.id}/download`;
 
   const imagesHtml = images.length ? `<div class="fbk-thumbs" id="feedbackDetailImages">${images.map((a) => `
       <figure class="fbk-thumb">
         <img data-att-id="${a.id}" alt="${esc(a.original_name)}" title="点击放大查看">
         <figcaption><span title="${esc(a.original_name)}">${esc(a.original_name)}</span>
           ${window.OmniQAShareCode?.shareButton(`/feedbacks/attachments/${a.id}/download`, a.original_name, { label: '' }) || ''}
+          <button type="button" class="fbk-x" onclick="deleteFeedbackAttachment(${a.id}, ${detail.id})" aria-label="删除 ${esc(a.original_name)}" title="删除">×</button></figcaption>
+      </figure>`).join('')}</div>` : '';
+  const videosHtml = videos.length ? `<div class="fbk-thumbs">${videos.map((a) => `
+      <figure class="fbk-thumb">
+        ${window.OmniQAVideo.videoTile(downloadUrl(a), a.original_name, formatBytes(a.file_size))}
+        <figcaption><span title="${esc(a.original_name)}">${esc(a.original_name)}</span>
+          <button type="button" class="fbk-link" onclick="window.OmniQAFeedbackTab.downloadFeedbackAttachment(${a.id}, this.closest('figure').querySelector('[data-video-name]').dataset.videoName)">下载</button>
+          ${window.OmniQAShareCode?.shareButton(downloadUrl(a), a.original_name, { label: '' }) || ''}
           <button type="button" class="fbk-x" onclick="deleteFeedbackAttachment(${a.id}, ${detail.id})" aria-label="删除 ${esc(a.original_name)}" title="删除">×</button></figcaption>
       </figure>`).join('')}</div>` : '';
   const filesHtml = files.length ? `<div class="fbk-files">${files.map((a) => `
@@ -522,7 +532,7 @@ export async function openFeedbackDetail(feedbackId) {
       <section class="sd-sec">
         <h4 class="sd-sec-title">${ic('feedback')}反馈内容</h4>
         <div class="fbk-content">${esc(detail.summary || '')}</div>
-        ${imagesHtml}${filesHtml}
+        ${videosHtml}${imagesHtml}${filesHtml}
         <label class="sd-drop sd-drop--sm" id="feedbackUploadDrop">
           <input type="file" id="feedbackUploadInput" multiple hidden>
           ${ic('upload', 'sd-drop-ic')}<span><b>添加附件</b>，或把文件拖到这里（选中后自动上传）</span>

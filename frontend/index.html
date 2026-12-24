@@ -5,13 +5,13 @@
   <title>测量软件测试平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
-  <link rel="stylesheet" href="/static/css/weave.css?v=20261223-sim-5">
+  <link rel="stylesheet" href="/static/css/weave.css?v=20261224-gs-1">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261223-sim-5"></script>
+  <script type="module" src="/static/js/app.js?v=20261224-gs-1"></script>
   <script src="/static/js/weave-motion.js?v=20261127-rpt-1" defer></script>
   <script src="/static/js/shell.js?v=20261203-dep-1" defer></script>
   <script>
@@ -764,6 +764,13 @@
           <div class="workbench-panel" data-workbench-panel="demand">
             <div class="workbench-panel-inner">
               <h2>需求工作台</h2>
+              <div class="gs" role="search">
+                <svg class="ui-ic" aria-hidden="true"><use href="#i-search"/></svg>
+                <input id="mineSearchInput" type="text" autocomplete="off" spellcheck="false" maxlength="200" aria-label="全局搜索需求或 Bug" placeholder="全局搜索需求或 Bug，输入编号或标题，如 7561、b#33811、图层">
+                <button type="button" id="mineSearchClear" class="gs-x" aria-label="清空搜索" title="清空搜索（Esc）" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+                <span class="gs-scope" title="搜索时不受下方大版本等筛选影响">全部软件 · 全部版本</span>
+                <kbd class="gs-key" title="按 / 键快速搜索">/</kbd>
+              </div>
               <div class="fb">
       <label class="fb-field"><span class="fb-k">查看</span><select id="mineDisplayMode" onchange="toggleMineMode()">
         <option value="version">📌 按大版本查看</option>
@@ -771,7 +778,6 @@
       </select></label>
       <label id="mineVersionWrap" class="fb-field"><span class="fb-k">大版本</span><select id="mineMajorSelect" onchange="loadMyWorkbench()"></select></label>
       <label class="fb-field" title="当前复测发包（小版本）"><span class="fb-k">复测发包</span><select id="mineMinorSelect"></select></label>
-      <label class="fb-search"><svg class="ui-ic" aria-hidden="true"><use href="#i-search"/></svg><input id="mineSearchInput" oninput="renderMineCards()" placeholder="搜索需求编号/名称或 Bug 标题..."></label>
       <label class="fb-check" title="只显示含有指派给我的 Bug 的需求卡片"><input id="mineAssignedToMe" type="checkbox" onchange="renderMineCards()">指派给我的</label>
       <div class="fb-actions">
         <button class="secondary" onclick="pushCase()">推送用例进度</button>
@@ -785,7 +791,9 @@
               <div id="mineSummaryText" style="margin-bottom: 16px; font-weight: bold; color: #ea580c; background: #ffedd5; padding: 10px 16px; border-radius: 6px; display: none; border-left: 4px solid #f97316;"></div>
 
               <div id="mineLoadStatus" aria-live="polite"></div>
+              <div id="mineSearchHead"></div>
               <div id="mineCards"></div>
+              <div id="mineSearchMore"></div>
             </div>
           </div>
           <div class="workbench-panel" data-workbench-panel="retest">

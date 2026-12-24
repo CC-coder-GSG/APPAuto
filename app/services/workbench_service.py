@@ -7,7 +7,7 @@ from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy import or_
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, aliased, joinedload
 from app.services.zentao_task_status import serialize_task_story_change
 
 from app.models import FinalTestRecord, Requirement, RequirementRetestRecord, User, Version, VersionType
@@ -22,6 +22,28 @@ _TASK_STATUS_SYNC_TTL_SECONDS = 20
 _task_status_sync_at: dict[int, float] = {}
 _task_status_sync_running: set[int] = set()
 _task_status_sync_lock = Lock()
+
+
+def my_requirement_clause(db: Session, current_user: User):
+    """SQL：需求属于当前用户的需求工作台（负责人 / 协同负责人 / 名下有对应测试任务）。"""
+    from app.models.zentao_task_mirror import ZentaoTaskMirror
+    from app.services.requirement_owner_service import owned_clause
+    from app.services.requirement_task_service import RequirementTaskService
+    # 已完成的任务按完成人归属：禅道完成后指派人会转给任务创建者（派发人），
+    # 按指派人算会把别人测完的需求塞进派发人的工作台。
+    task_version = aliased(Version)
+    own_tasks = db.query(ZentaoTaskMirror.task_id).join(
+        task_version, task_version.zentao_execution_id == ZentaoTaskMirror.execution_id,
+    ).filter(
+        task_version.id == Requirement.major_version_id,
+        or_(ZentaoTaskMirror.task_id == Requirement.zentao_task_id,
+            ZentaoTaskMirror.story == Requirement.zentao_story_id),
+        ZentaoTaskMirror.type == "test", ZentaoTaskMirror.is_parent == 0,
+        ZentaoTaskMirror.status != "cancel",
+        RequirementTaskService.owned_by_clause(current_user),
+    ).correlate(Requirement).exists()
+    # 协同负责人（多人负责）即使禅道任务还没建好/没同步到镜像，也能在工作台看到需求
+    return or_(owned_clause(current_user.id), own_tasks)
 
 
 class WorkbenchService:
@@ -182,22 +204,7 @@ class WorkbenchService:
             query = query.filter(Requirement.major_version_id == major_version_id)
         else:
             from app.models.zentao_task_mirror import ZentaoTaskMirror
-            from app.services.requirement_task_service import RequirementTaskService
-            # 已完成的任务按完成人归属：禅道完成后指派人会转给任务创建者（派发人），
-            # 按指派人算会把别人测完的需求塞进派发人的工作台。
-            own_tasks = self.db.query(ZentaoTaskMirror.task_id).join(
-                Version, Version.zentao_execution_id == ZentaoTaskMirror.execution_id,
-            ).filter(
-                Version.id == Requirement.major_version_id,
-                or_(ZentaoTaskMirror.task_id == Requirement.zentao_task_id,
-                    ZentaoTaskMirror.story == Requirement.zentao_story_id),
-                ZentaoTaskMirror.type == "test", ZentaoTaskMirror.is_parent == 0,
-                ZentaoTaskMirror.status != "cancel",
-                RequirementTaskService.owned_by_clause(current_user),
-            ).exists()
-            from app.services.requirement_owner_service import owned_clause
-            # 协同负责人（多人负责）即使禅道任务还没建好/没同步到镜像，也能在工作台看到需求
-            query = query.filter(or_(owned_clause(current_user.id), own_tasks))
+            query = query.filter(my_requirement_clause(self.db, current_user))
             if mode == "version" and major_version_id:
                 query = query.filter(Requirement.major_version_id == major_version_id)
             elif mode == "all_pending":

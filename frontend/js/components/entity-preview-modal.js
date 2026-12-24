@@ -15,6 +15,7 @@ import { commentActive, fmtSize, mountComment, openComment } from './preview-com
 //  - 网络：同一实体的并发请求合并；60 秒内直接用缓存，10 分钟内先显示缓存再后台刷新；
 //    鼠标在预览按钮上停留 120ms 即预取，点开时多半已就绪。
 //  - 测试工作台原有的独立 Bug 预览弹窗（overall-test.js）已并入这里。
+// 2026-12-24：视频附件（含正文 / 备注里的视频链接）可直接在线播放（video-player.js）。
 // 2026-12-23：任务预览补齐相关研发需求 / 附件 / 子任务 / 关联 Bug / 历史记录；Bug 与任务可直接添加备注
 //   （preview-comment.js）；备注里的附件与正文附件一样可下载、可生成分享码。样式 weave.css R36。
 
@@ -123,6 +124,17 @@ function _sanitize(html) {
     for (const child of children) {
       if (child.nodeType === 1) {
         const tag = child.tagName.toUpperCase();
+        const videoSrc = tag === 'VIDEO' && (child.getAttribute('src') || child.querySelector('source')?.getAttribute('src'));
+        if (videoSrc && /^(https?:\/\/|\/)/i.test(videoSrc.trim())) { // 正文里嵌的视频换成链接，由 _wireProxyDownloads 加上播放按钮
+          const link = doc.createElement('a');
+          link.setAttribute('href', videoSrc.trim());
+          link.setAttribute('data-filename', '正文视频.mp4');
+          link.setAttribute('target', '_blank');
+          link.setAttribute('rel', 'noopener noreferrer');
+          link.textContent = '正文视频';
+          child.replaceWith(link);
+          continue;
+        }
         if (!_ALLOWED_TAGS.has(tag)) {
           while (child.firstChild) node.insertBefore(child.firstChild, child);
           node.removeChild(child);
@@ -224,13 +236,15 @@ function _wireProxyDownloads(containerEl) {
     const url = a.getAttribute('href');
     const filename = a.getAttribute('data-filename') || _filenameFromUrl(url);
     const share = 'noShare' in a.dataset ? '' : _shareBtn(url, a.getAttribute('data-filename') || '');
+    const videoName = 'noShare' in a.dataset ? '' : [a.getAttribute('data-filename'), a.textContent.trim()].find((n) => window.OmniQAVideo?.isVideo(n));
+    const play = videoName ? window.OmniQAVideo.playButton(url, videoName) : '';
     if (!a.title) a.title = `下载：${a.getAttribute('data-filename') || a.textContent.trim() || filename}`;
-    if (share) { // 与 shareGroup() 同结构；链接来自富文本，移动原节点而不是重拼 HTML
+    if (share || play) { // 与 shareGroup() 同结构；链接来自富文本，移动原节点而不是重拼 HTML
       const group = document.createElement('span');
       group.className = 'sc-group';
       a.replaceWith(group);
       group.append(a);
-      group.insertAdjacentHTML('beforeend', share);
+      group.insertAdjacentHTML('beforeend', play + share);
     }
     a.addEventListener('click', async (e) => {
       e.preventDefault();
@@ -491,16 +505,21 @@ function _renderFiles(files) {
   return count ? section('附件', _ICON.clip, _filesHtml(files), { count }) : '';
 }
 
-// 附件列表：图片出缩略图，其余出文件条；都带下载和分享码。正文附件、需求附件、备注附件共用
+// 附件列表：图片出缩略图，视频出可播放的封面，其余出文件条；都带下载和分享码。正文附件、需求附件、备注附件共用
 function _filesHtml(files) {
   const list = _fileList(files);
   const images = list.filter((f) => f.is_image);
-  const others = list.filter((f) => !f.is_image);
-  const gallery = images.length ? `<div class="epv-gallery">${images.map((f) => `
+  const videos = list.filter((f) => !f.is_image && window.OmniQAVideo?.isVideo(_fileName(f)));
+  const others = list.filter((f) => !f.is_image && !videos.includes(f));
+  const tile = (f, media, fallback) => `
       <figure class="epv-thumb">
-        <img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.title || '图片附件')}" data-caption="${escapeHtml(f.title || '')}" loading="lazy">
-        <figcaption><span title="${escapeHtml(f.title || '')}">${escapeHtml(f.title || '图片附件')}</span><a class="epv-dl" href="${escapeHtml(f.url)}" data-filename="${escapeHtml(_fileName(f) || '图片附件')}" data-no-share title="下载：${escapeHtml(f.title || '图片附件')}" aria-label="下载 ${escapeHtml(f.title || '图片附件')}">${_ICON.down}</a>${_shareBtn(f.url, _fileName(f), { label: '' })}</figcaption>
-      </figure>`).join('')}</div>` : '';
+        ${media}
+        <figcaption><span title="${escapeHtml(f.title || '')}">${escapeHtml(f.title || fallback)}</span><a class="epv-dl" href="${escapeHtml(f.url)}" data-filename="${escapeHtml(_fileName(f) || fallback)}" data-no-share title="下载：${escapeHtml(f.title || fallback)}" aria-label="下载 ${escapeHtml(f.title || fallback)}">${_ICON.down}</a>${_shareBtn(f.url, _fileName(f), { label: '' })}</figcaption>
+      </figure>`;
+  const gallery = images.length || videos.length ? `<div class="epv-gallery">${[
+    ...videos.map((f) => tile(f, window.OmniQAVideo.videoTile(f.url, _fileName(f), f.size ? fmtSize(f.size) : ''), '视频附件')),
+    ...images.map((f) => tile(f, `<img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.title || '图片附件')}" data-caption="${escapeHtml(f.title || '')}" loading="lazy">`, '图片附件')),
+  ].join('')}</div>` : '';
   const fileLinks = others.length ? `<div class="epv-files">${others.map((f) => `
       <a class="epv-file" href="${escapeHtml(f.url)}" data-filename="${escapeHtml(_fileName(f))}" target="_blank" rel="noopener noreferrer">${_ICON.file}<span>${escapeHtml(f.title || f.url)}</span>${f.size ? `<small>${fmtSize(f.size)}</small>` : ''}${_ICON.down}</a>`).join('')}</div>` : '';
   return gallery + fileLinks;

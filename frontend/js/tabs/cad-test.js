@@ -272,7 +272,7 @@ function renderCard(item, versionId) {
     .join('');
   const shared = [
     ...(item.cad_folders || []).map((fd) => `<button type="button" class="cad-file" onclick="window.OmniQACadTab._viewFolder(${fd.id},${item.id},${versionId})" title="查看文件夹：${esc(fd.name)}（${fd.file_count} 个文件）">📁 ${esc(short(fd.name, 14))}<small>${fd.file_count}</small></button>`),
-    ...(item.cad_files || []).map((f) => groupCad(`<button type="button" class="cad-file" onclick="window.OmniQACadTab._dlcad(${f.id})" title="下载：${esc(f.original_name)}">${ic('i-download')}${esc(short(f.original_name, 18))}</button>`, `/api/cad/cad-files/${f.id}/download`, f.original_name)),
+    ...(item.cad_files || []).map((f) => groupCad(`<button type="button" class="cad-file" onclick="window.OmniQACadTab._dlcad(${f.id})" title="下载：${esc(f.original_name)}">${ic('i-download')}${esc(short(f.original_name, 18))}</button>`, `/api/cad/cad-files/${f.id}/download`, f.original_name) + playCad(f)),
   ].join('');
   const bugChip = item.zentao_bug_id
     ? `<span class="cad-bug-row"><span class="cad-bug">Bug ${item.zentao_bug_id}</span>
@@ -479,6 +479,7 @@ function _editRecord(itemId, versionId) {
           </span>`).join('')}
           ${(item?.cad_files || []).map((f) => `<span class="cad-chip">
             <a href="javascript:void(0)" onclick="window.OmniQACadTab._dlcad(${f.id})" title="下载">📐 ${esc(f.original_name)}</a>
+            ${playCad(f)}
             ${shareCad(`/api/cad/cad-files/${f.id}/download`, f.original_name)}
             <button type="button" class="is-del" onclick="window.OmniQACadTab._delCad(${f.id},${itemId},${versionId})" title="删除" aria-label="删除文件">×</button>
           </span>`).join('')}
@@ -755,6 +756,7 @@ function _viewFolder(folderId, itemId, versionId) {
       <a class="qa-ext-link" href="javascript:void(0)" onclick="window.OmniQACadTab._dlcad(${f.id})" title="下载 ${esc(f.rel_path)}" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">📄 ${esc(f.rel_path)}</a>
       <span class="row" style="gap:8px; align-items:center; flex-shrink:0;">
         <span class="muted" style="font-size:11px;">${fmtSize(f.file_size)}</span>
+        ${playCad(f)}
         <button class="secondary" style="padding:2px 8px; font-size:12px;" onclick="window.OmniQACadTab._dlcad(${f.id})">⬇</button>
         ${shareCad(`/api/cad/cad-files/${f.id}/download`, f.original_name)}
         ${editable ? `<button title="删除该文件" style="border:none;background:none;color:#dc2626;cursor:pointer;" onclick="window.OmniQACadTab._delFolderFile(${f.id},${folderId},${itemId},${versionId})">×</button>` : ''}
@@ -847,15 +849,15 @@ async function _viewShot(attId) {
     document.body.appendChild(ov);
   } catch {}
 }
+/** 共用文件里的视频：播放按钮 */
+function playCad(f) {
+  return window.OmniQAVideo?.isVideo(f.original_name) ? window.OmniQAVideo.playButton(`/api/cad/cad-files/${f.id}/download`, f.original_name, { label: '' }) : '';
+}
+
 function _viewVideo(attId) {
-  // 视频走流式端点（Range），不预下整段；点击空白处关闭，点击播放器本身不关闭。
-  const token = encodeURIComponent(localStorage.getItem('token') || window.token || '');
-  const url = `/api/cad/attachments/${attId}/stream?token=${token}`;
-  const ov = document.createElement('div');
-  ov.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,.85); z-index:11000; display:flex; align-items:center; justify-content:center; cursor:zoom-out;';
-  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
-  ov.innerHTML = `<video src="${url}" controls autoplay playsinline style="max-width:94vw; max-height:94vh; border-radius:8px; background:#000;"></video>`;
-  document.body.appendChild(ov);
+  const att = Object.values(state.board?.records || {}).flatMap((rec) => rec.attachments || []).find((a) => a.id === attId);
+  if (!window.OmniQAVideo?.isVideo(att?.original_name)) return _download(attId); // avi 等浏览器放不了的格式
+  window.OmniQAVideo.openVideo(`/api/cad/attachments/${attId}/download`, att.original_name);
 }
 
 // ------------------------------------------------------------------- modal

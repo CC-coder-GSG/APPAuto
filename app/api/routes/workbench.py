@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -10,6 +10,7 @@ from app.api.deps import get_current_user, get_db
 from app.models import User
 from app.services.permission_service import ensure_admin
 from app.services.workbench_refresh_service import WorkbenchRefreshService
+from app.services.workbench_search_service import WorkbenchSearchService
 from app.services.workbench_service import WorkbenchService
 from app.services.zentao_background_sync_service import ZentaoBackgroundSyncService
 
@@ -40,6 +41,17 @@ def my_workbench_v2(
         mode=mode,
         software_id=software_id,
     )
+
+
+@router.get("/search")
+def search_workbench(
+    q: str = Query(max_length=200),
+    software_id: Optional[int] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """需求工作台全局搜索：跨全部软件、全部大版本找需求和 Bug；software_id 只用于排序。"""
+    return WorkbenchSearchService(db).search(current_user=current_user, query=q, software_id=software_id)
 
 
 @router.get("/retest")

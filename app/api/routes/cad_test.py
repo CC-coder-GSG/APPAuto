@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-import re
-from pathlib import Path
-
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
@@ -12,6 +9,7 @@ from starlette.background import BackgroundTask
 from app.api.deps import get_current_user, get_db
 from app.core.auth import normalize_client_type, session_token_for
 from app.core.config import settings
+from app.core.range_file import range_file_response
 from app.models import User
 from app.schemas.cad_test import (
     CadBoardPayload,
@@ -51,44 +49,6 @@ def _user_from_raw_token(raw_token: str | None, db: Session) -> User | None:
     if not user or session_token_for(user, client_type) != session_token:
         return None
     return user
-
-
-def _stream_file(path: Path, request: Request, media_type: str) -> StreamingResponse | FileResponse:
-    """支持 HTTP Range 的文件流式响应，使视频可边播边拖动（206 Partial Content）。"""
-    file_size = path.stat().st_size
-    range_header = request.headers.get("range") or request.headers.get("Range")
-    start, end, status = 0, file_size - 1, 200
-    headers = {"accept-ranges": "bytes"}
-    if range_header:
-        m = re.match(r"bytes=(\d*)-(\d*)", range_header.strip())
-        if m:
-            g1, g2 = m.group(1), m.group(2)
-            if g1 == "" and g2:  # bytes=-N → 末尾 N 字节
-                start = max(0, file_size - int(g2))
-            else:
-                start = int(g1) if g1 else 0
-                end = int(g2) if g2 else file_size - 1
-            start = max(0, start)
-            end = min(end, file_size - 1)
-            if start > end:
-                start, end = 0, file_size - 1
-            status = 206
-            headers["content-range"] = f"bytes {start}-{end}/{file_size}"
-    length = end - start + 1
-    headers["content-length"] = str(length)
-
-    def iterator(chunk: int = 512 * 1024):
-        with open(path, "rb") as f:
-            f.seek(start)
-            remaining = length
-            while remaining > 0:
-                data = f.read(min(chunk, remaining))
-                if not data:
-                    break
-                remaining -= len(data)
-                yield data
-
-    return StreamingResponse(iterator(), status_code=status, headers=headers, media_type=media_type)
 
 
 # ---------------------------------------------------------------------- boards
@@ -281,7 +241,7 @@ def stream_attachment(
     path = CadTestService(db).attachment_abs_path(att)
     if not path.exists():
         raise HTTPException(status_code=404, detail="文件不存在")
-    return _stream_file(path, request, att.file_type or "application/octet-stream")
+    return range_file_response(path, request, att.file_type or "application/octet-stream")
 
 
 @router.delete("/attachments/{attachment_id}")

@@ -9,6 +9,7 @@ import { closeModal, openModal } from '../components/modal.js';
 import { askTaskHours, mountHoursField, confirmTaskDialog, promptTaskDialog } from '../components/task-dialog.js?v=20261130-bv-1';
 import { renderCaseReviewControls } from '../components/case-review.js?v=20260714-1';
 import { renderBugVersion } from '../components/bug-version.js?v=20261022-found-version-1';
+import { cardHit, clearMineSearch, initMineSearch, renderSearchFrame, requirementHit, searching } from './mine-search.js?v=20261224-gs-1';
 import { escapeHtml, renderBugLink, renderCaseLink, renderPreviewBtn, renderTaskStoryChangeBadge, sourceTypeZh } from '../utils.js?v=20261126-hc-1';
 
 const RESULT_OPTIONS = [
@@ -36,6 +37,7 @@ let bugResultModalState = {
   wasClosed: false,
 };
 let mineSseBound = false;
+let mineVisibleCount = 0;
 let minePreflightPromise = null;
 let minePreflightKey = '';
 let minePreflightAt = 0;
@@ -1667,23 +1669,17 @@ export function renderMineCards({ preserveCards = false, changedIds = null } = {
   if (mineLoading && mineRenderedKey !== mineFilterKey()) return;
   const openTaskMenus = [...document.querySelectorAll('.mine-req-card .qa-task-dropdown[open]')]
     .map(el => el.closest('.mine-req-card').dataset.reqId);
-  const searchKw = (document.getElementById('mineSearchInput')?.value || '').trim().toLowerCase();
+  const search = searching(); // 全局搜索时不受「指派给我的」和最终测试标签筛选影响
   const onlyAssignedToMe = !!document.getElementById('mineAssignedToMe')?.checked;
   const filteredData = state.currentMineData.filter((req) => {
+    if (search) return cardHit(req, collectReqBugs(req));
     if (req.final_test && !matchesFinalTags(req)) return false;
-    // 搜索：匹配需求编号/名称，或卡片内任一 bug 的编号/标题（卡片级过滤）
-    if (searchKw) {
-      const bugs = collectReqBugs(req);
-      const hit = (req.zentao_req_id && req.zentao_req_id.toLowerCase().includes(searchKw))
-        || (req.title && req.title.toLowerCase().includes(searchKw))
-        || bugs.some((b) => (b.bug_id && b.bug_id.toLowerCase().includes(searchKw))
-          || (b.zentao_bug_title && b.zentao_bug_title.toLowerCase().includes(searchKw)));
-      if (!hit) return false;
-    }
     // 「指派给我的」：只保留含有 ≥1 个指派给当前用户 bug 的卡片
     if (onlyAssignedToMe && !collectReqBugs(req).some((b) => b.assigned_to_me)) return false;
     return true;
   });
+  mineVisibleCount = filteredData.length;
+  renderSearchFrame(mineVisibleCount);
   const mode = getMode();
   const foldStateMap = getFoldStateMap();
 
@@ -1699,7 +1695,8 @@ export function renderMineCards({ preserveCards = false, changedIds = null } = {
     const unhandledChange = req.task_story_change_pending || (baseReq.test_tasks || []).some(t => t.task_story_change_pending)
       || (req.final_test && !(baseReq.change_retests || []).length && (baseReq.story_tasks || []).some(t => t.type === 'test' && t.task_story_change_pending));
     const isFullyCompleted = aggregateDone && req.case_completed && (!req.final_test || baseReq.test_completed) && !changeRetestPending && !unhandledChange;
-    const isOpen = Object.prototype.hasOwnProperty.call(foldStateMap, String(req.id)) ? !!foldStateMap[String(req.id)] : (!isFullyCompleted || req.task_story_change_pending);
+    // 搜索结果默认收起，方便扫读；只有一个需求且正是要找的那个时直接展开
+    const isOpen = search ? filteredData.length === 1 && requirementHit(baseReq) : Object.prototype.hasOwnProperty.call(foldStateMap, String(req.id)) ? !!foldStateMap[String(req.id)] : (!isFullyCompleted || req.task_story_change_pending);
     const taskChangeDisabled = req.selected_task_mode && !req.selected_test_task.can_operate ? 'disabled title="当前任务已流转给其他人员，仅可查看"' : req.task_story_change_pending && (!req.final_test || req.task_assigned_to_me) ? 'disabled title="请先查看并确认研发需求变更"' : '';
     const vTag = mode === 'all_pending' && req.major_version_name
       ? `<span class="mrc-chip mrc-chip--info">${req.major_version_name}</span>`
@@ -1975,7 +1972,14 @@ function bindMineSSE() {
 }
 bindMineSSE();
 
+initMineSearch({
+  render: (preserveCards) => renderMineCards({ preserveCards, changedIds: preserveCards ? new Set() : null }),
+  currentIds: () => new Set((state.currentMineData || []).map((r) => r.id)),
+  count: () => mineVisibleCount,
+});
+
 export function rememberMineReqFold(reqId, isOpen) {
+  if (searching()) { window.scheduleWorkbenchViewportResize?.(); return; } // 搜索时的展开收起不改动平时的折叠状态
   const map = getFoldStateMap();
   map[String(reqId)] = !!isOpen;
   setFoldStateMap(map);
@@ -2267,6 +2271,7 @@ window.selectRequirementTask = selectRequirementTask;
 window.setFinalTestStatus = setFinalTestStatus;
 window.OmniQAMineTab = {
   retryMinePanel,
+  clearMineSearch,
   toggleMineMode,
   loadMyWorkbench,
   renderMineCards,

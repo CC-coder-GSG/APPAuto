@@ -338,7 +338,8 @@ export async function loadJenkinsArtifacts(safeName, number, btnEl) {
     const links = arts.map((a) => {
       const url = `/jenkins/download?job=${encodeURIComponent(name)}&number=${number}&path=${encodeURIComponent(a.relativePath)}&__jp_auth=${tok}`;
       const link = `<a href="${url}" title="下载：${esc(a.fileName)}" style="display:inline-flex; align-items:center; gap:4px; font-size:12px; padding:3px 8px; border:1px solid #cbd5e1; border-radius:6px; color:#1d4ed8; text-decoration:none;">⬇ ${esc(a.fileName)}</a>`;
-      return window.OmniQAShareCode?.shareGroup(link, url, a.fileName, { label: '' }) || link;
+      const file = window.OmniQAShareCode?.shareGroup(link, url, a.fileName, { label: '' }) || link;
+      return window.OmniQAVideo?.isVideo(a.fileName) ? window.OmniQAVideo.playButton(url, a.fileName) + file : file;
     }).join('');
     const zipUrl = `/jenkins/download?job=${encodeURIComponent(name)}&number=${number}&path=${encodeURIComponent('*zip*/archive.zip')}&__jp_auth=${tok}`;
     cell.innerHTML = `<div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:4px 0;">${links}
