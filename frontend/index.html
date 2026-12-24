@@ -5,13 +5,13 @@
   <title>测量软件测试平台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
-  <link rel="stylesheet" href="/static/css/weave.css?v=20261224-gs-1">
+  <link rel="stylesheet" href="/static/css/weave.css?v=20261224-gs-2">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261224-gs-1"></script>
+  <script type="module" src="/static/js/app.js?v=20261224-gs-2"></script>
   <script src="/static/js/weave-motion.js?v=20261127-rpt-1" defer></script>
   <script src="/static/js/shell.js?v=20261203-dep-1" defer></script>
   <script>
@@ -759,18 +759,19 @@
         </div>
       </div>
 
+      <div class="gs" role="search">
+        <svg class="ui-ic" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="workbenchSearchInput" type="text" autocomplete="off" spellcheck="false" maxlength="200" aria-label="全局搜索需求、Bug、任务或用例" placeholder="全局搜索需求、Bug、任务、用例，输入编号或标题，如 7561、b#33811、图层">
+        <button type="button" id="workbenchSearchClear" class="gs-x" aria-label="清空搜索" title="清空搜索（Esc）" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        <span class="gs-scope" title="五个工作台通用，搜索时不受下方版本、状态等筛选影响">全部软件 · 全部版本</span>
+        <kbd class="gs-key" title="按 / 键快速搜索">/</kbd>
+      </div>
+
       <div id="workbenchViewport" class="workbench-viewport">
         <div id="workbenchTrack" class="workbench-track">
           <div class="workbench-panel" data-workbench-panel="demand">
             <div class="workbench-panel-inner">
               <h2>需求工作台</h2>
-              <div class="gs" role="search">
-                <svg class="ui-ic" aria-hidden="true"><use href="#i-search"/></svg>
-                <input id="mineSearchInput" type="text" autocomplete="off" spellcheck="false" maxlength="200" aria-label="全局搜索需求或 Bug" placeholder="全局搜索需求或 Bug，输入编号或标题，如 7561、b#33811、图层">
-                <button type="button" id="mineSearchClear" class="gs-x" aria-label="清空搜索" title="清空搜索（Esc）" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
-                <span class="gs-scope" title="搜索时不受下方大版本等筛选影响">全部软件 · 全部版本</span>
-                <kbd class="gs-key" title="按 / 键快速搜索">/</kbd>
-              </div>
               <div class="fb">
       <label class="fb-field"><span class="fb-k">查看</span><select id="mineDisplayMode" onchange="toggleMineMode()">
         <option value="version">📌 按大版本查看</option>
@@ -791,9 +792,7 @@
               <div id="mineSummaryText" style="margin-bottom: 16px; font-weight: bold; color: #ea580c; background: #ffedd5; padding: 10px 16px; border-radius: 6px; display: none; border-left: 4px solid #f97316;"></div>
 
               <div id="mineLoadStatus" aria-live="polite"></div>
-              <div id="mineSearchHead"></div>
               <div id="mineCards"></div>
-              <div id="mineSearchMore"></div>
             </div>
           </div>
           <div class="workbench-panel" data-workbench-panel="retest">
@@ -832,7 +831,7 @@
                 </label>
                 <label class="rv-search">
                   <svg class="ui-ic" aria-hidden="true"><use href="#i-search"/></svg>
-                  <input id="reviewSearchInput" type="search" oninput="window.OmniQAReviewTab && window.OmniQAReviewTab.renderReviewCards()" placeholder="搜索需求编号 / 名称 / 负责人，或用例编号 / 标题" aria-label="搜索需求或用例">
+                  <input id="reviewSearchInput" type="search" oninput="window.OmniQAReviewTab && window.OmniQAReviewTab.renderReviewCards()" placeholder="筛选当前版本：需求 / 负责人 / 用例" aria-label="筛选当前版本的需求或用例">
                 </label>
                 <button type="button" class="tw-refresh" onclick="loadReviewWorkbench()"><svg class="ui-ic"><use href="#i-refresh"/></svg>刷新</button>
               </div>
@@ -1205,7 +1204,7 @@
       <span class="fb-sep" aria-hidden="true"></span>
       <label class="fb-check" title="只看「当前验证子版本」待验证清单里的 Bug"><input type="checkbox" id="s5FilterVerifyMinor" onchange="applyS5Filters()">本包待验证</label>
       <span class="fb-sep" aria-hidden="true"></span>
-      <label class="fb-search"><svg class="ui-ic" aria-hidden="true"><use href="#i-search"/></svg><input id="s5FilterKeyword" type="text" placeholder="编号或 Bug 标题/指派人，如 b#290 或 黑屏，回车搜索" onkeydown="if(event.key==='Enter'){applyS5Filters();}"></label>
+      <label class="fb-search"><svg class="ui-ic" aria-hidden="true"><use href="#i-search"/></svg><input id="s5FilterKeyword" type="text" placeholder="筛选当前大版本：编号 / 标题 / 指派人，回车生效" onkeydown="if(event.key==='Enter'){applyS5Filters();}"></label>
       <div class="fb-actions">
         <button class="secondary" onclick="applyS5Filters()">搜索</button>
         <button class="secondary" onclick="resetS5Filters()">重置</button>
@@ -2450,6 +2449,7 @@ async function switchWorkbenchSubtab(name, options={}){
     if(target==='review') window.OmniQASSE.clearScopeUnread('review_requirement');
   }
 
+  window.OmniQAWorkbenchSearch?.onSubtab(target);
   scheduleWorkbenchViewportResize();
   if(options.load!==false) await loadWorkbenchSubtab(target);
   if(target==='demand') window.OmniQAFeatureTreeTab?.refreshWorkbenchEntry?.();

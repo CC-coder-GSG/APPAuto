@@ -10891,8 +10891,8 @@ button.sc-btn:not(:has(span)) { width: 26px !important; padding: 0 !important; j
 @media (max-width: 640px) { .epc-hint { flex: 1 1 100%; order: -1; } .epc-submit { flex: 1 1 auto; } }
 
 /* ============================================================
-   R37 视频在线播放 + 需求工作台全局搜索（2026-12-24）
-   组件 js/components/video-player.js（.vp-*）、js/tabs/mine-search.js（.gs-*）
+   R37 视频在线播放 + 工作台全局搜索（2026-12-24）
+   组件 js/components/video-player.js（.vp-*）、js/components/workbench-search.js（.gs-*）
    ============================================================ */
 
 /* ── 播放器 ── */
@@ -10941,7 +10941,7 @@ button.vp-btn:focus-visible { outline: 2px solid rgba(var(--w-accent-rgb), 0.45)
 
 /* ── 全局搜索框：独立于下方的版本筛选栏 ── */
 section.card .gs {
-  display: flex; align-items: center; gap: 10px; height: 48px; margin: 0 0 12px; padding: 0 12px 0 16px; box-sizing: border-box;
+  display: flex; align-items: center; gap: 10px; height: 48px; margin: 0; padding: 0 12px 0 16px; box-sizing: border-box;
   border: 1px solid var(--w-hairline-strong); border-radius: 14px; background: var(--w-raised); box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04); transition: border-color var(--w-fast) ease;
 }
 section.card .gs:hover { border-color: rgba(28, 25, 23, 0.28); }
@@ -10954,11 +10954,11 @@ section.card .gs:focus-within {
 }
 .gs > .ui-ic { flex: 0 0 auto; width: 19px; height: 19px; color: var(--w-icon); }
 .gs:focus-within > .ui-ic { color: var(--w-accent-ink); }
-section.card .gs input#mineSearchInput, section.card .gs input#mineSearchInput:focus {
+section.card .gs input#workbenchSearchInput, section.card .gs input#workbenchSearchInput:focus {
   flex: 1 1 auto; width: auto !important; min-width: 0 !important; height: 44px !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important;
   border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; animation: none !important; outline: none !important; font-size: 15px !important; color: var(--w-ink) !important;
 }
-section.card .gs input#mineSearchInput::placeholder { color: var(--w-icon); font-size: 14px; }
+section.card .gs input#workbenchSearchInput::placeholder { color: var(--w-icon); font-size: 14px; }
 section.card .gs button.gs-x { display: grid !important; place-items: center; flex: 0 0 auto; width: 28px !important; height: 28px !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 8px !important; background: transparent !important; box-shadow: none !important; color: var(--w-ink-soft) !important; cursor: pointer; }
 section.card .gs button.gs-x[hidden] { display: none !important; }
 section.card .gs button.gs-x:hover { background: rgba(28, 25, 23, 0.07) !important; }
@@ -10967,20 +10967,26 @@ section.card .gs button.gs-x:hover { background: rgba(28, 25, 23, 0.07) !importa
 .gs-key { flex: 0 0 auto; min-width: 22px; height: 22px; box-sizing: border-box; border: 1px solid var(--w-hairline-strong); border-radius: 6px; font: 600 12px/20px ui-monospace, Consolas, monospace; text-align: center; color: var(--w-ink-soft); }
 .gs:focus-within .gs-key { display: none; }
 
-/* 搜索时：版本相关的筛选与面板让位给结果 */
-.is-searching .fb :is(.fb-field, .fb-check) { opacity: 0.45; }
-.is-searching :is(#mineSummaryText, #mine-change-banner, #mine-final-banner, #mine-feedback-panel, #mine-dispatch-panel) { display: none !important; }
-.is-searching.no-cards #mine-requirements-panel { display: none; }
+/* 搜索时：不起作用的筛选变淡，统计与提示面板让位给结果（发包版本、操作按钮照常可用） */
+.is-searching .fb:not(.fb--rows) :is(.fb-field, .fb-check),
+.is-searching :is(#retestVersionWrap, .rv-field:has(> #retestDisplayMode), .rv-field:has(> #reviewMajorSelect), .rv-search, .fb-field:has(> #s5MajorSelect)) { opacity: 0.45; }
+.is-searching .fb-field:has(> #mineMinorSelect) { opacity: 1; }
+.is-searching :is(#mineSummaryText, #mine-change-banner, #mine-final-banner, #mine-feedback-panel, #mine-dispatch-panel,
+  #retestStats, #overallTestPanorama, #s5FilterBar, #s5VerifyBanner, #reviewStatsBar, #taskWorkbenchSummary, .tw-toggle:has(> #taskWorkbenchHideClosed)),
+.is-searching > .gs-none { display: none !important; }
 
 .gs-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; margin: 0 2px 4px; font-size: 13.5px; color: var(--w-ink-soft); }
 .gs-status > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .gs-status b { color: var(--w-ink); font-variant-numeric: tabular-nums; }
+section.card button.gs-jump { width: auto !important; height: 28px !important; min-height: 0 !important; margin: 0 !important; padding: 0 9px !important; border: 0 !important; border-radius: 8px !important; background: rgba(28, 25, 23, 0.05) !important; box-shadow: none !important; color: var(--w-ink-soft) !important; font-size: 13px !important; font-weight: 500 !important; cursor: pointer; transform: none !important; }
+section.card button.gs-jump:hover { background: rgba(var(--w-accent-rgb), 0.12) !important; color: var(--w-accent-ink) !important; }
 .gs-fail { color: #b91c1c; }
 .gs-spin { width: 14px; height: 14px; border-width: 2px; border-color: var(--w-hairline-strong); border-top-color: var(--w-accent); }
 .gs-h { display: flex; align-items: baseline; gap: 8px; margin: 16px 2px 8px !important; font-size: 14px !important; font-weight: 650 !important; color: var(--w-ink); }
 .gs-h .n { font-size: 12.5px; font-weight: 600; color: var(--w-ink-soft); font-variant-numeric: tabular-nums; }
 .gs-h small { font-size: 12px; font-weight: 400; color: var(--w-ink-soft); }
 .gs-list { margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--w-hairline); border-radius: 12px; background: var(--w-raised); list-style: none; }
+.gs-more:not(:empty) { margin-bottom: 12px; }
 .gs-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 2px 14px; padding: 7px 10px 7px 6px; }
 .gs-row + .gs-row { border-top: 1px solid var(--w-hairline); }
 .gs-row:hover { background: rgba(var(--w-accent-rgb), 0.04); }
@@ -10989,7 +10995,7 @@ section.card button.gs-main {
   border: 0 !important; border-radius: 8px !important; background: transparent !important; box-shadow: none !important; color: var(--w-ink) !important; font-size: 13.5px !important; font-weight: 500 !important; line-height: 1.5 !important; text-align: left; white-space: normal; cursor: pointer; transform: none !important;
 }
 section.card button.gs-main:hover span { color: var(--w-accent-ink); }
-section.card :is(button.gs-main, button.gs-act):focus-visible { outline: 2px solid rgba(var(--w-accent-rgb), 0.45); outline-offset: 1px; }
+section.card :is(button.gs-main, button.gs-act, button.gs-jump):focus-visible { outline: 2px solid rgba(var(--w-accent-rgb), 0.45); outline-offset: 1px; }
 .gs-main b { flex: 0 0 auto; min-width: 62px; font: 600 12.5px ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--w-ink-soft); }
 .gs-main span { min-width: 0; overflow-wrap: anywhere; }
 .gs-main mark { padding: 0 1px; border-radius: 3px; background: rgba(var(--w-accent-rgb), 0.2); color: inherit; }

@@ -1,6 +1,7 @@
 ﻿import { api } from '../api.js';
 import { state } from '../state.js';
 import { escapeHtml, renderBugLink, renderCaseLink, renderPreviewBtn, renderTaskStoryChangeBadge } from '../utils.js?v=20261126-hc-1';
+import { cardHit, registerWorkbench, renderSearchFrame, searching } from '../components/workbench-search.js?v=20261224-gs-2';
 let retestSseBound = false;
 let retestPreflightPromise = null;
 let retestPreflightKey = '';
@@ -243,6 +244,7 @@ export async function loadRetest({ background = false } = {}) {
     // An obsolete request must not clear the new request's loading indicator.
     if (seq === retestLoadSeq) {
       container?.setAttribute('aria-busy', 'false');
+      renderSearchFrame('retest'); // 空列表、最终测试阶段等不走卡片渲染的情况也要更新结果区
       retestLoadController = null;
     }
   }
@@ -429,6 +431,25 @@ function renderRetestCard(req, mode) {
     </details>`;
 }
 
+/** 当前显示的需求；全局搜索时不受结论筛选影响 */
+function visibleRetests(data) {
+  if (searching()) {
+    return data.filter((req) => cardHit(req, [
+      ...(req.free_bugs || []), ...(req.retest_evidence_bugs || []), ...(req.test_cases || []).flatMap((c) => c.bugs || []),
+    ], req.test_cases || []));
+  }
+  return retestFilter === 'all' ? data : data.filter((req) => rtConclusion(req) === retestFilter);
+}
+
+registerWorkbench('retest', {
+  list: 'retestCardsArea', noun: '需求', kind: 'requirements',
+  hits: () => visibleRetests(state.currentRetestData || []).map((req) => req.id),
+  render: () => { // 没有数据时保留「已进入最终测试」「正在加载」等提示
+    const { mode, sid } = getRetestSelection();
+    if (state.currentRetestData?.length) renderRetestCards(state.currentRetestData, mode, sid, { skipPreflight: true });
+  },
+});
+
 function renderRetestCards(data, mode, sid, { skipPreflight = false } = {}) {
   const container = document.getElementById('retestCardsArea');
   if (!container) return;
@@ -438,7 +459,8 @@ function renderRetestCards(data, mode, sid, { skipPreflight = false } = {}) {
     if (sid && !skipPreflight) scheduleRetestPreflightBackgroundRefresh(sid);
     return;
   }
-  const visible = retestFilter === 'all' ? data : data.filter((req) => rtConclusion(req) === retestFilter);
+  const visible = visibleRetests(data);
+  renderSearchFrame('retest');
   container.innerHTML = visible.length
     ? visible.map((req) => renderRetestCard(req, mode)).join('')
     : rtState('当前筛选下没有需求，可切换上方状态查看其他需求。');

@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { state } from '../state.js';
 import { withPrefix, sourceTypeZh, escapeHtml } from '../utils.js';
 import { showLoading, hideLoading, setLoadingText } from '../components/common.js';
+import { bugHit, registerWorkbench, renderSearchFrame, searching } from '../components/workbench-search.js?v=20261224-gs-2';
 import { confirmTaskDialog } from '../components/task-dialog.js?v=20261130-bv-1';
 import { openBugCreateModal, closeBugCreateModal, submitBugCreate, prefetchBugCreateMeta } from '../components/bug-create-modal.js?v=20261222-sc-1';
 
@@ -58,8 +59,11 @@ function setStoredS5PageSize(value) {
   } catch {}
 }
 
+// 列表里要显示的 Bug：全局搜索时只留命中的
+const s5Rows = () => (searching() ? (state.overallTestRows || []).filter(bugHit) : state.overallTestRows || []);
+
 function getS5PageCount() {
-  const total = state.overallTestRows.length || 0;
+  const total = s5Rows().length;
   return Math.max(1, Math.ceil(total / clampS5PageSize(state.overallTestPageSize)));
 }
 
@@ -71,7 +75,7 @@ function clampS5CurrentPage() {
 function getCurrentS5PageRows() {
   clampS5CurrentPage();
   const start = (state.overallTestPage - 1) * state.overallTestPageSize;
-  return state.overallTestRows.slice(start, start + state.overallTestPageSize);
+  return s5Rows().slice(start, start + state.overallTestPageSize);
 }
 
 function scrollS5ToolbarIntoView() {
@@ -79,7 +83,7 @@ function scrollS5ToolbarIntoView() {
 }
 
 function updateS5PagerBar() {
-  const total = state.overallTestRows.length || 0;
+  const total = s5Rows().length;
   const bar = document.getElementById('s5PagerBar');
   const summary = document.getElementById('s5PagerSummary');
   const text = document.getElementById('s5PageText');
@@ -527,6 +531,22 @@ function bindS5MinorAutofill() {
   });
 }
 
+let s5PageBeforeSearch = 0;
+registerWorkbench('overall-test', {
+  list: 's5TableContainer', noun: ' Bug', kind: 'bugs',
+  hits: () => s5Rows().map((b) => b.id),
+  render: () => {
+    if (searching()) {
+      s5PageBeforeSearch = s5PageBeforeSearch || state.overallTestPage || 1;
+      state.overallTestPage = 1;
+    } else {
+      state.overallTestPage = s5PageBeforeSearch || state.overallTestPage;
+      s5PageBeforeSearch = 0;
+    }
+    if (state.overallTestRows?.length) renderS5();
+  },
+});
+
 export function renderS5() {
   const table = document.getElementById('s5Table');
   if (!table) return;
@@ -539,6 +559,7 @@ export function renderS5() {
     : `<div class="fbk-empty"><svg class="fbk-empty-ic" aria-hidden="true"><use href="#i-bug"/></svg><strong>暂无 Bug 数据</strong>换个大版本或调整筛选条件试试</div>`;
 
   updateS5PagerBar();
+  renderSearchFrame('overall-test');
   if (window.OmniQASSE && typeof window.OmniQASSE.mountAttention === 'function') {
     window.OmniQASSE.releaseAttention?.();
     document.querySelectorAll('.overall-test-row-card[data-bug-id]').forEach((el) => {

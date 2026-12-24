@@ -4,6 +4,7 @@ import { operateTask } from '../components/task-operation.js';
 import { api } from '../api.js';
 import { escapeHtml, renderPreviewBtn, renderTaskStoryChangeBadge } from '../utils.js?v=20261126-hc-1';
 import { showLoading, hideLoading, setLoadingText } from '../components/common.js';
+import { clearSearch, registerWorkbench, renderSearchFrame, scrollToWhenSettled, searching, taskHit } from '../components/workbench-search.js?v=20261224-gs-2';
 
 // 任务工作台：展示当前账号名下的禅道任务。
 //  - 关联本平台需求的任务：不显示禅道操作按钮，只提供「跳转到需求工作台对应位置」。
@@ -309,6 +310,15 @@ export async function loadTaskWorkbench(opts = {}) {
   renderTaskWorkbench();
 }
 
+// 全局搜索时不受状态筛选、「隐藏已关闭」影响
+const visibleTasks = () => taskWorkbenchData.filter(searching() ? taskHit : taskMatchesFilter);
+
+registerWorkbench('task', {
+  list: 'taskWorkbenchCards', noun: '任务', kind: 'tasks',
+  hits: () => visibleTasks().map((t) => t.task_id),
+  render: () => renderTaskWorkbench(),
+});
+
 // 按当前状态筛选渲染任务卡片（不重新请求后端）。
 function renderTaskWorkbench() {
   const container = document.getElementById('taskWorkbenchCards');
@@ -319,13 +329,13 @@ function renderTaskWorkbench() {
   const hideClosedCb = document.getElementById('taskWorkbenchHideClosed');
   if (hideClosedCb && hideClosedCb.checked !== hideClosed) hideClosedCb.checked = hideClosed;
 
-  const visible = taskWorkbenchData.filter(taskMatchesFilter);
+  const visible = visibleTasks();
   const summaryEl = document.getElementById('taskWorkbenchSummary');
   if (summaryEl) summaryEl.innerHTML = renderTaskStats(visible.length);
 
   container.innerHTML = visible.length
     ? visible.map((t) => renderTaskCard(t)).join('')
-    : (total
+    : (taskWorkbenchData.length
         ? '<div class="tw-empty">当前筛选条件下没有任务，可切换上方状态查看其他任务。</div>'
         : '<div class="tw-empty">当前账号名下暂无禅道任务（可点击「从禅道刷新」拉取最新）。</div>');
 
@@ -340,8 +350,8 @@ function renderTaskWorkbench() {
   window.scheduleWorkbenchViewportResize?.();
 }
 
-function updateBatchBar(visibleTasks) {
-  const closable = (visibleTasks || taskWorkbenchData.filter(taskMatchesFilter)).filter(isBatchClosable);
+function updateBatchBar(shown) {
+  const closable = (shown || visibleTasks()).filter(isBatchClosable);
   const btn = document.getElementById('taskWorkbenchBatchCloseBtn');
   if (btn) {
     btn.textContent = `批量关闭选中 (${selectedTaskIds.size})`;
@@ -438,30 +448,9 @@ export async function refreshTaskWorkbench() {
 }
 
 // 跳转到需求工作台中对应需求卡片：切到需求子页 → 选中大版本并加载 → 展开/滚动/流光。
-/** 滚动到刚加载出来的内容。工作台容器高度有过渡、卡片还在补数据，只滚一次会落空：
- *  反复对准直到位置稳定；用户自己开始滚动或操作就停。 */
-function scrollToWhenSettled(el) {
-  const abort = new AbortController();
-  ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach((type) => window.addEventListener(type, () => abort.abort(), { passive: true, signal: abort.signal }));
-  const deadline = Date.now() + 3500;
-  let calm = 0;
-  const step = () => {
-    if (abort.signal.aborted || !el.isConnected) return;
-    const tall = el.offsetHeight > window.innerHeight * 0.6; // 高卡片对齐标题，留出吸顶标题栏
-    const before = el.getBoundingClientRect().top;
-    el.style.scrollMarginTop = '200px';
-    el.scrollIntoView({ behavior: 'instant', block: tall ? 'start' : 'center' });
-    el.style.scrollMarginTop = '';
-    calm = Math.abs(el.getBoundingClientRect().top - before) < 2 ? calm + 1 : 0;
-    if (calm < 6 && Date.now() < deadline) setTimeout(step, 100);
-    else abort.abort();
-  };
-  step();
-}
-
 /** 打开需求工作台里的某个需求；focusSelector 指定时定位到卡片内的该元素。返回定位到的元素 */
 export async function jumpToLinkedRequirement(reqId, majorVersionId, focusSelector = '') {
-  window.OmniQAMineTab?.clearMineSearch?.(); // 留着搜索词会把目标卡片过滤掉
+  clearSearch(); // 留着搜索词会把目标卡片过滤掉
   if (typeof window.switchWorkbenchSubtab === 'function') {
     await window.switchWorkbenchSubtab('demand', { load: false });
   }

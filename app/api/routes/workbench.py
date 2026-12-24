@@ -50,7 +50,7 @@ def search_workbench(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """需求工作台全局搜索：跨全部软件、全部大版本找需求和 Bug；software_id 只用于排序。"""
+    """工作台全局搜索：跨全部软件、全部大版本找需求、Bug、任务、用例；software_id 只用于排序。"""
     return WorkbenchSearchService(db).search(current_user=current_user, query=q, software_id=software_id)
 
 

@@ -3,6 +3,7 @@
 // 但不含用例完成/测试完成勾选与 Bug 列表。2026-11-24 排版 v2：共用 mrc-* 结构（weave.css R6/R8/R9）。
 import { api } from '../api.js';
 import { escapeHtml, renderCaseLink, renderPreviewBtn, renderTaskStoryChangeBadge } from '../utils.js?v=20261126-hc-1';
+import { cardHit, registerWorkbench, renderSearchFrame, searching } from '../components/workbench-search.js?v=20261224-gs-2';
 import { renderCaseReviewControls } from '../components/case-review.js?v=20260714-1';
 
 let reviewData = [];
@@ -10,6 +11,7 @@ let reviewSseBound = false;
 // 默认全部展开；记住用户手动收起的需求，刷新/审查后重新渲染时保持收起
 const collapsedReviewIds = new Set();
 window.reviewRememberFold = (reqId, open) => {
+  if (searching()) return; // 搜索时的展开收起不改动平时的折叠状态
   if (open) collapsedReviewIds.delete(Number(reqId));
   else collapsedReviewIds.add(Number(reqId));
 };
@@ -145,7 +147,7 @@ function renderReviewCard(req) {
   const caseHtml = cases.length
     ? cases.map((c) => renderReviewCaseItem(c, req.id)).join('')
     : '<span class="mrc-empty">该需求暂无关联用例。</span>';
-  const open = !collapsedReviewIds.has(Number(req.id));
+  const open = searching() || !collapsedReviewIds.has(Number(req.id));
 
   return `
     <details class="mine-req-card review-req-card" data-req-id="${req.id}" ${open ? 'open' : ''} ontoggle="reviewRememberFold(${Number(req.id)}, this.open)">
@@ -175,11 +177,11 @@ function renderReviewCard(req) {
     </details>`;
 }
 
-export function renderReviewCards() {
-  const wrap = document.getElementById('reviewCards');
-  if (!wrap) return;
+/** 当前显示的需求：全局搜索优先，否则按本页的版本内筛选框 */
+function visibleReviews() {
+  if (searching()) return (reviewData || []).filter((req) => cardHit(req, [], req.test_cases || []));
   const kw = (document.getElementById('reviewSearchInput')?.value || '').trim().toLowerCase();
-  const rows = (reviewData || []).filter((req) => {
+  return (reviewData || []).filter((req) => {
     if (!kw) return true;
     return (req.zentao_req_id && req.zentao_req_id.toLowerCase().includes(kw))
       || (req.title && req.title.toLowerCase().includes(kw))
@@ -187,8 +189,22 @@ export function renderReviewCards() {
       || (req.test_cases || []).some((c) => (c.zentao_case_id && String(c.zentao_case_id).toLowerCase().includes(kw))
         || (c.title && String(c.title).toLowerCase().includes(kw)));
   });
+}
+
+registerWorkbench('review', {
+  list: 'reviewCards', noun: '需求', kind: 'requirements',
+  hits: () => visibleReviews().map((req) => req.id),
+  render: () => { if (reviewData.length) renderReviewCards(); }, // 没有数据时保留原来的提示
+});
+
+export function renderReviewCards() {
+  const wrap = document.getElementById('reviewCards');
+  if (!wrap) return;
+  const rows = visibleReviews();
+  renderSearchFrame('review');
 
   if (!rows.length) {
+    const kw = document.getElementById('reviewSearchInput')?.value.trim();
     wrap.innerHTML = `<div class="tw-empty">${kw ? '没有匹配的需求，换个关键字试试。' : '当前大版本暂无需求。'}</div>`;
     window.scheduleWorkbenchViewportResize?.();
     return;

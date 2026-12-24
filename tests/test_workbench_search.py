@@ -1,7 +1,7 @@
-"""需求工作台全局搜索：跨软件、跨大版本。"""
+"""工作台全局搜索：跨软件、跨大版本。"""
 import pytest
 
-from app.models import BugSourceType, BugTracking, Requirement, SoftwareProduct, User, Version, VersionType
+from app.models import BugSourceType, BugTracking, Requirement, SoftwareProduct, User, Version, VersionType, ZentaoTaskMirror, ZentaoTestCaseMirror
 from app.services.workbench_search_service import WorkbenchSearchService
 
 
@@ -59,3 +59,37 @@ def test_bug_links_to_requirement_in_its_own_version(db_session, seeded):
     (bug,) = _run(db_session, me, "33811")[1]
     assert bug["requirement"]["id"] == reqs[1].id and bug["requirement"]["in_workbench"] is False
     assert (bug["status"], bug["major_version_name"]) == ("active", "V2")
+
+
+def test_tasks_and_cases_carry_version_and_requirement(db_session, seeded):
+    db, (me, soft, vers, reqs) = db_session, seeded
+    vers[1].zentao_execution_id = 20
+    db.add_all([
+        ZentaoTaskMirror(task_id=501, execution_id=20, execution_name_cache="s-V2", name="图层测试", type="test", status="doing",
+                         story=7561, assignee_user_id=me.id),
+        ZentaoTaskMirror(task_id=502, execution_id=99, execution_name_cache="s-其他", name="图层开发", status="wait"),
+        ZentaoTestCaseMirror(zentao_case_id="u#900", zentao_case_numeric_id=900, title="图层显隐", zentao_story_id=75610),
+        ZentaoTestCaseMirror(zentao_case_id="u#901", zentao_case_numeric_id=901, title="图层已删", deleted=True),
+    ])
+    db.commit()
+    r = WorkbenchSearchService(db).search(current_user=me, query="图层", software_id=soft[0].id)
+    assert [(t["id"], t["mine"], t["major_version_name"]) for t in r["tasks"]["items"]] == [(501, True, "V2"), (502, False, "s-其他")]
+    assert r["tasks"]["items"][0]["requirement"]["id"] == reqs[1].id
+    (case,) = r["cases"]["items"]
+    assert (case["case_id"], case["major_version_name"], case["software_name"]) == ("u#900", "W1", "WoSense")
+    for q, kind, ids in [("任务501", "tasks", [501]), ("t#502", "tasks", [502]), ("u#900", "cases", ["u#900"]), ("用例 900", "cases", ["u#900"])]:
+        r = WorkbenchSearchService(db).search(current_user=me, query=q)
+        assert [x.get("case_id", x["id"]) for x in r[kind]["items"]] == ids
+        assert sum(r[k]["total"] for k in ("requirements", "bugs", "tasks", "cases")) == 1
+
+
+def test_retest_flag_matches_retest_workbench(db_session, seeded):
+    me, _, vers, reqs = seeded
+    for r in reqs:
+        r.test_completed = True
+    db_session.commit()
+    flags = lambda: {r["id"]: r["can_retest"] for r in _run(db_session, me, "r#7561")[0]}
+    assert flags() == {reqs[0].id: False, reqs[1].id: True, reqs[2].id: False}  # 只有别人负责的才由我复测
+    vers[1].final_test_enabled = True
+    db_session.commit()
+    assert not any(flags().values())  # 最终测试阶段暂停复测

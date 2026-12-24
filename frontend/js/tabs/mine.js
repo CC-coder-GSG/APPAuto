@@ -9,7 +9,7 @@ import { closeModal, openModal } from '../components/modal.js';
 import { askTaskHours, mountHoursField, confirmTaskDialog, promptTaskDialog } from '../components/task-dialog.js?v=20261130-bv-1';
 import { renderCaseReviewControls } from '../components/case-review.js?v=20260714-1';
 import { renderBugVersion } from '../components/bug-version.js?v=20261022-found-version-1';
-import { cardHit, clearMineSearch, initMineSearch, renderSearchFrame, requirementHit, searching } from './mine-search.js?v=20261224-gs-1';
+import { cardHit, registerWorkbench, renderSearchFrame, requirementHit, searching } from '../components/workbench-search.js?v=20261224-gs-2';
 import { escapeHtml, renderBugLink, renderCaseLink, renderPreviewBtn, renderTaskStoryChangeBadge, sourceTypeZh } from '../utils.js?v=20261126-hc-1';
 
 const RESULT_OPTIONS = [
@@ -37,7 +37,7 @@ let bugResultModalState = {
   wasClosed: false,
 };
 let mineSseBound = false;
-let mineVisibleCount = 0;
+let mineVisibleIds = [];
 let minePreflightPromise = null;
 let minePreflightKey = '';
 let minePreflightAt = 0;
@@ -1672,14 +1672,14 @@ export function renderMineCards({ preserveCards = false, changedIds = null } = {
   const search = searching(); // 全局搜索时不受「指派给我的」和最终测试标签筛选影响
   const onlyAssignedToMe = !!document.getElementById('mineAssignedToMe')?.checked;
   const filteredData = state.currentMineData.filter((req) => {
-    if (search) return cardHit(req, collectReqBugs(req));
+    if (search) return cardHit(req, collectReqBugs(req), req.test_cases);
     if (req.final_test && !matchesFinalTags(req)) return false;
     // 「指派给我的」：只保留含有 ≥1 个指派给当前用户 bug 的卡片
     if (onlyAssignedToMe && !collectReqBugs(req).some((b) => b.assigned_to_me)) return false;
     return true;
   });
-  mineVisibleCount = filteredData.length;
-  renderSearchFrame(mineVisibleCount);
+  mineVisibleIds = filteredData.map((req) => req.id);
+  renderSearchFrame('demand');
   const mode = getMode();
   const foldStateMap = getFoldStateMap();
 
@@ -1972,10 +1972,11 @@ function bindMineSSE() {
 }
 bindMineSSE();
 
-initMineSearch({
-  render: (preserveCards) => renderMineCards({ preserveCards, changedIds: preserveCards ? new Set() : null }),
-  currentIds: () => new Set((state.currentMineData || []).map((r) => r.id)),
-  count: () => mineVisibleCount,
+registerWorkbench('demand', {
+  list: 'mineCards', noun: '需求', kind: 'requirements',
+  hits: () => (state.currentMineData?.length ? mineVisibleIds : []),
+  // 只增减卡片，不打断正在展开的卡片；退出搜索时整体重画，恢复平时的折叠状态
+  render: () => renderMineCards(searching() ? { preserveCards: true, changedIds: new Set() } : {}),
 });
 
 export function rememberMineReqFold(reqId, isOpen) {
@@ -2271,7 +2272,6 @@ window.selectRequirementTask = selectRequirementTask;
 window.setFinalTestStatus = setFinalTestStatus;
 window.OmniQAMineTab = {
   retryMinePanel,
-  clearMineSearch,
   toggleMineMode,
   loadMyWorkbench,
   renderMineCards,
