@@ -47,9 +47,9 @@ const bug = { id: 77, title: '崩溃', status: 'active', status_zh: '激活', se
     await page.goto('http://omniqa.test/');
     await page.waitForFunction(() => window.ready);
     clip = Buffer.from(await page.evaluate(async () => {
-      const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 180 });
+      const canvas = Object.assign(document.createElement('canvas'), { width: 360, height: 1600 });
       const ctx = canvas.getContext('2d');
-      const timer = setInterval(() => { ctx.fillStyle = `hsl(${performance.now() % 360},60%,50%)`; ctx.fillRect(0, 0, 320, 180); }, 40);
+      const timer = setInterval(() => { ctx.fillStyle = `hsl(${performance.now() % 360},60%,50%)`; ctx.fillRect(0, 0, 360, 1600); }, 40);
       const rec = new MediaRecorder(canvas.captureStream(25), { mimeType: 'video/webm;codecs=vp8' });
       const parts = [];
       rec.ondataavailable = (e) => parts.push(e.data);
@@ -74,7 +74,28 @@ const bug = { id: 77, title: '崩溃', status: 'active', status_zh: '激活', se
     await page.locator('.vp-tile').first().click();
     await page.waitForSelector(video, { state: 'visible' });
     assert.deepEqual(plays, ['/zentao/files/1']);
-    assert.equal(await page.$eval(video, (v) => v.videoWidth), 320);
+    assert.equal(await page.$eval(video, (v) => v.videoWidth), 360);
+    // 竖屏长视频随窗口缩放，始终完整留在屏幕内，不挡标题栏
+    for (const [width, height] of [[1200, 900], [900, 420], [420, 760], [1200, 900]]) {
+      await page.setViewportSize({ width, height });
+      const [box, bar] = await page.evaluate((s) => [document.querySelector(s), document.querySelector('.vp-bar')].map((el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; }), video);
+      assert.ok(box.l >= 0 && box.t >= bar.b && box.r <= width && box.b <= height && box.b > height - 40, JSON.stringify({ width, height, box }));
+    }
+    // 录屏文件没写时长也能拖动进度条；在画面外松手不会关掉播放器
+    assert.ok(await page.$eval(video, (v) => Number.isFinite(v.duration) && v.duration > 0));
+    await page.$eval(video, (v) => { v.pause(); v.currentTime = 0; });
+    const rect = await page.locator(video).boundingBox();
+    const y = rect.y + rect.height - 22;
+    await page.mouse.move(rect.x + 40, y);
+    await page.waitForTimeout(300);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width * 0.5, y, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForFunction((s) => { const v = document.querySelector(s); const at = v.currentTime / v.duration; return at > 0.3 && at < 0.7; }, video);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width + 8, y, { steps: 6 });
+    await page.mouse.up();
+    assert.equal(await page.locator('#omniqaVideoPlayer').count(), 1);
     assert.equal(await page.getAttribute('[data-vp-download]', 'href'), '/api/media/stream/1?download=1');
     await page.keyboard.press('Escape'); // 只关播放器，预览弹窗还在，焦点回到封面
     assert.equal(await page.locator('#omniqaVideoPlayer').count(), 0);
@@ -96,6 +117,8 @@ const bug = { id: 77, title: '崩溃', status: 'active', status_zh: '激活', se
     await page.waitForSelector(video, { state: 'visible' });
     assert.equal(plays.filter((u) => u === '/zentao/files/3').length, 2); // 重试会换新的播放地址
 
+    await page.mouse.click(6, 500); // 真正点空白处仍可关闭
+    assert.equal(await page.locator('#omniqaVideoPlayer').count(), 0);
     assert.equal(await page.evaluate(() => window.xss), undefined);
     assert.deepEqual(errors, []);
     console.log('video player: ok');

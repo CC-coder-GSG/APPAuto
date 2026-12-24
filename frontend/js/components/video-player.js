@@ -69,6 +69,8 @@ export function openVideo(url, name = '视频') {
   const download = root.querySelector('[data-vp-download]');
   const live = () => active === session;
   let resumeAt = 0;
+  let pressedOn = null;
+  let pressing = false;
 
   const showState = (html) => { state.innerHTML = html; state.hidden = !html; };
   const fail = (title, detail, retry = true) => {
@@ -98,9 +100,25 @@ export function openVideo(url, name = '视频') {
     }
   }
 
-  video.addEventListener('loadedmetadata', () => {
+  // 浏览器录屏生成的 webm 没写时长，进度条拖不动：先跳到末尾让浏览器算出时长，再回到原位置
+  const measure = () => new Promise((resolve) => {
+    if (video.duration !== Infinity) { resolve(); return; }
+    const done = () => {
+      clearTimeout(timer);
+      video.removeEventListener('seeked', done);
+      video.currentTime = 0;
+      resolve();
+    };
+    const timer = setTimeout(done, 8000); // 算不出来也照常播放
+    video.addEventListener('seeked', done);
+    video.currentTime = 1e9;
+  });
+
+  video.addEventListener('loadedmetadata', async () => {
     if (!live()) return;
     if (!video.videoWidth) { undecodable(); return; } // 只有声音没有画面：画面编码不支持
+    await measure();
+    if (!live() || video.error) return;
     if (resumeAt) video.currentTime = resumeAt;
     showState('');
     video.hidden = false;
@@ -122,8 +140,14 @@ export function openVideo(url, name = '视频') {
     if (live() && video.getAttribute('src') && video.readyState === 0 && video.networkState === HTMLMediaElement.NETWORK_IDLE) undecodable();
   }, 1500));
   root.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+  // 拖进度条时在画面外松手，click 会落在空白处：按下和松开都在空白处才算点空白关闭
+  root.addEventListener('pointerdown', (e) => { pressedOn = e.target; pressing = true; });
+  // 点过进度条、播放、音量后，焦点停在浏览器自带控件内部，按键不会传给页面，Esc 关不掉：操作完把焦点还给视频
+  const refocus = () => { if (live() && !pressing && !video.hidden && document.activeElement === video) video.focus({ preventScroll: true }); };
+  ['pointerup', 'pointercancel'].forEach((type) => window.addEventListener(type, () => { pressing = false; }, { capture: true, signal: session.abort.signal }));
+  ['seeked', 'play', 'pause', 'volumechange', 'ratechange'].forEach((type) => video.addEventListener(type, () => setTimeout(refocus)));
   root.addEventListener('click', (e) => {
-    if (e.target.closest('[data-vp-close]') || e.target.classList.contains('vp-stage')) closeVideo();
+    if (e.target.closest('[data-vp-close]') || (e.target.classList.contains('vp-stage') && pressedOn === e.target)) closeVideo();
   });
   start();
 }
