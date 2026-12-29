@@ -33,7 +33,13 @@ PPT/PPTX 在线预览依赖服务端 LibreOffice。默认调用 `soffice`；如�
 
 ## 安卓端
 
-最新可安装测试包：`release/OmniQA-Learning-Android-1.0.2-debug.apk`
+最新可安装测试包：`release/OmniQA-Learning-Android-1.1.0-debug.apk`
+
+App 界面由服务端 `/mobile` 页面提供（`frontend/mobile.html`、`mobile.css`、`mobile.js`），更新服务端即可更新界面，不必重装。1.1.0 的外壳增加了附件系统下载和软键盘避让；旧版外壳仍能使用新界面，但不能下载附件。
+
+- 底部导航：首页（待办与最近更新）、学习、考试、我的；管理员另有“复核”。
+- 答题一屏一题，答案随时保存在本机，中途退出、断网或刷新都不会丢失，交卷后清除。
+- 课程与资料的正文按 Markdown 显示，由 `frontend/js/md-lite.js` 安全渲染，不执行其中的 HTML。
 
 首次启动时填写服务端地址，例如：
 
@@ -48,3 +54,15 @@ http://192.168.1.20:8000
 ## 当前发布范围
 
 答题活动默认发布给所有 `is_team_member=true` 的团队成员，统计中的“应答人数”也按此口径计算，并排除出题人。若后续需要按部门、项目或指定名单发布，可在现有活动模型上继续增加参与范围。
+
+## 内容复核（仅管理员）
+
+网页侧栏“内容复核”和 App 的“复核”是同一功能：对照 QA Learn 的译文与原文，填写理由后通过或退回。
+
+- 每份译文只能有一个结论，保存后不能修改；网页和 App 任一端处理后，另一端会提示已处理。
+- 通过只表示可以进入后续加工，不会直接发布给团队。
+- 自动检查有错误的译文不能人工通过，需要重新翻译。
+- 启用方法：在服务器环境变量中设置 `APP_QA_LEARN_REVIEW_URL` 与 `APP_QA_LEARN_API_KEY` 后重启。未配置时页面显示说明，不影响其他功能。
+- 结论保存在 QA Learn；平台在操作日志中记录 `content_review.allow` / `content_review.reject`。
+
+测试：`pytest tests/test_content_review.py`、`node tests/md_lite.spec.cjs`、`node tests/mobile_app.spec.cjs`。

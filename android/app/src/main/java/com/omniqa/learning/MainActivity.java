@@ -2,12 +2,16 @@ package com.omniqa.learning;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Environment;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -28,6 +32,10 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
     private static final String PREFS = "omniqa_settings";
     private static final String SERVER_URL = "server_url";
+    // 与页面 mobile.css 的配色一致
+    private static final int CANVAS = Color.rgb(244, 243, 241);
+    private static final int INK = Color.rgb(28, 25, 23);
+    private static final int ACCENT = Color.rgb(204, 78, 11);
     private WebView webView;
     private String configuredBase;
 
@@ -49,7 +57,27 @@ public class MainActivity extends Activity {
         TextView view = new TextView(this);
         view.setText(value);
         view.setTextSize(size);
-        view.setTextColor(Color.rgb(23, 32, 51));
+        view.setTextColor(INK);
+        return view;
+    }
+
+    private GradientDrawable rounded(int color, int strokeColor) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(12));
+        if (strokeColor != 0) shape.setStroke(dp(1), strokeColor);
+        return shape;
+    }
+
+    private Button button(String label, boolean primary) {
+        Button view = new Button(this);
+        view.setText(label);
+        view.setTextSize(16);
+        view.setAllCaps(false);
+        view.setTypeface(null, android.graphics.Typeface.BOLD);
+        view.setStateListAnimator(null);
+        view.setTextColor(primary ? Color.WHITE : INK);
+        view.setBackground(rounded(primary ? ACCENT : Color.rgb(236, 234, 230), 0));
         return view;
     }
 
@@ -62,7 +90,7 @@ public class MainActivity extends Activity {
             int right;
             int bottom;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Insets bars = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets bars = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 left = bars.left;
                 top = bars.top;
                 right = bars.right;
@@ -91,7 +119,7 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_VERTICAL);
-        root.setBackgroundColor(Color.rgb(245, 247, 251));
+        root.setBackgroundColor(CANVAS);
         applySystemBarInsets(root, 24, 24);
         return root;
     }
@@ -112,10 +140,12 @@ public class MainActivity extends Activity {
         input.setHint("例如 https://qa.example.com");
         input.setText(configuredBase);
         input.setTextSize(16);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setPadding(dp(14), 0, dp(14), 0);
+        input.setBackground(rounded(Color.WHITE, Color.rgb(214, 211, 209)));
         root.addView(input, new LinearLayout.LayoutParams(-1, dp(56)));
 
-        Button save = new Button(this);
-        save.setText("保存并连接");
+        Button save = button("保存并连接", true);
         LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(-1, dp(54));
         buttonParams.topMargin = dp(16);
         root.addView(save, buttonParams);
@@ -145,20 +175,18 @@ public class MainActivity extends Activity {
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         root.addView(title);
         TextView address = text(configuredBase, 16);
-        address.setTextColor(Color.rgb(79, 70, 229));
+        address.setTextColor(ACCENT);
         address.setPadding(0, dp(12), 0, dp(8));
         root.addView(address);
         TextView tip = text("请检查外网映射、端口、防火墙和服务器地址。" + (detail.isEmpty() ? "" : "\n\n" + detail), 14);
         tip.setPadding(0, 0, 0, dp(18));
         root.addView(tip);
 
-        Button retry = new Button(this);
-        retry.setText("重新连接");
+        Button retry = button("重新连接", true);
         root.addView(retry, new LinearLayout.LayoutParams(-1, dp(54)));
         retry.setOnClickListener(v -> showWebApp());
 
-        Button change = new Button(this);
-        change.setText("修改服务器地址");
+        Button change = button("修改服务器地址", false);
         LinearLayout.LayoutParams changeParams = new LinearLayout.LayoutParams(-1, dp(54));
         changeParams.topMargin = dp(12);
         root.addView(change, changeParams);
@@ -170,12 +198,12 @@ public class MainActivity extends Activity {
     private void showWebApp() {
         disposeWebView();
         FrameLayout safeArea = new FrameLayout(this);
-        safeArea.setBackgroundColor(Color.rgb(245, 247, 251));
+        safeArea.setBackgroundColor(CANVAS);
         applySystemBarInsets(safeArea, 0, 0);
 
         webView = new WebView(this);
         WebView loadingView = webView;
-        webView.setBackgroundColor(Color.rgb(245, 247, 251));
+        webView.setBackgroundColor(CANVAS);
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
         webView.getSettings().setDatabaseEnabled(true);
@@ -226,6 +254,26 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openSettings() {
             runOnUiThread(() -> showServerSettings());
+        }
+
+        /** 学习附件交给系统下载，完成后在通知栏点开。只接受附件接口的编号，地址固定为已配置的服务器。 */
+        @JavascriptInterface
+        public boolean downloadAttachment(int fileId, String name, String token) {
+            if (fileId <= 0 || token == null || !token.matches("[A-Za-z0-9._-]{1,4096}")) return false;
+            String safe = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+            if (safe.isEmpty() || safe.startsWith(".")) safe = "附件" + fileId + safe;
+            try {
+                DownloadManager.Request request = new DownloadManager.Request(Uri.parse(configuredBase + "/learning/content-files/" + fileId + "/download"));
+                request.addRequestHeader("Authorization", "Bearer " + token);
+                request.setTitle(safe);
+                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safe);
+                else request.setDestinationInExternalFilesDir(MainActivity.this, Environment.DIRECTORY_DOWNLOADS, safe);
+                ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(request);
+                return true;
+            } catch (RuntimeException error) {
+                return false;
+            }
         }
     }
 

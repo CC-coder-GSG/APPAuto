@@ -44,6 +44,7 @@ const OPTIONAL_TAB_MODULES = [
   { name: 'tools', path: './tabs/tools.js?v=20261222-sc-1' },
   { name: 'terminal', path: './tabs/terminal.js?v=20261130-bv-1' },
   { name: 'simulator', path: './tabs/simulator.js?v=20261223-port-3' },
+  { name: 'content-review', path: './tabs/content-review.js?v=20261229-1' },
   { name: 'learning', path: './tabs/learning.js?v=20261224-gs-1' },
   { name: 'feature-tree', path: './tabs/feature-tree.js?v=20261222-sc-1' },
   { name: 'bugly', path: './tabs/bugly.js?v=20261222-sc-1' },

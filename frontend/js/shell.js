@@ -39,7 +39,7 @@
     "build-records": "tabBuildRecordsBtn", "testcase-center": "tabTestcaseCenterBtn",
     report: "tabReportBtn", activity: "tabActivityBtn", data: "tabDataBtn",
     "zentao-ai": "tabZentaoAiBtn", jenkins: "tabJenkinsBtn",
-    "cad-test": "tabCadTestBtn", terminal: "tabTerminalBtn", learning: "tabLearningBtn",
+    "cad-test": "tabCadTestBtn", terminal: "tabTerminalBtn", learning: "tabLearningBtn", "content-review": "tabContentReviewBtn",
     tools: "tabToolsBtn", bugly: "tabBuglyBtn", "competitor-analysis": "tabCompetitorAnalysisBtn",
   };
 

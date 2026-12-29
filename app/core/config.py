@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     build_verify_merge_threshold: float = Field(default_factory=lambda: float(os.getenv('APP_BUILD_VERIFY_MERGE_THRESHOLD', '0.8')))
     build_verify_hint_threshold: float = Field(default_factory=lambda: float(os.getenv('APP_BUILD_VERIFY_HINT_THRESHOLD', '0.6')))
 
+    # QA Learn 内容复核：平台后端经 HTTPS 调用 QA Learn 的复核接口。两项都配置后「内容复核」才可用；
+    # 密钥只放在服务器环境变量里，不下发到浏览器或 App。
+    qa_learn_review_url: str = Field(default_factory=lambda: os.getenv('APP_QA_LEARN_REVIEW_URL', ''))
+    qa_learn_api_key: str = Field(default_factory=lambda: os.getenv('APP_QA_LEARN_API_KEY', ''))
+
     # Zentao API direct integration
     # Used to encrypt/decrypt per-user Zentao passwords stored in user_zentao_bindings.
     # Must be a URL-safe base64-encoded 32-byte key (Fernet key).
