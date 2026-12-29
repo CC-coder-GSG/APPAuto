@@ -4,6 +4,11 @@ enum AppTab: Hashable { case today, learn, exam, review, search }
 
 enum Route: Hashable {
     case daily(Int), archive, content(Int), result(Int), stats(Int), review(Int)
+
+    /// 这些页面底部有自己的操作条，不显示导航栏。
+    var hidesTabBar: Bool {
+        switch self { case .daily, .review: true; default: false }
+    }
 }
 
 @Observable final class AppModel {

@@ -70,7 +70,7 @@ struct DailyArticleView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         Loader { try await model.api.get("/daily-articles/\(id)") as DailyArticle } content: { DailyReader(article: $0) }
-            .navigationBarTitleDisplayMode(.inline).toolbarVisibility(.hidden, for: .tabBar)
+            .navigationBarTitleDisplayMode(.inline)
     }
 }
 

@@ -65,6 +65,7 @@ struct MainTabs: View {
                 }
             }
         }
+        .toolbarVisibility(model.paths[tab]?.last?.hidesTabBar == true ? .hidden : .visible, for: .tabBar)
     }
 }
 

@@ -75,7 +75,7 @@ struct ReviewDetailView: View {
                 if let error { ContentUnavailableView("没有打开", systemImage: "exclamationmark.triangle", description: Text(error)) } else { ProgressView().controlSize(.large) }
             }
         }
-        .navigationBarTitleDisplayMode(.inline).toolbarVisibility(.hidden, for: .tabBar)
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: id) { await load() }
         .sheet(item: $editing) { t in if let item { EditSheet(item: item, target: t, draft: $draft) } }
         .sheet(item: Binding(get: { deciding.map { Kind(id: $0) } }, set: { deciding = $0?.id })) { k in
