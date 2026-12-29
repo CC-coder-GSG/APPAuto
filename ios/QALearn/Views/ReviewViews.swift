@@ -45,6 +45,7 @@ struct ReviewListView: View {
                 }
                 Chevron()
             }
+            .rowArea()
         }
         .buttonStyle(.plain)
     }

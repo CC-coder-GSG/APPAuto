@@ -29,6 +29,7 @@ struct QuizRow: View {
             else if let value { Text(value).font(.headline).monospacedDigit() }
             else if quiz.mySubmission != nil { Chevron() }
         }
+        .rowArea()
     }
 }
 

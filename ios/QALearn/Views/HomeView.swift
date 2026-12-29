@@ -45,7 +45,7 @@ struct HomeView: View {
                 if !model.todo.isEmpty { RowList(data: model.todo) { q in QuizRow(quiz: q, icon: true) } }
                 if model.pendingReviews > 0 {
                     Button { model.tab = .review } label: {
-                        HStack(spacing: 14) { Lead(icon: "text.badge.checkmark"); RowText(title: "\(model.pendingReviews) 篇译文等你复核", note: "通过后才能发布给团队"); Chevron() }.padding(16)
+                        HStack(spacing: 14) { Lead(icon: "text.badge.checkmark"); RowText(title: "\(model.pendingReviews) 篇译文等你复核", note: "通过后才能发布给团队"); Chevron() }.padding(16).contentShape(.rect)
                     }
                     .buttonStyle(.plain).card()
                 }

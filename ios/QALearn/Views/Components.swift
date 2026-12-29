@@ -27,6 +27,10 @@ extension View {
     func card(padding: CGFloat = 0) -> some View {
         self.padding(padding).frame(maxWidth: .infinity, alignment: .leading).background(Color.surface, in: .rect(cornerRadius: 24, style: .continuous))
     }
+    /// 列表行的边距和点击区域。要加在按钮的 label 里面，整行才都能点。
+    func rowArea() -> some View {
+        self.padding(.horizontal, 16).padding(.vertical, 14).frame(maxWidth: .infinity, minHeight: 60, alignment: .leading).contentShape(.rect)
+    }
     /// 普通页面的统一外框：底色、边距、阅读宽度。
     func page() -> some View {
         self.padding(.horizontal, 18).padding(.bottom, 28).frame(maxWidth: 720).frame(maxWidth: .infinity)
@@ -62,7 +66,7 @@ struct RowList<Data: RandomAccessCollection, Row: View>: View where Data.Element
     var body: some View {
         VStack(spacing: 0) {
             ForEach(data) { x in
-                row(x).padding(.horizontal, 16).padding(.vertical, 14).frame(maxWidth: .infinity, minHeight: 60, alignment: .leading).contentShape(.rect)
+                row(x)
                 if x.id != data.last?.id { Divider().padding(.leading, 16) }
             }
         }

@@ -7,7 +7,7 @@ struct ContentRow: View {
     var body: some View {
         let note = [content.creatorName, When.text(content.createdAt), content.files.isEmpty ? "" : "\(content.files.count) 个附件", model.quizzes(of: content.id).isEmpty ? "" : "有随课答题"].filter { !$0.isEmpty }.joined(separator: " · ")
         NavigationLink(value: Route.content(content.id)) {
-            HStack(spacing: 14) { Lead(icon: content.isCourse ? "book.closed" : "doc.text", tint: .inkSoft); RowText(title: content.title, note: note, detail: content.description); Chevron() }
+            HStack(spacing: 14) { Lead(icon: content.isCourse ? "book.closed" : "doc.text", tint: .inkSoft); RowText(title: content.title, note: note, detail: content.description); Chevron() }.rowArea()
         }
         .buttonStyle(.plain)
     }
@@ -21,7 +21,7 @@ struct LearnView: View {
         Page(spacing: 18) {
             if model.daily.configured {
                 NavigationLink(value: Route.archive) {
-                    HStack(spacing: 14) { Lead(icon: "newspaper"); RowText(title: "每日文章", note: model.unreadToday.isEmpty ? "按主题查看往期" : "今天有新文章"); Chevron() }.padding(16)
+                    HStack(spacing: 14) { Lead(icon: "newspaper"); RowText(title: "每日文章", note: model.unreadToday.isEmpty ? "按主题查看往期" : "今天有新文章"); Chevron() }.padding(16).contentShape(.rect)
                 }
                 .buttonStyle(.plain).card()
             }
@@ -76,7 +76,7 @@ struct ContentDetailView: View {
                         SectionTitle("附件与链接")
                         if !c.files.isEmpty { RowList(data: c.files) { file($0) } }
                         if let u = c.resourceUrl?.webURL {
-                            Link(destination: u) { HStack(spacing: 14) { Lead(icon: "link", tint: .inkSoft); RowText(title: "外部资源", note: u.absoluteString); Chevron() }.padding(16) }.buttonStyle(.plain).card()
+                            Link(destination: u) { HStack(spacing: 14) { Lead(icon: "link", tint: .inkSoft); RowText(title: "外部资源", note: u.absoluteString); Chevron() }.padding(16).contentShape(.rect) }.buttonStyle(.plain).card()
                         }
                     }
                 }
@@ -106,6 +106,7 @@ struct ContentDetailView: View {
                 RowText(title: f.originalName, note: Int64(f.fileSize).formatted(.byteCount(style: .file)))
                 if busy == f.id { ProgressView() } else { Chevron() }
             }
+            .rowArea()
         }
         .buttonStyle(.plain).disabled(busy != nil)
     }

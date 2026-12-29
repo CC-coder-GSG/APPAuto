@@ -9,6 +9,7 @@ struct DailyRow: View {
                 RowText(title: card.title, note: [When.day(card.day, today: today), card.topic, card.meta].joined(separator: " · "))
                 if card.read { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.good).accessibilityLabel("已读") } else { Chevron() }
             }
+            .rowArea()
         }
         .buttonStyle(.plain)
     }
