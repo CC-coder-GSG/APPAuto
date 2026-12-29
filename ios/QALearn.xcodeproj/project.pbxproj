@@ -1,0 +1,612 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		064E04177A4CDB61D12D1EEC /* Reminder.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB7117AD5AE2798C77871E68 /* Reminder.swift */; };
+		335E75A8BA3A501B9A6EBC71 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B57DB48DAD64312B2C50E31 /* AppModel.swift */; };
+		35CC2CBCEBDCCC0DE500E343 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 916F24AA6CF8723343DB2DB7 /* HomeView.swift */; };
+		54AA0ED3CD23E13C2134AC59 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26B3899738B1D00DDC358F55 /* Components.swift */; };
+		59D736E4F71242A6B127E798 /* ReviewViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60C5DD5C7AA4D5ED156680E0 /* ReviewViews.swift */; };
+		787300CC440B177861FABB82 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 468E62EA3C43B8284BA974A8 /* Assets.xcassets */; };
+		7FDF7C1E97C0A80BF6FEB336 /* FlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 578E6FF9ED5BBBDDDA491732 /* FlowTests.swift */; };
+		8499B2B32069D785BF4D7AE6 /* QALearnApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F24EA75B6464B8B0AE5845E /* QALearnApp.swift */; };
+		94BC4100400A0A6797ED1EB3 /* ExamViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 636F214D666D517146F5CD04 /* ExamViews.swift */; };
+		A38969C6BE88BC0CE60CBC98 /* Markdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C849F782CF1214E76C22EA0 /* Markdown.swift */; };
+		B520694C4D18B4D5B1EADCBB /* LearnViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A04A1408AE7BDA87DA240484 /* LearnViews.swift */; };
+		C381E13CEB75483A3FA5267A /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ABE22FE5610BE301C5C5725 /* Models.swift */; };
+		C775E2C0BA678C8B64DBF538 /* MarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03DC7FBB7DF250304A1D7699 /* MarkdownView.swift */; };
+		C77DEE3A4701D849FA8F03B7 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EA0169DA7567AD4ACF0E74E /* RootView.swift */; };
+		CDDC90746F002BC1E0AFF843 /* DailyViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 875696CF0D91CFE8F67688CA /* DailyViews.swift */; };
+		D68DEA761E0DA016747ED2A9 /* Storage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BB620F19A01EE6ED484EFA3 /* Storage.swift */; };
+		D7C0CDE1F3BC5898FFC38085 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 590604EF53F4372024FE734D /* AppIcon.icon */; };
+		E0B40D7576021F0EF4FB784D /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85D6CFF618B3BFC612B30C4F /* API.swift */; };
+		F2D477CA891DEFEE5DBD4AAE /* CoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 029C34F8A63A21FFC95ACBCB /* CoreTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		6D134B9CE69D181889F950A5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 12D380053DBD72FEDE35489C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0D383A0FA279BB3C9EF1E72C;
+			remoteInfo = QALearn;
+		};
+		DC8B61555F6DFEC36CDCC607 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 12D380053DBD72FEDE35489C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0D383A0FA279BB3C9EF1E72C;
+			remoteInfo = QALearn;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		029C34F8A63A21FFC95ACBCB /* CoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreTests.swift; sourceTree = "<group>"; };
+		03DC7FBB7DF250304A1D7699 /* MarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownView.swift; sourceTree = "<group>"; };
+		130A0BAEF1056E3BAE20B38A /* QALearnUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = QALearnUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		1B57DB48DAD64312B2C50E31 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		1F36F2A2B4EB93E889EB4782 /* QALearnTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = QALearnTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		26B3899738B1D00DDC358F55 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		468E62EA3C43B8284BA974A8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		578E6FF9ED5BBBDDDA491732 /* FlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlowTests.swift; sourceTree = "<group>"; };
+		590604EF53F4372024FE734D /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		5F24EA75B6464B8B0AE5845E /* QALearnApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QALearnApp.swift; sourceTree = "<group>"; };
+		60C5DD5C7AA4D5ED156680E0 /* ReviewViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewViews.swift; sourceTree = "<group>"; };
+		636F214D666D517146F5CD04 /* ExamViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExamViews.swift; sourceTree = "<group>"; };
+		6EA0169DA7567AD4ACF0E74E /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		79CF83859A3EE1942BC79717 /* QALearn.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = QALearn.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7C849F782CF1214E76C22EA0 /* Markdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Markdown.swift; sourceTree = "<group>"; };
+		85D6CFF618B3BFC612B30C4F /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
+		875696CF0D91CFE8F67688CA /* DailyViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyViews.swift; sourceTree = "<group>"; };
+		8BB620F19A01EE6ED484EFA3 /* Storage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage.swift; sourceTree = "<group>"; };
+		916F24AA6CF8723343DB2DB7 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		96AD0F3187C9F9E1E262A207 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		9ABE22FE5610BE301C5C5725 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		A04A1408AE7BDA87DA240484 /* LearnViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearnViews.swift; sourceTree = "<group>"; };
+		EB7117AD5AE2798C77871E68 /* Reminder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reminder.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		3E188B61F4942EDF257847A9 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				578E6FF9ED5BBBDDDA491732 /* FlowTests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		4B5FBFB6177271B2FE87A618 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				590604EF53F4372024FE734D /* AppIcon.icon */,
+				468E62EA3C43B8284BA974A8 /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		51A18E36769ABC8FC1D7DF8F /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				029C34F8A63A21FFC95ACBCB /* CoreTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		9BFB69396B7B91C3FB4332D2 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				85D6CFF618B3BFC612B30C4F /* API.swift */,
+				1B57DB48DAD64312B2C50E31 /* AppModel.swift */,
+				7C849F782CF1214E76C22EA0 /* Markdown.swift */,
+				9ABE22FE5610BE301C5C5725 /* Models.swift */,
+				EB7117AD5AE2798C77871E68 /* Reminder.swift */,
+				8BB620F19A01EE6ED484EFA3 /* Storage.swift */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		A193C602124251086F4881FC /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				26B3899738B1D00DDC358F55 /* Components.swift */,
+				875696CF0D91CFE8F67688CA /* DailyViews.swift */,
+				636F214D666D517146F5CD04 /* ExamViews.swift */,
+				916F24AA6CF8723343DB2DB7 /* HomeView.swift */,
+				A04A1408AE7BDA87DA240484 /* LearnViews.swift */,
+				03DC7FBB7DF250304A1D7699 /* MarkdownView.swift */,
+				60C5DD5C7AA4D5ED156680E0 /* ReviewViews.swift */,
+				6EA0169DA7567AD4ACF0E74E /* RootView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		E1674BBAC2CE4DA66CD19683 /* QALearn */ = {
+			isa = PBXGroup;
+			children = (
+				96AD0F3187C9F9E1E262A207 /* Info.plist */,
+				5F24EA75B6464B8B0AE5845E /* QALearnApp.swift */,
+				9BFB69396B7B91C3FB4332D2 /* Core */,
+				4B5FBFB6177271B2FE87A618 /* Resources */,
+				A193C602124251086F4881FC /* Views */,
+			);
+			path = QALearn;
+			sourceTree = "<group>";
+		};
+		ECE8FFFEF8C52F0FE38E659F /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				79CF83859A3EE1942BC79717 /* QALearn.app */,
+				1F36F2A2B4EB93E889EB4782 /* QALearnTests.xctest */,
+				130A0BAEF1056E3BAE20B38A /* QALearnUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		F94C3F3261F2DB540F0C5A0B = {
+			isa = PBXGroup;
+			children = (
+				E1674BBAC2CE4DA66CD19683 /* QALearn */,
+				51A18E36769ABC8FC1D7DF8F /* Tests */,
+				3E188B61F4942EDF257847A9 /* UITests */,
+				ECE8FFFEF8C52F0FE38E659F /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0D383A0FA279BB3C9EF1E72C /* QALearn */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C4E36749B05ED14B365F9222 /* Build configuration list for PBXNativeTarget "QALearn" */;
+			buildPhases = (
+				2D88D08BF3D552AD08A2686D /* Sources */,
+				868EE76A49C1B74CB712A5D5 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = QALearn;
+			packageProductDependencies = (
+			);
+			productName = QALearn;
+			productReference = 79CF83859A3EE1942BC79717 /* QALearn.app */;
+			productType = "com.apple.product-type.application";
+		};
+		8EC6B5E86E1CCFF61BB20DF7 /* QALearnUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8FB29E2B37E1591A71AB8BC7 /* Build configuration list for PBXNativeTarget "QALearnUITests" */;
+			buildPhases = (
+				3A9A6FF09BC3F3215B58846C /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				12E2C0A0BE4D6BBC73381402 /* PBXTargetDependency */,
+			);
+			name = QALearnUITests;
+			packageProductDependencies = (
+			);
+			productName = QALearnUITests;
+			productReference = 130A0BAEF1056E3BAE20B38A /* QALearnUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		B8DE34751D8C4D4136CF8A37 /* QALearnTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 71D96945F94CD2BC1ADE4334 /* Build configuration list for PBXNativeTarget "QALearnTests" */;
+			buildPhases = (
+				482E424B821C864D149C476C /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C7A2CA4D83E984CE65985C23 /* PBXTargetDependency */,
+			);
+			name = QALearnTests;
+			packageProductDependencies = (
+			);
+			productName = QALearnTests;
+			productReference = 1F36F2A2B4EB93E889EB4782 /* QALearnTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		12D380053DBD72FEDE35489C /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					0D383A0FA279BB3C9EF1E72C = {
+						DevelopmentTeam = QG29823A84;
+						ProvisioningStyle = Automatic;
+					};
+					8EC6B5E86E1CCFF61BB20DF7 = {
+						DevelopmentTeam = QG29823A84;
+						ProvisioningStyle = Automatic;
+						TestTargetID = 0D383A0FA279BB3C9EF1E72C;
+					};
+					B8DE34751D8C4D4136CF8A37 = {
+						DevelopmentTeam = QG29823A84;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 0CB317F6170A5806891CBEB3 /* Build configuration list for PBXProject "QALearn" */;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = F94C3F3261F2DB540F0C5A0B;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = ECE8FFFEF8C52F0FE38E659F /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				0D383A0FA279BB3C9EF1E72C /* QALearn */,
+				B8DE34751D8C4D4136CF8A37 /* QALearnTests */,
+				8EC6B5E86E1CCFF61BB20DF7 /* QALearnUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		868EE76A49C1B74CB712A5D5 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D7C0CDE1F3BC5898FFC38085 /* AppIcon.icon in Resources */,
+				787300CC440B177861FABB82 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2D88D08BF3D552AD08A2686D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E0B40D7576021F0EF4FB784D /* API.swift in Sources */,
+				335E75A8BA3A501B9A6EBC71 /* AppModel.swift in Sources */,
+				54AA0ED3CD23E13C2134AC59 /* Components.swift in Sources */,
+				CDDC90746F002BC1E0AFF843 /* DailyViews.swift in Sources */,
+				94BC4100400A0A6797ED1EB3 /* ExamViews.swift in Sources */,
+				35CC2CBCEBDCCC0DE500E343 /* HomeView.swift in Sources */,
+				B520694C4D18B4D5B1EADCBB /* LearnViews.swift in Sources */,
+				A38969C6BE88BC0CE60CBC98 /* Markdown.swift in Sources */,
+				C775E2C0BA678C8B64DBF538 /* MarkdownView.swift in Sources */,
+				C381E13CEB75483A3FA5267A /* Models.swift in Sources */,
+				8499B2B32069D785BF4D7AE6 /* QALearnApp.swift in Sources */,
+				064E04177A4CDB61D12D1EEC /* Reminder.swift in Sources */,
+				59D736E4F71242A6B127E798 /* ReviewViews.swift in Sources */,
+				C77DEE3A4701D849FA8F03B7 /* RootView.swift in Sources */,
+				D68DEA761E0DA016747ED2A9 /* Storage.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3A9A6FF09BC3F3215B58846C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7FDF7C1E97C0A80BF6FEB336 /* FlowTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		482E424B821C864D149C476C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F2D477CA891DEFEE5DBD4AAE /* CoreTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		12E2C0A0BE4D6BBC73381402 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0D383A0FA279BB3C9EF1E72C /* QALearn */;
+			targetProxy = DC8B61555F6DFEC36CDCC607 /* PBXContainerItemProxy */;
+		};
+		C7A2CA4D83E984CE65985C23 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0D383A0FA279BB3C9EF1E72C /* QALearn */;
+			targetProxy = 6D134B9CE69D181889F950A5 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		387CA4FE18698FD55E099827 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = site.geonest.qalearn.tests;
+				SDKROOT = iphoneos;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/QALearn.app/QALearn";
+			};
+			name = Release;
+		};
+		53CD5B0360C137BC1847FCF3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = QG29823A84;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		5463F8669EB1FA2FB5FD075A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = QALearn/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = site.geonest.qalearn;
+				PRODUCT_NAME = QALearn;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B262FFDAF6C344476717BEF4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = site.geonest.qalearn.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = QALearn;
+			};
+			name = Release;
+		};
+		D3F0F504146D855ADE24A38D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = site.geonest.qalearn.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = QALearn;
+			};
+			name = Debug;
+		};
+		D537CC0C1A6D321000D71C20 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = QALearn/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = site.geonest.qalearn;
+				PRODUCT_NAME = QALearn;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D5CC65EA353DF9E02541D105 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = QG29823A84;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		FD3B26ED3C35DC96636D170E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = site.geonest.qalearn.tests;
+				SDKROOT = iphoneos;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/QALearn.app/QALearn";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		0CB317F6170A5806891CBEB3 /* Build configuration list for PBXProject "QALearn" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D5CC65EA353DF9E02541D105 /* Debug */,
+				53CD5B0360C137BC1847FCF3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		71D96945F94CD2BC1ADE4334 /* Build configuration list for PBXNativeTarget "QALearnTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FD3B26ED3C35DC96636D170E /* Debug */,
+				387CA4FE18698FD55E099827 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		8FB29E2B37E1591A71AB8BC7 /* Build configuration list for PBXNativeTarget "QALearnUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D3F0F504146D855ADE24A38D /* Debug */,
+				B262FFDAF6C344476717BEF4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C4E36749B05ED14B365F9222 /* Build configuration list for PBXNativeTarget "QALearn" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D537CC0C1A6D321000D71C20 /* Debug */,
+				5463F8669EB1FA2FB5FD075A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 12D380053DBD72FEDE35489C /* Project object */;
+}

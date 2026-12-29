@@ -1,0 +1,31 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "extended-srgb:0.97000,0.49000,0.20000,1.00000",
+      "extended-srgb:0.74000,0.24000,0.02000,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "brand.svg",
+          "name": "brand"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.4
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}
