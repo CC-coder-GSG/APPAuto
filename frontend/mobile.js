@@ -83,7 +83,7 @@
   const routes = [
     [/^\/home$/, home, "home"], [/^\/learn$/, learn, "learn"], [/^\/exam$/, exam, "exam"], [/^\/review$/, review, "review"], [/^\/me$/, me, "me"],
     [/^\/learn\/(\d+)$/, article], [/^\/file\/(\d+)$/, file], [/^\/quiz\/(\d+)$/, take], [/^\/result\/(\d+)$/, result], [/^\/stats\/(\d+)$/, stats],
-    [/^\/review\/(\d+)$/, reviewItem], [/^\/review\/(\d+)\/(allow|reject)$/, decide],
+    [/^\/review\/(\d+)$/, reviewItem], [/^\/review\/(\d+)\/(allow|reject)$/, decide], [/^\/review\/(\d+)\/(edit|note)\/(\d+)$/, editPart],
   ];
   const scrolls = {};
   let seq = 0, current = "", depth = 0, cleanup = null, replacing = false;
@@ -375,10 +375,17 @@
   }
 
   /* ── 复核（管理员） ─────────────────────────────────── */
-  const GATE = { review: ["待复核", "hot"], ready: ["已通过", "ok"], rejected: ["已退回", "bad"], blocked: ["检查未通过", "bad"], stale_source: ["原文已更新", ""], audit_required: ["等待检查", ""] };
+  const GATE = { review: ["待复核", "hot"], ready: ["已通过", "ok"], rejected: ["已退回", "bad"], blocked: ["检查未通过", "bad"], stale_source: ["原文已更新", ""], audit_required: ["正在自动检查", ""], superseded: ["已被修改版取代", ""] };
+  const ORIGIN = { ai: "AI 生成", editor: "复核时修改" };
+  const flagCount = (x) => x.flags.filter((f) => f.section).length;
+  // 修改草稿存在本机，保存成功或放弃后清除。0 号为标题
+  const revKey = (x) => `rev:${S.user.id}:${x.audit_id}`;
+  const revOf = (x) => ({ secs: {}, notes: {}, ...store.get(revKey(x), {}) });
+  const revCount = (r) => Object.keys(r.secs).length + Object.keys(r.notes).length;
+  const editable = (x) => ["review", "blocked"].includes(x.gate_status) && x.audit_id;
   const gateTag = (x) => { const [t, c] = GATE[x.gate_status] || [x.gate_status, ""]; return `<span class="tag ${c}">${esc(t)}</span>`; };
   async function review(ctx) {
-    const view = (d) => `<header class="top"><h1>复核</h1></header>${segs("reviewTab", [["pending", "待复核", S.review?.pending_count], ["done", "已处理"]])}${d === null ? skeleton : !d.configured ? empty("内容复核还没有配置", "需要系统管理员在服务器上设置 QA Learn 的地址和密钥") : d.items.length ? `<div class="list">${d.items.map((x) => `<a class="row" href="#/review/${x.document_id}"><span class="m"><span class="h">${esc(x.title)}</span><span class="d">${esc(x.source_title)}</span><span class="tags">${S.reviewTab === "done" ? gateTag(x) : ""}${x.flags.length ? `<span class="tag hot">${ic("flag")}${x.flags.length} 处要核对</span>` : ""}<span class="tag">译文 ${esc(x.translation_version)}</span>${S.reviewTab === "done" && x.review ? `<span class="tag">${esc(x.review.reviewer)}，${when(x.review.reviewed_at)}</span>` : ""}</span></span>${ic("next")}</a>`).join("")}</div>` : S.reviewTab === "done" ? empty("还没有处理过的内容") : empty("都复核完了", "有新的译文需要确认时会显示在这里")}`;
+    const view = (d) => `<header class="top"><h1>复核</h1></header>${segs("reviewTab", [["pending", "待复核", S.review?.pending_count], ["done", "已处理"]])}${d === null ? skeleton : !d.configured ? empty("内容复核还没有配置", "需要系统管理员在服务器上设置 QA Learn 的地址和密钥") : d.items.length ? `<div class="list">${d.items.map((x) => `<a class="row" href="#/review/${x.document_id}"><span class="m"><span class="h">${esc(x.title)}</span><span class="d">${esc(x.source_title)}</span><span class="tags">${S.reviewTab === "done" ? gateTag(x) : ""}${S.reviewTab === "pending" && x.gate_status !== "review" ? gateTag(x) : ""}${flagCount(x) ? `<span class="tag hot">${ic("flag")}${flagCount(x)} 处要核对</span>` : ""}<span class="tag">译文 ${esc(x.translation_version)}</span>${S.reviewTab === "done" && x.review ? `<span class="tag">${esc(x.review.reviewer)}，${when(x.review.reviewed_at)}</span>` : ""}</span></span>${ic("next")}</a>`).join("")}</div>` : S.reviewTab === "done" ? empty("还没有处理过的内容") : empty("都复核完了", "有新的译文需要确认时会显示在这里")}`;
     ctx.draw(view(null));
     const tab = S.reviewTab, d = await getJson(`/content-review/items?status=${tab}`);
     if (!ctx.live()) return;
@@ -393,33 +400,80 @@
     const x = await loadItem(id);
     if (!ctx.live()) return;
     const flagged = x.sections.filter((s) => s.flags.length).map((s) => s.no), loose = [...x.errors, ...x.flags].filter((f) => !f.section);
-    let cursor = -1;
-    const pending = x.gate_status === "review" && x.audit_id;
+    let cursor = -1, timer = 0;
+    const pending = x.gate_status === "review" && x.audit_id, can = editable(x);
+    const rev = can ? revOf(x) : { secs: {}, notes: {} }, n = revCount(rev);
     const pair = (s) => {
       const same = s.source.trim() === s.target.trim(), hot = s.flags.length;
-      const zh = `<div class="md">${MdLite.render(s.target)}</div>`, en = `<div class="md" lang="en">${MdLite.render(s.source)}</div>`;
-      return `<section class="pair ${hot ? "flagged" : ""}" id="s${s.no}"><div class="no">${s.no}${same ? "<span>与原文一致</span>" : ""}${hot ? `<span class="tag hot">${ic("flag")}${esc(s.flags.map((f) => f.label).join("、"))}</span>` : ""}</div>
-        ${same || S.mode === "zh" ? zh : S.mode === "en" ? en : `${zh}<div class="src">${en}</div>`}${hot ? `<p class="why">${s.flags.map((f) => esc(f.hint)).join("<br>")}</p>` : ""}</section>`;
+      const zh = `<div class="md">${MdLite.render(rev.secs[s.no] ?? s.target)}</div>`, en = `<div class="md" lang="en">${MdLite.render(s.source)}</div>`;
+      return `<section class="pair ${hot ? "flagged" : ""}" id="s${s.no}"><div class="no">${s.no}${same ? "<span>与原文一致</span>" : ""}${rev.secs[s.no] !== undefined ? '<span class="tag ok">已修改</span>' : ""}${hot ? `<span class="tag hot">${ic("flag")}${esc(s.flags.map((f) => f.label).join("、"))}</span>` : ""}</div>
+        ${same || S.mode === "zh" ? zh : S.mode === "en" ? en : `${zh}<div class="src">${en}</div>`}${hot ? `<p class="why">${s.flags.map((f) => esc(f.hint)).join("<br>")}</p>` : ""}${can && S.mode !== "en" && !(same && /^\s*(```|~~~)/.test(s.source)) ? `<a class="fix" href="#/review/${id}/edit/${s.no}">修改这一段</a>` : ""}</section>`;
     };
     const url = /^https?:\/\//i.test(x.source_url || "") ? x.source_url : "";
     const paint = () => {
-      app.className = "no-tabs" + (pending ? " has-actions" : "");
+      app.className = "no-tabs" + (pending || n ? " has-actions" : "");
       ctx.draw(`${navbar("", "/review", flagged.length ? `<button data-act="flag" style="display:flex;align-items:center;gap:4px;padding:0 12px;color:var(--accent-ink);font-size:15px">${ic("flag")}${flagged.length} 处标记</button>` : "")}
-        <article class="art">${gateTag(x)}<h1>${esc(x.title)}</h1><p class="by" lang="en">${esc(x.source_title)}</p><p class="by">${esc([x.source_author, when(x.published_at), `译文 ${x.translation_version}`].filter(Boolean).join(" · "))}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看原文</a>` : ""}</p></article>
+        <article class="art">${gateTag(x)}<h1>${esc(rev.secs[0] ?? x.title)}</h1>${can ? `<a class="fix" href="#/review/${id}/edit/0">修改标题</a>` : ""}<p class="by" lang="en">${esc(x.source_title)}</p><p class="by">${esc([x.source_author, when(x.published_at), `译文 ${x.translation_version}`].filter(Boolean).join(" · "))}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看原文</a>` : ""}</p></article>
         ${x.review ? `<div class="notice ${x.review.decision === "allow" ? "ok" : "bad"}">${ic(x.review.decision === "allow" ? "check" : "x")}<div><strong>${esc(x.review.reviewer)} ${x.review.decision === "allow" ? "已通过" : "已退回"}</strong>，${when(x.review.reviewed_at)}<br>${esc(x.review.reason)}</div></div>` : ""}
         ${x.gate_status === "stale_source" ? `<div class="notice">${ic("flag")}<div>原文已经更新，这份译文不再需要复核。</div></div>` : ""}
-        ${x.errors.length ? `<div class="notice bad">${ic("x")}<div>自动检查发现错误，不能人工通过，需要重新翻译。</div></div>` : ""}
+        ${x.errors.length ? `<div class="notice bad">${ic("x")}<div>自动检查发现错误，不能直接通过。请修改标出的段落，或在网页端处理。</div></div>` : ""}
+        ${x.gate_status === "audit_required" ? `<div class="notice">${ic("review")}<div>正在自动检查，约一分钟后可以复核，页面会自动更新。</div></div>` : ""}
+        ${x.revised_by ? `<p class="hint">${esc(x.revised_by)} 在上一版基础上修改</p>` : ""}
+        ${x.superseded_by ? `<div class="notice">${ic("flag")}<div>这一版已被修改。</div><a class="btn quiet" href="#/review/${x.superseded_by}">看最新版</a></div>` : ""}
         ${loose.length ? `<div class="notice">${ic("flag")}<div>${loose.map((f) => `<strong>${esc(f.label)}</strong>：${esc(f.hint)}`).join("<br>")}</div></div>` : ""}
         ${(x.siblings || []).map((s) => `<div class="notice" style="background:var(--sunken);color:var(--soft)"><div>同一篇文章还有译文 ${esc(s.translation_version)}（${esc((GATE[s.gate_status] || [s.gate_status])[0])}），两份分别复核。</div><a class="btn quiet" style="background:var(--surface)" href="#/review/${s.document_id}">查看</a></div>`).join("")}
         <div style="height:6px"></div>${segs("mode", [["pair", "对照"], ["zh", "只看译文"], ["en", "只看原文"]])}<div>${x.sections.map(pair).join("")}</div>
-        ${pending ? `<div class="actions"><div><a class="btn line" href="#/review/${id}/reject">退回</a><a class="btn" href="#/review/${id}/allow">通过</a></div></div>` : ""}`);
+        ${x.term_notes?.length ? `<div class="sec"><h2>术语注释</h2><span>编辑加注，非原文</span></div><div class="list">${x.term_notes.map((t, i) => { const v = { ...t, ...rev.notes[i] }, inner = `<span class="m"><span class="h">${esc(v.zh)}<small lang="en">${esc(t.en)}</small></span><span class="s">${esc(v.note) || "暂无注释"}</span>${rev.notes[i] ? '<span class="tags"><span class="tag ok">已修改</span></span>' : ORIGIN[t.origin] ? `<span class="tags"><span class="tag">${ORIGIN[t.origin]}</span></span>` : ""}</span>`; return can ? `<a class="row term" href="#/review/${id}/note/${i}">${inner}${ic("next")}</a>` : `<div class="row term">${inner}</div>`; }).join("")}</div>` : ""}
+        ${n ? `<div class="actions"><div><button class="btn line" data-act="drop">放弃修改</button><button class="btn" data-act="saveRev">保存 ${n} 处修改</button></div></div>` : pending ? `<div class="actions"><div><a class="btn line" href="#/review/${id}/reject">退回</a><a class="btn" href="#/review/${id}/allow">通过</a></div></div>` : ""}`);
     };
     acts = {
       flag: () => { cursor = (cursor + 1) % flagged.length; $("#s" + flagged[cursor])?.scrollIntoView({ block: "start" }); },
       seg: (b) => { S.mode = b.dataset.v; paint(); },
+      drop: async () => { if (await ask({ title: "放弃修改？", text: `${n} 处修改将被清除。`, ok: "放弃", danger: true })) { store.del(revKey(x)); route(); } },
+      saveRev: async (b) => {
+        b.disabled = true;
+        const body = { edits: Object.entries(rev.secs).filter(([no]) => no !== "0").map(([no, text]) => ({ no: Number(no), text })) };
+        if (rev.secs[0]) body.title = rev.secs[0];
+        if (Object.keys(rev.notes).length) body.notes = x.term_notes.map((t, i) => ({ en: t.en, zh: t.zh, note: t.note, ...rev.notes[i] }));
+        try {
+          const r = await (await post(`/content-review/audits/${x.audit_id}/revision`, body)).json();
+          store.del(revKey(x)); delete cache[id]; toast(r.message);
+          if (r.document_id) go(`/review/${r.document_id}`, true); else route();
+        } catch (e) { if (!e.auth) { toast(e.message); b.disabled = false; } }
+      },
+    };
+    cleanup = () => { acts = {}; clearTimeout(timer); };
+    paint();
+    if (x.gate_status === "audit_required") timer = setTimeout(() => ctx.live() && route(), 8000);
+  }
+  /** 修改一段译文、标题（0 号）或一条术语注释。只存本机草稿，回到详情页统一保存。 */
+  async function editPart(ctx) {
+    const id = Number(ctx.args[0]), note = ctx.args[1] === "note", no = Number(ctx.args[2]), parent = `/review/${id}`;
+    const x = cache[id] || (ctx.draw(navbar("", parent) + skeleton), await loadItem(id));
+    if (!ctx.live()) return;
+    const s = x.sections[no - 1], t = x.term_notes?.[no];
+    if (!editable(x) || (note ? !t : no && !s)) return go(parent, true);
+    const rev = revOf(x), old = note ? { ...t, ...rev.notes[no] } : rev.secs[no] ?? (no ? s.target.trimEnd() : x.title);
+    ctx.draw(`${navbar(note ? "修改术语注释" : no ? `修改第 ${no} 段` : "修改标题", parent)}
+      ${note ? `<p class="by" lang="en" style="margin:10px 0 16px">${esc(t.en)}</p><label class="field">译法<input id="zh" maxlength="40" value="${esc(old.zh)}"></label><label class="field">注释<textarea class="inp" id="txt" rows="5" maxlength="300">${esc(old.note)}</textarea></label><p class="hint">改译法不会自动替换正文，正文里的词要逐段修改。</p>`
+      : `<div class="body-card md peek" lang="en" tabindex="0" aria-label="原文">${no ? MdLite.render(s.source) : esc(x.source_title)}</div><textarea class="inp" id="txt" rows="${no ? 9 : 3}" maxlength="${no ? 40000 : 300}" aria-label="译文">${esc(old)}</textarea>${no ? '<p class="hint">星号、反引号和方括号是排版标记，请保留原有的数量和链接地址。</p>' : ""}`}
+      <p class="err" role="alert"></p><button class="btn wide" data-act="keep" style="margin-top:16px">完成</button>`);
+    acts = {
+      keep: () => {
+        const v = $("#txt").value, now = revOf(x);
+        if (note) {
+          const zh = $("#zh").value.trim(), n = v.trim();
+          if (!zh) { $(".err").textContent = "译法不能为空"; return; }
+          if (zh === t.zh && n === t.note) delete now.notes[no]; else now.notes[no] = { zh, note: n };
+        } else {
+          if (!v.trim()) { $(".err").textContent = "译文不能为空"; return; }
+          const text = no ? v.trimEnd() : v.replace(/\s+/g, " ").trim();
+          if (text === (no ? s.target.trimEnd() : x.title)) delete now.secs[no]; else now.secs[no] = text;
+        }
+        store.set(revKey(x), now); back(parent);
+      },
     };
     cleanup = () => { acts = {}; };
-    paint();
   }
   const REASONS = {
     allow: ["已对照原文，译文准确", "标记处与原文意思一致", "用词与团队习惯一致"],

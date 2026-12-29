@@ -35,6 +35,8 @@ FLAG_TEXT = {
     "IDENTIFIER": ("标识符丢失", "原文中的标识符在译文里没有出现。"),
     "TITLE": ("标题未翻译", "标题里没有中文。"),
     "STRUCTURE": ("结构不一致", "译文的段落、列表或表格结构与原文不同。"),
+    "SOURCE_SHA": ("原文不一致", "译文对应的原文与库中不同，需要重新翻译。"),
+    "HUMAN_REVIEW": ("机器译文", "机器译文一律需要人工通读，自动检查发现不了意思上的错误。"),
 }
 
 
@@ -48,7 +50,7 @@ def _describe(raw: Any) -> dict:
     section = int(head) if sep and head.isdigit() else None
     code = tail if section else text
     if code.startswith("TERM_"):
-        label, hint = "术语待确认", f"“{code[5:]}”没有使用约定的译名，请确认当前译法是否合适。"
+        label, hint = "术语待确认", f"原文出现“{code[5:]}”，译文没有使用本文统一的译法，请确认意思是否正确。"
     else:
         label, hint = FLAG_TEXT.get(code, ("其他标记", f"规则代码 {code}"))
     return {"code": code, "section": section, "label": label, "hint": hint}
@@ -62,6 +64,8 @@ def _reviewer_name(raw: Optional[str]) -> str:
 
 def _present(item: dict) -> dict:
     out = dict(item)
+    out["term_notes"] = item.get("term_notes") or []
+    out["revised_by"] = _reviewer_name(item["revised_by"]) if item.get("revised_by") else None
     out["flags"] = [_describe(x) for x in item.get("flags") or []]
     out["errors"] = [_describe(x) for x in item.get("errors") or []]
     if item.get("review"):
@@ -159,4 +163,30 @@ class ContentReviewService:
             raise HTTPException(status_code=409, detail="该内容当前不需要人工复核，请刷新列表")
         if status == "bad_request":
             raise HTTPException(status_code=400, detail="提交内容不完整，请检查理由后重试")
+        raise self._unexpected(status)
+
+    def revise(self, audit_id: str, changes: dict, actor: User) -> dict:
+        """修改译文：QA Learn 另存为新版本并重新自动检查，原版本保留。"""
+        body = self._call("revise", audit_id=audit_id, user_id=actor.id, username=actor.username, **changes)
+        status = body["status"]
+        if status == "revised":
+            audit(
+                self.db,
+                action="content_review.revise",
+                target_type="qa_learn_document",
+                actor_id=actor.id,
+                target_id=str(body.get("document_id") or ""),
+                detail=f"from audit={audit_id}; version={body.get('translation_version')}; sections={[e['no'] for e in changes.get('edits', [])]}"[:500],
+            )
+            return {
+                "status": "revised",
+                "document_id": body.get("document_id"),
+                "message": "修改已保存为新版本，自动检查约一分钟后完成",
+            }
+        if status == "unchanged":
+            return {"status": "unchanged", "message": "内容没有变化"}
+        if status in ("stale", "not_found", "not_reviewable"):
+            raise HTTPException(status_code=409, detail="这份译文已被处理或修改过，请刷新后在最新版本上修改")
+        if status == "bad_request":
+            raise HTTPException(status_code=400, detail="修改内容不符合要求，译文不能为空，术语译法不超过 40 字")
         raise self._unexpected(status)

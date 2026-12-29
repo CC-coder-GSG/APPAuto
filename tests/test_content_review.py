@@ -154,3 +154,37 @@ def test_upstream_problems_are_explained_without_leaking_the_key(review, reply, 
     assert r.status_code == code and text in r.json()["detail"]
     assert KEY not in r.text
     assert review.db.query(AuditLog).filter(AuditLog.action.like("content_review.%")).count() == 0
+
+
+def test_revision_sends_only_changes_and_is_logged(review):
+    boss, member = review.login("boss"), review.login("member")
+    url = f"/content-review/audits/{AUDIT}/revision"
+    body = {"title": "新标题", "edits": [{"no": 2, "text": "改后"}], "notes": [{"en": "arid node", "zh": "贫瘠节点"}], "username": "forged"}
+    assert review.client.post(url, headers=member, json=body).status_code == 403
+    assert review.calls == []
+    review.replies["revise"] = {"status": "revised", "document_id": 12, "translation_version": "2.1.0-r1"}
+    r = review.client.post(url, headers=boss, json=body)
+    assert r.status_code == 201 and r.json()["document_id"] == 12
+    me = review.db.query(User).filter_by(username="boss").one()
+    assert review.calls[-1] == {
+        "op": "revise", "audit_id": AUDIT, "user_id": me.id, "username": "boss", "title": "新标题",
+        "edits": [{"no": 2, "text": "改后"}], "notes": [{"en": "arid node", "zh": "贫瘠节点", "note": ""}],
+    }
+    log = review.db.query(AuditLog).filter_by(action="content_review.revise").one()
+    assert log.target_id == "12" and "sections=[2]" in log.detail
+    review.client.post(url, headers=boss, json={"edits": [{"no": 1, "text": "只改一段"}]})
+    assert "notes" not in review.calls[-1] and "title" not in review.calls[-1]
+
+
+@pytest.mark.parametrize("body", [{}, {"edits": [{"no": 1, "text": "  "}]}, {"edits": [{"no": 0, "text": "x"}]}, {"notes": [{"en": "x", "zh": "y" * 41}]}])
+def test_invalid_revision_is_rejected_locally(review, body):
+    r = review.client.post(f"/content-review/audits/{AUDIT}/revision", headers=review.login("boss"), json=body)
+    assert r.status_code == 422 and review.calls == []
+
+
+@pytest.mark.parametrize("status,code", [("not_reviewable", 409), ("stale", 409), ("bad_request", 400), ("odd", 502)])
+def test_revision_conflicts_are_explained(review, status, code):
+    review.replies["revise"] = {"status": status}
+    r = review.client.post(f"/content-review/audits/{AUDIT}/revision", headers=review.login("boss"), json={"title": "新"})
+    assert r.status_code == code
+    assert review.db.query(AuditLog).filter_by(action="content_review.revise").count() == 0

@@ -100,6 +100,39 @@ const item = (over = {}) => ({
       assert.equal(hits, 1);
       assert.deepEqual(JSON.parse(calls.at(-1).body), { decision: 'allow', reason: '可以' });
     },
+    async '修改译文：草稿留在本机，只提交改过的部分'() {
+      const notes = [{ en: 'arid node', zh: '贫瘠节点', note: '注' + EVIL, origin: 'ai' }, { en: 'mutant', zh: '变异体', note: '', origin: 'glossary' }];
+      let reply = { http: 409, detail: '这份译文已被处理或修改过' };
+      const { page, calls } = await open('admin', {
+        'GET /content-review/items/8': item({ term_notes: notes }),
+        'GET /content-review/items/9': item({ document_id: 9, gate_status: 'audit_required', audit_id: null, term_notes: notes, flags: [], sections: [{ no: 1, source: 'A', target: '甲', flags: [] }] }),
+        'POST /content-review/audits/4112db4e-01dc-48a8-8e49-4ac8b99b5878/revision': () => reply,
+      }, { hash: '#/review/8' });
+      await page.click('.pair.flagged .fix');
+      await page.fill('#txt', '   ');
+      await page.click('[data-act=keep]');
+      await page.waitForSelector('.err:has-text("不能为空")');
+      await page.fill('#txt', '不是' + EVIL);
+      await page.click('[data-act=keep]');
+      await page.click('.term >> nth=0');
+      await page.fill('#zh', '荒芜节点');
+      await page.click('[data-act=keep]');
+      await page.waitForSelector('text=保存 2 处修改');
+      await page.reload();
+      await page.click('text=保存 2 处修改');
+      await page.waitForSelector('#toast.on:has-text("已被处理")');
+      assert.equal(await page.locator('text=保存 2 处修改').count(), 1, '保存失败时草稿保留');
+      reply = { status: 'revised', document_id: 9, message: '已保存' };
+      await page.click('text=保存 2 处修改');
+      await page.waitForURL(/#\/review\/9$/);
+      await page.waitForSelector('text=正在自动检查，');
+      const sent = JSON.parse(calls.filter((c) => c.key.endsWith('/revision')).at(-1).body);
+      assert.deepEqual(sent.edits, [{ no: 2, text: '不是' + EVIL }]);
+      assert.deepEqual(sent.notes.map((n) => n.zh), ['荒芜节点', '变异体']);
+      assert.ok(!('title' in sent));
+      assert.equal(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('rev:')).length), 0);
+      await clean(page);
+    },
     async '复核服务不可用时首页照常显示'() {
       const { page } = await open('admin', { 'GET /content-review/items': { http: 502, detail: 'x' }, 'GET /learning/quizzes': [quiz()] });
       await page.waitForSelector('.row .go');
