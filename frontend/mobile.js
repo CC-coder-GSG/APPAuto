@@ -17,7 +17,7 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 存储已满或被禁用 */ } },
     del(k) { try { localStorage.removeItem(k); } catch { /* 同上 */ } },
   };
-  const S = { token: null, user: null, quizzes: null, contents: null, review: null, reviewTab: "pending", learnTab: "all", learnQ: "", examTab: "todo", mode: "pair" };
+  const S = { token: null, user: null, quizzes: null, contents: null, review: null, daily: null, reviewTab: "pending", readMode: "zh", dailyTopic: 0, learnTab: "all", learnQ: "", examTab: "todo", mode: "pair" };
   try { S.token = localStorage.getItem("mobile_token"); } catch { /* 无存储时每次登录 */ }
   const isAdmin = () => S.user?.role === "admin";
   const TYPE = { single_choice: "单选题", multiple_choice: "多选题", fill_blank: "填空题", short_answer: "简答题" };
@@ -82,6 +82,7 @@
   /* ── 路由 ───────────────────────────────────────────── */
   const routes = [
     [/^\/home$/, home, "home"], [/^\/learn$/, learn, "learn"], [/^\/exam$/, exam, "exam"], [/^\/review$/, review, "review"], [/^\/me$/, me, "me"],
+    [/^\/daily$/, daily], [/^\/daily\/(\d+)$/, dailyItem],
     [/^\/learn\/(\d+)$/, article], [/^\/file\/(\d+)$/, file], [/^\/quiz\/(\d+)$/, take], [/^\/result\/(\d+)$/, result], [/^\/stats\/(\d+)$/, stats],
     [/^\/review\/(\d+)$/, reviewItem], [/^\/review\/(\d+)\/(allow|reject)$/, decide], [/^\/review\/(\d+)\/(edit|note)\/(\d+)$/, editPart],
   ];
@@ -106,7 +107,7 @@
     Promise.resolve(hit.fn({ live, args: hit.args, draw: (html) => { if (!live()) return false; const y = scrollY; app.innerHTML = html; const first = app.dataset.k !== p; if (!html.includes('class="skel"')) app.dataset.k = p; scrollTo(0, first ? scrolls[p] || 0 : y); return true; } }))
       .catch((e) => { if (live() && !e.auth) app.innerHTML = `${hit.tab ? "" : navbar("", parentOf(p))}<div class="empty" style="margin-top:24px"><strong>没有加载成功</strong><p>${esc(e.message)}</p><button class="btn quiet" data-act="reload">重新加载</button></div>`; });
   }
-  const parentOf = (p) => (p.startsWith("/learn") || p.startsWith("/file") ? "/learn" : p.startsWith("/review") ? "/review" : "/exam");
+  const parentOf = (p) => (/^\/daily\/\d/.test(p) ? "/daily" : p.startsWith("/daily") || p.startsWith("/learn") || p.startsWith("/file") ? "/learn" : p.startsWith("/review") ? "/review" : "/exam");
   addEventListener("scroll", () => { if (current && app.dataset.k === current) scrolls[current] = scrollY; $(".nav")?.classList.toggle("line", scrollY > 4); }, { passive: true });
   addEventListener("hashchange", () => { app.dataset.k = ""; route(); });
   addEventListener("popstate", (e) => {
@@ -121,7 +122,7 @@
     tabbar.hidden = !active;
     if (!active) return;
     const tabs = [["home", "首页", "home"], ["learn", "学习", "book"], ["exam", "考试", "exam"], ...(isAdmin() ? [["review", "复核", "review"]] : []), ["me", "我的", "me"]];
-    const n = { exam: todoQuizzes().length, review: S.review?.pending_count || 0 };
+    const n = { learn: unreadToday().length, exam: todoQuizzes().length, review: S.review?.pending_count || 0 };
     tabbar.innerHTML = tabs.map(([k, t, i]) => `<a href="#/${k}" ${k === active ? 'aria-current="page"' : ""}>${ic(i)}${t}${n[k] ? `<b aria-label="${n[k]} 项待处理">${n[k] > 99 ? "99+" : n[k]}</b>` : ""}</a>`).join("");
   }
   const activeTab = () => routes.find(([re]) => re.test(path()))?.[2];
@@ -131,12 +132,13 @@
 
   /* ── 数据 ───────────────────────────────────────────── */
   async function loadAll() {
-    const [q, c, r] = await Promise.all([
+    const [q, c, r, d] = await Promise.all([
       getJson("/learning/quizzes"), getJson("/learning/contents"),
       // 复核服务不可用时不影响学习和考试
       isAdmin() ? getJson("/content-review/items?status=pending").catch((e) => { if (e.auth) throw e; return { configured: true, pending_count: 0, items: [], error: e.message }; }) : null,
+      getJson("/daily-articles").catch((e) => { if (e.auth) throw e; return { configured: false, items: [] }; }),
     ]);
-    S.quizzes = q; S.contents = c.filter((x) => x.published); S.review = r;
+    S.daily = d; S.quizzes = q; S.contents = c.filter((x) => x.published); S.review = r;
   }
   const todoQuizzes = () => (S.quizzes || []).filter((q) => q.status === "open" && !q.is_creator && !q.my_submission);
   const seenKey = () => `seen:${S.user.id}`;
@@ -172,7 +174,7 @@
     };
   }
   function signOut(msg) {
-    S.token = S.user = S.quizzes = S.contents = S.review = null;
+    S.token = S.user = S.quizzes = S.contents = S.review = S.daily = null;
     try { localStorage.removeItem("mobile_token"); } catch { /* 无存储 */ }
     cleanup?.(); cleanup = null; closeSheet?.();
     login(msg);
@@ -194,15 +196,81 @@
       const d = new Date(), todo = todoQuizzes(), results = newResults(), n = S.review?.pending_count || 0;
       const rows = [
         ...todo.map((q) => `<a class="row" href="#/quiz/${q.id}"><span class="lead">${ic("exam")}</span><span class="m"><span class="h">${esc(q.title)}</span><span class="s">${q.question_count} 题，满分 ${num(q.total_points)}${draftOf(q.id) ? "，已答一部分" : ""}</span></span><span class="go">${draftOf(q.id) ? "继续" : "答题"}</span></a>`),
-        ...(n ? [`<a class="row" href="#/review"><span class="lead">${ic("review")}</span><span class="m"><span class="h">${n} 篇译文等你复核</span><span class="s">通过后才会进入后续加工</span></span><span class="go">去复核</span></a>`] : []),
+        ...(n ? [`<a class="row" href="#/review"><span class="lead">${ic("review")}</span><span class="m"><span class="h">${n} 篇译文等你复核</span><span class="s">通过后才能发布给团队</span></span><span class="go">去复核</span></a>`] : []),
         ...results.map((q) => `<a class="row" href="#/result/${q.id}"><span class="lead ok">${ic("check")}</span><span class="m"><span class="h">${esc(q.title)}</span><span class="s">成绩已发布</span></span><span class="go quiet">看成绩</span></a>`),
       ];
       const total = todo.length + (n ? 1 : 0) + results.length;
       return `<header class="top"><div class="eyebrow">${d.getMonth() + 1}月${d.getDate()}日 星期${"日一二三四五六"[d.getDay()]}</div><h1>${esc(S.user.display_name || S.user.username)}，${total ? `有 ${total} 件事待办` : "今天没有待办"}</h1></header>
-        ${rows.length ? `<div class="list">${rows.join("")}</div>` : ""}
+        ${rows.length ? `<div class="list">${rows.join("")}</div>` : ""}${dailyToday()}
         <div class="sec"><h2>最近更新</h2>${S.contents.length > 5 ? '<a href="#/learn">全部内容</a>' : ""}</div>
         ${S.contents.length ? `<div class="list">${S.contents.slice(0, 5).map(contentRow).join("")}</div>` : empty("还没有学习内容", "有人在网页端发布课程或资料后，会显示在这里")}`;
     });
+  }
+
+  /* ── 每日文章 ───────────────────────────────────────── */
+  const todayItems = () => (S.daily?.items || []).filter((x) => x.day === S.daily.today);
+  const unreadToday = () => todayItems().filter((x) => !x.read);
+  const DIFF = ["", "入门", "初级", "中级", "高级", "专家"];
+  /** 服务端给的是北京时间的日期，不经过时区换算。 */
+  function dayName(day, today) {
+    const [y, m, d] = String(day).split("-").map(Number), gap = Math.round((Date.parse(today) - Date.parse(day)) / 864e5);
+    return gap === 0 ? "今天" : gap === 1 ? "昨天" : `${today && String(today).startsWith(y + "-") ? "" : y + "年"}${m}月${d}日`;
+  }
+  const dailyMeta = (x) => [x.source, `约 ${Number(x.minutes) || 1} 分钟`, DIFF[x.difficulty]].filter(Boolean).join(" · ");
+  function dailyToday() {
+    const d = S.daily;
+    if (!d?.configured) return "";
+    const xs = todayItems(), more = d.items.length ? '<a href="#/daily">往期文章</a>' : "";
+    if (xs.length) return `<div class="sec"><h2>今日文章</h2>${more}</div>${xs.map((x) => `<a class="today ${x.read ? "done" : ""}" href="#/daily/${x.id}"><span class="tags"><span class="tag hot">${esc(x.topic)}</span>${x.read ? '<span class="tag ok">已读</span>' : ""}</span><strong>${esc(x.title)}</strong><span class="s">${esc(dailyMeta(x))}</span></a>`).join("")}`;
+    const note = d.state === "waiting" ? `今日文章 ${esc(d.publish_at)} 发布` : d.state === "rest_day" ? "今天休息，可以看看往期文章" : "";
+    return note || more ? `<div class="sec"><h2>今日文章</h2>${more}</div>${note ? `<p class="hint">${note}</p>` : ""}` : "";
+  }
+  const dailyRow = (x, today) => `<a class="row" href="#/daily/${x.id}"><span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc([dayName(x.day, today), x.topic, dailyMeta(x)].join(" · "))}</span></span>${x.read ? '<span class="tag ok">已读</span>' : ""}${ic("next")}</a>`;
+  async function daily(ctx) {
+    ctx.draw(navbar("每日文章", "/learn") + skeleton);
+    let items = [], d = null, busy = false;
+    const url = (before) => "/daily-articles" + (S.dailyTopic || before ? "?" : "") + [S.dailyTopic ? `topic=${S.dailyTopic}` : "", before ? `before=${before}` : ""].filter(Boolean).join("&");
+    const paint = () => ctx.draw(`${navbar("每日文章", "/learn")}${d.stale ? '<p class="hint">暂时连不上文章服务，显示的是最近一次的内容</p>' : ""}
+      <div class="chips topics"><button data-act="topic" data-id="0" aria-pressed="${!S.dailyTopic}">全部</button>${d.topics.filter((t) => t.count).map((t) => `<button data-act="topic" data-id="${t.id}" aria-pressed="${S.dailyTopic === t.id}">${esc(t.name)} ${t.count}</button>`).join("")}</div>
+      ${items.length ? `<div class="list">${items.map((x) => dailyRow(x, d.today)).join("")}</div>` : empty(d.configured ? "还没有发布过文章" : "每日文章还没有配置", d.configured ? "文章复核通过后，工作日早上会发布在这里" : "")}${d.more ? '<button class="btn quiet wide" data-act="more" style="margin-top:16px">加载更早的</button>' : ""}`);
+    const load = async (before) => { const got = await getJson(url(before)); if (!ctx.live()) return; d = got; items = before ? items.concat(got.items) : got.items; paint(); };
+    acts = {
+      topic: (b) => { S.dailyTopic = Number(b.dataset.id); load().catch((e) => !e.auth && toast(e.message)); },
+      more: (b) => { if (busy) return; busy = b.disabled = true; load(items.at(-1).id).catch((e) => { if (!e.auth) toast(e.message); b.disabled = false; }).finally(() => { busy = false; }); },
+    };
+    cleanup = () => { acts = {}; };
+    await load();
+  }
+  const link = (u, text) => (/^https:\/\//i.test(u || "") ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text);
+  async function dailyItem(ctx) {
+    const id = Number(ctx.args[0]);
+    ctx.draw(navbar("", "/daily") + skeleton);
+    const x = await getJson(`/daily-articles/${id}`);
+    if (!ctx.live()) return;
+    let watch = null;
+    const markRead = async () => {
+      if (x.read) return;
+      x.read = true;
+      try { await post(`/daily-articles/${id}/read`, {}); } catch (e) { x.read = false; return; }
+      const row = S.daily?.items.find((i) => i.id === id);
+      if (row) row.read = true;
+      if (ctx.live()) $("#readState").textContent = "已读完";
+    };
+    const paint = () => {
+      ctx.draw(`${navbar("", "/daily")}<article class="art"><span class="tag hot">${esc(x.topic)}</span><h1>${esc(x.title)}</h1><p class="by">${esc(dailyMeta(x))}</p>
+        ${x.reason ? `<details class="why-read"><summary>为什么推荐这篇<small>AI 生成</small></summary><p>${esc(x.reason)}</p></details>` : ""}</article>
+        ${segs("readMode", [["zh", "译文"], ["pair", "对照原文"]])}
+        <div class="body-card read">${x.sections.map((s) => { const same = String(s.en).trim() === String(s.zh).trim(); return `<div class="md">${MdLite.render(s.zh)}</div>${S.readMode === "pair" && !same ? `<div class="src"><div class="md" lang="en">${MdLite.render(s.en)}</div></div>` : ""}`; }).join("")}</div>
+        ${x.term_notes?.length ? `<div class="sec"><h2>术语注释</h2><span>编辑加注，非原文</span></div><div class="list">${x.term_notes.map((t) => `<div class="row term"><span class="m"><span class="h">${esc(t.zh)}<small lang="en">${esc(t.en)}</small></span>${t.note ? `<span class="s">${esc(t.note)}</span>` : ""}</span></div>`).join("")}</div>` : ""}
+        <p class="credit">原文 ${link(x.url, `<span lang="en">${esc(x.source_title)}</span>`)}${x.author ? `，作者 ${esc(x.author)}` : ""}，来自 ${esc(x.source)}。<br>本文为机器翻译并经人工复核，有改动。${x.license ? `许可：${link(x.license_url, esc(x.license))}。` : ""}</p>
+        <p class="hint" id="readState" role="status">${x.read ? "已读完" : ""}</p>`);
+      watch?.disconnect();
+      watch = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { watch.disconnect(); markRead(); } });
+      watch.observe($(".credit"));
+    };
+    acts = { seg: (b) => { S.readMode = b.dataset.v; paint(); } };
+    cleanup = () => { acts = {}; watch?.disconnect(); };
+    paint();
   }
 
   /* ── 学习 ───────────────────────────────────────────── */
@@ -222,6 +290,7 @@
     app.oninput = (e) => { if (e.target.id === "q") { S.learnQ = e.target.value; $("#results").innerHTML = listHtml(); } };
     let typed = false;
     const view = () => `<header class="top"><h1>学习</h1></header><label class="search">${ic("search")}<input id="q" type="search" placeholder="搜索标题、简介或作者" aria-label="搜索学习内容" value="${esc(S.learnQ)}"></label>
+      ${S.daily?.configured ? `<div class="list" style="margin-bottom:16px"><a class="row" href="#/daily"><span class="lead">${ic("book")}</span><span class="m"><span class="h">每日文章</span><span class="s">${unreadToday().length ? "今天有新文章" : "按主题查看往期"}</span></span>${ic("next")}</a></div>` : ""}
       ${segs("learnTab", [["all", "全部", count("all")], ["course", "课程", count("course")], ["material", "资料", count("material")]])}<div id="results">${listHtml()}</div>`;
     return fresh({ ...ctx, draw: (h) => { typed = document.activeElement?.id === "q"; const ok = ctx.draw(h); if (ok && typed) { const i = $("#q"); i.focus({ preventScroll: true }); i.setSelectionRange(i.value.length, i.value.length); } return ok; } }, view);
   }
@@ -370,7 +439,7 @@
     ctx.draw(navbar("", "/exam") + skeleton);
     const [s, quiz] = await Promise.all([getJson(`/learning/quizzes/${id}/stats`), getJson(`/learning/quizzes/${id}`)]);
     ctx.draw(`${navbar("", "/exam")}<article class="art"><h1>${esc(quiz.title)}</h1></article><div class="score"><div class="big">${s.submitted_count}<small> / ${s.expected_count} 人已交卷</small></div><div class="r">已批阅 ${s.graded_count} 份</div></div><div class="prog"><i style="width:${s.expected_count ? Math.min(100, (s.submitted_count / s.expected_count) * 100) : 0}%"></i></div>
-      <p class="hint">批阅简答题和发布成绩请使用网页端</p>${s.questions.map((q) => `<article class="ans"><div class="hd"><span>第 ${q.position} 题，${TYPE[q.question_type] || ""}</span><span>${q.correct_rate === null ? (q.answered_count ? "待批阅" : "无人作答") : `正确率 ${num(q.correct_rate)}%`}</span></div><div class="p">${esc(q.prompt)}</div>${q.correct_answers?.length ? `<dl class="kv"><dt>参考答案</dt><dd>${esc(q.correct_answers.join("；"))}</dd></dl>` : ""}
+      <p class="hint">批阅简答题和发布成绩请使用网页端</p>${s.questions.map((q) => `<article class="ans"><div class="hd"><span>第 ${q.position} 题，${TYPE[q.question_type] || ""}</span><span>${q.correct_rate === null ? (q.answered_count ? "待批阅" : "无人作答") : `正确率 ${num(q.correct_rate)}%`}</span></div><div class="p">${esc(q.prompt)}</div>${q.options?.length ? q.options.map((o, k) => `<div class="opt ${q.question_type === "multiple_choice" ? "multi" : ""} ${q.correct_answers?.includes(o) ? "good" : ""}"><span class="c">${LETTER[k] || k + 1}</span><span class="x">${esc(o)}</span></div>`).join("") : q.correct_answers?.length ? `<dl class="kv"><dt>参考答案</dt><dd>${esc(q.correct_answers.join("；"))}</dd></dl>` : ""}
       ${q.answers.length ? `<details><summary>${q.answers.length} 人的答案</summary>${q.answers.map((a) => `<div class="who"><b>${esc(a.username)}</b><span>${esc(ansText(a.answer))}</span>${a.is_correct === null ? '<span class="tag" style="flex:none">待批</span>' : a.is_correct ? `<span class="tag ok" style="flex:none">对</span>` : `<span class="tag bad" style="flex:none">错</span>`}</div>`).join("")}</details>` : ""}</article>`).join("")}`);
   }
 
@@ -488,7 +557,7 @@
     ctx.draw(`${navbar("", `/review/${id}`)}<article class="art"><h1>${allow ? "通过这份译文" : "退回这份译文"}</h1><p class="by">${esc(x.title)}，译文 ${esc(x.translation_version)}</p></article>
       <div class="sec"><h2>${allow ? "通过的依据" : "退回的原因"}</h2><span>必填</span></div><div class="chips">${REASONS[kind].map((r) => `<button data-act="chip" aria-pressed="false">${r}</button>`).join("")}</div>
       <textarea class="inp" id="why" rows="4" maxlength="1000" placeholder="可以点选上面的常用说法，也可以自己写" aria-label="理由"></textarea>
-      <p class="hint">${allow ? "通过后可以进入后续加工，不会直接发布给团队。" : "退回后这份译文不会被使用。"}结论保存后不能修改。</p><p class="err" role="alert"></p>
+      <p class="hint">${allow ? "通过后进入每日文章的排期，到时会发布给团队。" : "退回后这份译文不会被使用。"}结论保存后不能修改。</p><p class="err" role="alert"></p>
       <button class="btn wide ${allow ? "" : "bad"}" data-act="save" disabled>${allow ? "确认通过" : "确认退回"}</button>`);
     const why = $("#why"), save = $("[data-act=save]"), err = $(".err");
     const sync = () => { save.disabled = sending || why.value.trim().length < 2; $$(".chips button").forEach((b) => b.setAttribute("aria-pressed", why.value.split("；").includes(b.textContent))); };

@@ -1,0 +1,121 @@
+// Run: node tests/daily_articles.spec.cjs (requires playwright, or PLAYWRIGHT_MODULE).
+// Loads the real module, markup and learning.js in Chromium with a stub API; never touches application data.
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const root = path.resolve(__dirname, '..');
+const ORIGIN = 'http://app.test';
+const EVIL = '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script>';
+const page0 = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/static/css/weave.css"><link rel="stylesheet" href="/static/css/daily-articles.css">
+<button id="tabLearningBtn">学习<span id="tabLearningBadge" class="hidden"></span></button><section id="tab-learning" class="hidden"><div id="learningHome"><div id="dailyArticles" hidden></div></div><div id="dailyArticlePanel" class="hidden"></div></section><div id="contentReviewPlan"></div>
+<style>.hidden{display:none!important}</style><script>window.currentUser={id:3};window.showMessage=(m)=>{window.said=m};
+window.showLearningPanel=(id)=>{for(const x of ['learningHome','dailyArticlePanel'])document.getElementById(x).classList.toggle('hidden',x!==id)};
+window.backToLearningHome=()=>showLearningPanel('learningHome');window.showTab=async()=>{document.getElementById('tab-learning').classList.remove('hidden')};</script>
+<script type="module">import '/static/js/tabs/daily-articles.js';window.ready=1</script>`;
+const card = (id, day, over = {}) => ({ id, day, topic_id: 1, topic: '设计' + EVIL, title: `文章${id}` + EVIL, source: 'S' + EVIL, minutes: 6, difficulty: 2, read: false, ...over });
+
+(async () => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const errors = [];
+  async function open(api, storage = {}) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage(), calls = [];
+    page.setDefaultTimeout(8000);
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript((s) => { for (const [k, v] of Object.entries(s)) if (!localStorage.getItem(k)) localStorage.setItem(k, v); }, storage);
+    await page.route(`${ORIGIN}/**`, async (route) => {
+      const url = new URL(route.request().url()), key = `${route.request().method()} ${url.pathname}`;
+      if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: page0 });
+      if (url.pathname.startsWith('/static/')) {
+        const file = path.join(root, 'frontend', url.pathname.slice(8));
+        return route.fulfill({ contentType: file.endsWith('.css') ? 'text/css' : 'text/javascript', body: fs.readFileSync(file, 'utf8').replace(/@import[^;]+;/g, '') });
+      }
+      calls.push(key + url.search);
+      let r = api[key];
+      if (typeof r === 'function') r = await r(url);
+      return r ? route.fulfill({ status: r.http || 200, contentType: 'application/json', body: JSON.stringify(r) }) : route.fulfill({ status: 404, contentType: 'application/json', body: '{"detail":"x"}' });
+    });
+    await page.goto(ORIGIN);
+    await page.waitForFunction(() => window.ready);
+    return { page, calls };
+  }
+  const clean = async (page) => { assert.equal(await page.evaluate(() => window.pwned), undefined, '外部内容被执行'); assert.equal(await page.locator('a[href^="javascript"]').count(), 0); };
+  const tests = {
+    async '提示每天一次，失败不打扰，读完角标消失'() {
+      let read = false, fail = true;
+      const items = () => [card(9, '2026-12-30', { read })];
+      const { page, calls } = await open({
+        'GET /daily-articles/today': () => (fail ? { http: 502, detail: 'x' } : { configured: true, today: '2026-12-30', unread: read ? 0 : 1, items: items() }),
+        'GET /daily-articles': () => ({ configured: true, today: '2026-12-30', state: 'published', topics: [], items: items(), more: false }),
+        'GET /daily-articles/9': () => ({ ...card(9, '2026-12-30', { read }), reason: EVIL, url: 'javascript:window.pwned=1', source_title: EVIL, author: EVIL, license: EVIL, license_url: 'data:x', term_notes: [{ en: EVIL, zh: EVIL, note: EVIL }], sections: Array.from({ length: 40 }, (_, i) => ({ zh: `第${i}段${EVIL}`, en: `part ${i}` })) }),
+        'POST /daily-articles/9/read': () => ((read = true), { read: true }),
+      });
+      const check = () => page.evaluate(() => window.OmniQADailyArticles.check(true));
+      await check();
+      assert.equal(await page.locator('#dailyNotice').count(), 0);
+      assert.equal(await page.evaluate(() => window.said), undefined);
+      fail = false;
+      await check();
+      await page.waitForSelector('#dailyNotice');
+      assert.equal(await page.textContent('#tabLearningBadge'), '1');
+      await page.click('[data-dly-close]');
+      await check();
+      assert.equal(await page.locator('#dailyNotice').count(), 0, '关掉后当天不再出现');
+      await page.evaluate(() => localStorage.clear());
+      await page.reload();
+      await page.waitForFunction(() => window.ready);
+      await check();
+      await page.click('[data-dly-go]');
+      await page.waitForSelector('.dly-sec');
+      assert.ok(!calls.some((c) => c.startsWith('POST')), '刚打开不算已读');
+      await page.locator('.dly-credit').scrollIntoViewIfNeeded();
+      await page.waitForSelector('#dlyRead:has-text("已读完")');
+      await page.waitForFunction(() => document.getElementById('tabLearningBadge').classList.contains('hidden'));
+      assert.equal(calls.filter((c) => c.startsWith('POST')).length, 1);
+      await clean(page);
+    },
+    async '往期按主题筛选、翻页；返回后忽略迟到的结果'() {
+      let slow = 0;
+      const { page, calls } = await open({ 'GET /daily-articles': async (url) => {
+        if (slow) await new Promise((r) => setTimeout(r, slow));
+        const t = Number(url.searchParams.get('topic')) || 0, b = Number(url.searchParams.get('before')) || 0;
+        return { configured: true, today: '2027-01-02', state: 'rest_day', topics: [{ id: 1, name: '甲', count: 3 }, { id: 2, name: '乙', count: 1 }, { id: 3, name: '空', count: 0 }], items: t === 2 ? [card(5, '2026-12-28')] : b ? [card(7, '2026-12-29')] : [card(9, '2027-01-01'), card(8, '2026-12-30')], more: !t && !b };
+      } });
+      await page.evaluate(async () => { await showTab(); await window.OmniQADailyArticles.loadHome(); });
+      assert.match(await page.textContent('#dailyArticles'), /今天休息/);
+      await page.click('[data-dly-list]');
+      await page.waitForSelector('.dly-list');
+      assert.equal(await page.locator('.dly-topics button').count(), 3);
+      assert.match(await page.textContent('.dly-list'), /昨天[\s\S]*2026年12月30日/);
+      await page.click('[data-dly-more]');
+      await page.waitForFunction(() => document.querySelectorAll('.dly-list .dly-row').length === 3);
+      assert.ok(calls.includes('GET /daily-articles?before=8'));
+      await page.click('[data-dly-topic="2"]');
+      await page.waitForFunction(() => document.querySelectorAll('.dly-list .dly-row').length === 1);
+      assert.equal(await page.getAttribute('[data-dly-topic="2"]', 'aria-pressed'), 'true');
+      slow = 400;
+      await page.click('[data-dly-topic="1"]');
+      await page.click('[data-dly-back]');
+      await page.waitForTimeout(700);
+      assert.ok(await page.locator('#learningHome').isVisible(), '返回后，迟到的结果不能把页面拉回去');
+      assert.equal(await page.locator('.dly-list').count(), 0);
+      await clean(page);
+    },
+    async '没有配置时不显示；备稿不足时提醒管理员'() {
+      const { page } = await open({ 'GET /daily-articles': { configured: false, items: [], topics: [] }, 'GET /daily-articles/plan': { configured: true, enabled: true, per_day: 1, items: [{ title: EVIL, topic: EVIL, source: EVIL, stage: 'review' }], sources: [{ name: EVIL, total: 5, remaining: 3, synced_at: null, gap_at: null, error: EVIL }], evaluation: { enabled: true, daily_calls: 30, used: 4, paused: true } } });
+      await page.evaluate(async () => { await showTab(); await window.OmniQADailyArticles.loadHome(); await window.OmniQADailyArticles.plan(document.getElementById('contentReviewPlan')); });
+      assert.ok(await page.locator('#dailyArticles').isHidden());
+      const text = await page.textContent('.dly-plan.warn summary');
+      assert.match(text, /1 篇待复核/); assert.match(text, /请先复核/); assert.match(text, /评估已暂停/); assert.match(text, /1 个来源同步异常/);
+      await clean(page);
+    },
+  };
+  try {
+    const results = await Promise.allSettled(Object.entries(tests).map(async ([name, run]) => { try { await run(); } catch (e) { throw new Error(`${name}\n${e.message}`); } }));
+    const failed = results.filter((r) => r.status === 'rejected');
+    failed.forEach((f) => console.error('FAIL', f.reason.message));
+    assert.deepEqual(errors, []);
+    if (failed.length) process.exitCode = 1; else console.log(`daily articles PASS (${results.length})`);
+  } finally { await browser.close(); }
+})();

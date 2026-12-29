@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/css/weave.css?v=20261224-vp-2">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <link rel="stylesheet" href="/static/css/content-review.css?v=20261229-2">
+  <link rel="stylesheet" href="/static/css/daily-articles.css?v=20261230-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
@@ -194,7 +195,7 @@
         <button id="tabToolsBtn" class="hidden" onclick="showTab('tools')"><svg class="nav-ic"><use href="#i-wrench"/></svg><span class="nav-label">实用工具</span></button>
         <button id="tabTerminalBtn" class="hidden" onclick="showTab('terminal')"><svg class="nav-ic"><use href="#i-terminal"/></svg><span class="nav-label">终端控制台</span></button>
         <button id="tabSimulatorBtn" class="hidden" onclick="showTab('simulator')"><svg class="nav-ic"><use href="#i-radar"/></svg><span class="nav-label">模拟接收机</span></button>
-        <button id="tabLearningBtn" class="hidden" onclick="showTab('learning')"><svg class="nav-ic"><use href="#i-book"/></svg><span class="nav-label">学习中心</span></button>
+        <button id="tabLearningBtn" class="hidden" onclick="showTab('learning')"><svg class="nav-ic"><use href="#i-book"/></svg><span class="nav-label">学习中心</span><span id="tabLearningBadge" class="nav-badge hidden"></span></button>
         <button id="tabContentReviewBtn" class="hidden" onclick="showTab('content-review')"><svg class="nav-ic"><use href="#i-edit"/></svg><span class="nav-label">内容复核</span><span id="tabContentReviewBadge" class="nav-badge hidden"></span></button>
       </div>
       <div class="nav-group" data-group="系统">
@@ -412,9 +413,10 @@
   <section id="tab-content-review" class="hidden card">
     <div class="ph">
       <span class="ph-icon" aria-hidden="true"><svg><use href="#i-edit"/></svg></span><svg class="ph-mark" aria-hidden="true"><use href="#i-edit"/></svg>
-      <div class="ph-text"><h2>内容复核</h2><p class="muted page-desc">核对 QA Learn 译文与原文，决定能否进入后续加工；手机 App 上也可以复核</p></div>
+      <div class="ph-text"><h2>内容复核</h2><p class="muted page-desc">核对 QA Learn 译文与原文，决定能否发布给团队；手机 App 上也可以复核</p></div>
       <div class="row ph-actions"><button class="secondary" onclick="window.OmniQAContentReviewTab?.activate()"><svg class="ui-ic" aria-hidden="true"><use href="#i-refresh"/></svg>刷新</button></div>
     </div>
+    <div id="contentReviewPlan"></div>
     <div id="contentReviewRoot" class="crv"></div>
   </section>
 
@@ -431,6 +433,7 @@
 
     <div id="learningHome" class="lrn-home">
       <div id="learningTodo" class="lrn-todo" hidden></div>
+      <div id="dailyArticles" hidden></div>
       <div class="lrn-toolbar">
         <div class="lrn-seg" role="tablist" aria-label="内容类型" id="learningFilterSeg">
           <button type="button" role="tab" data-lrn-filter="all" class="is-active" aria-selected="true">全部<b data-lrn-count="all">0</b></button>
@@ -464,6 +467,7 @@
     </div>
 
     <div id="learningContentDetail" class="hidden lrn-detail"></div>
+    <div id="dailyArticlePanel" class="hidden"></div>
 
     <div id="learningContentForm" class="hidden learning-panel lrn-editor">
       <div class="learning-panel-head lrn-editor-head">
@@ -2237,7 +2241,7 @@
 
 </div>
 
-<script src="/static/learning.js?v=20261222-sc-1"></script>
+<script src="/static/learning.js?v=20261230-dly-1"></script>
 <script>
 // 企业微信清单链接（#build-verify=<id>）：页面一加载就暂存到本标签页，之后无论从哪条路径跳登录页（未登录 / 登录过期的 401 / SSE 401），登录回来都能接着打开；build-verify-drawer.js 打开后清除
 if(/^#build-verify=\d+$/.test(location.hash)) sessionStorage.setItem('omniqa.pendingHash', location.hash);
@@ -2565,6 +2569,7 @@ function applyTabVisibility(){
   document.getElementById('tabSimulatorBtn')?.classList.toggle('hidden', !canAccessTab('simulator'));
   document.getElementById('tabContentReviewBtn')?.classList.toggle('hidden', !canAccessTab('content-review'));
   if(canAccessTab('content-review')) Promise.resolve(window.OmniQABootReady).then(()=>window.OmniQAContentReviewTab?.refreshBadge());
+  if(canAccessTab('learning')) Promise.resolve(window.OmniQABootReady).then(()=>window.OmniQADailyArticles?.start());
   applyWorkbenchSubtabVisibility();
   if(document.getElementById('reportUserWrap')){
     document.getElementById('reportUserWrap').classList.toggle('hidden', currentUser?.role!=='admin');
@@ -2659,6 +2664,7 @@ async function showTab(name){
   if(name === 'learning') {
     window.OmniQALearningTab && window.OmniQALearningTab.loadLearningTab && window.OmniQALearningTab.loadLearningTab().catch(err=>showMessage(err.message||'加载历史学习主题失败','error'));
     loadLearningCenter().catch(err=>showMessage(err.message||'加载学习中心失败','error'));
+    window.OmniQADailyArticles?.loadHome();
   }
   if(name==='report'){loadReportOnDemand()}
   if(name === 'bugly') { window.OmniQABuglyTab?.activate().catch(err=>showMessage(err.message||'加载 Bugly 问题中心失败','error')); }

@@ -26,6 +26,8 @@ export async function refreshBadge() {
 export async function activate() {
   const el = root();
   if (!el.dataset.bound) { el.dataset.bound = '1'; el.addEventListener('click', onClick); el.addEventListener('input', onInput); }
+  const plan = document.getElementById('contentReviewPlan');
+  if (plan) window.OmniQADailyArticles?.plan(plan);
   if (changed()?.count) return; // 正在修改时切换页签回来，保留未保存的内容
   st.edit = null;
   await loadList();
@@ -133,7 +135,7 @@ function draw() {
   root().innerHTML = side + `<div class="crv-main">${main}</div>`;
 }
 
-const HINT = '结论保存后不能修改。通过只表示可以进入后续加工，不会直接发布。';
+const HINT = '结论保存后不能修改。通过后进入每日文章的排期，到时会发布给团队。';
 function syncReason() {
   const box = document.getElementById('crvReason'), msg = document.getElementById('crvMsg');
   st.drafts[st.item.audit_id] = box.value;

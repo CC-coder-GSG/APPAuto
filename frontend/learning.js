@@ -29,7 +29,7 @@ let learningReturnContentId = null;
 let learningLoadSeq = 0;
 const learningView = { filter: 'all', query: '', mine: false };
 
-const LRN_PANELS = ['learningHome', 'learningContentDetail', 'learningContentForm', 'quizEditor', 'quizTakePanel', 'quizResultPanel', 'quizReviewPanel'];
+const LRN_PANELS = ['learningHome', 'learningContentDetail', 'dailyArticlePanel', 'learningContentForm', 'quizEditor', 'quizTakePanel', 'quizResultPanel', 'quizReviewPanel'];
 const LRN_KIND = { course: '课程', material: '资料' };
 
 function learningEsc(value) {

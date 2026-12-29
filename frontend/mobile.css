@@ -186,6 +186,19 @@ textarea.inp { resize: vertical; line-height: 1.6; }
 .term .h small { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--faint); }
 .term .s { font-size: 14px; line-height: 1.6; color: var(--soft); }
 
+/* 每日文章 */
+.today { display: block; padding: 18px; border-radius: var(--r); background: var(--surface); color: inherit; text-decoration: none; box-shadow: inset 0 0 0 1.5px var(--accent); }
+.today + .today { margin-top: 10px; }
+.today .tags { margin: 0; } .today strong { display: block; margin: 10px 0 6px; font-size: 20px; line-height: 1.45; overflow-wrap: anywhere; }
+.today .s { font-size: 14px; color: var(--faint); }
+.today.done { box-shadow: none; } .today.done strong { font-size: 17px; font-weight: 600; }
+.topics { margin-top: 10px; }
+.why-read { margin: 14px 0; padding: 0 14px; border-radius: 12px; background: var(--sunken); font-size: 15px; color: var(--soft); }
+.why-read summary { padding: 11px 0; cursor: pointer; color: var(--ink); } .why-read small { margin-left: 8px; font-size: 13px; color: var(--faint); } .why-read p { padding-bottom: 13px; }
+.read > * + * { margin-top: .85em; }
+.read .src { padding: 2px 0 2px 14px; border-left: 2px solid var(--line2); font-size: 15px; color: var(--soft); }
+.credit { margin-top: 24px; font-size: 14px; line-height: 1.75; color: var(--soft); overflow-wrap: anywhere; }
+
 /* 弹层 */
 #sheet { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-end; justify-content: center; background: rgba(28,25,23,.45); }
 #sheet .box { width: 100%; max-width: 640px; max-height: 82vh; overflow: auto; background: var(--canvas); border-radius: 20px 20px 0 0; padding: 24px 20px calc(20px + var(--safe-b)); }

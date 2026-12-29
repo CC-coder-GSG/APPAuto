@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     # QA Learn 内容复核：平台后端经 HTTPS 调用 QA Learn 的复核接口。两项都配置后「内容复核」才可用；
     # 密钥只放在服务器环境变量里，不下发到浏览器或 App。
     qa_learn_review_url: str = Field(default_factory=lambda: os.getenv('APP_QA_LEARN_REVIEW_URL', ''))
+    # 每日文章接口。不填时由复核地址推出，二者只有最后一段不同。
+    qa_learn_reader_url: str = Field(default_factory=lambda: os.getenv('APP_QA_LEARN_READER_URL', ''))
     qa_learn_api_key: str = Field(default_factory=lambda: os.getenv('APP_QA_LEARN_API_KEY', ''))
 
     # Zentao API direct integration

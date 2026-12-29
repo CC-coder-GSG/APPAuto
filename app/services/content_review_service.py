@@ -14,11 +14,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models import User
+from app.services import qa_learn_client
 from app.services.audit_service import audit
 
 logger = logging.getLogger(__name__)
-
-TIMEOUT = httpx.Timeout(20.0, connect=8.0)
 
 # 标记代码 → (名称, 复核时该看什么)。代码由 QA Learn 的审计规则产生，形如 "14/ABSOLUTE_CLAIM"。
 FLAG_TEXT = {
@@ -83,26 +82,7 @@ class ContentReviewService:
     def _call(self, op: str, **data: Any) -> dict:
         if not is_configured():
             raise HTTPException(status_code=503, detail="内容复核尚未配置，请联系系统管理员")
-        try:
-            with self._client_factory(timeout=TIMEOUT, follow_redirects=False) as client:
-                response = client.post(
-                    settings.qa_learn_review_url,
-                    json={**data, "op": op},
-                    headers={"X-QA-Platform-Key": settings.qa_learn_api_key},
-                )
-        except httpx.HTTPError as exc:
-            logger.warning("qa learn review %s failed: %s", op, type(exc).__name__)
-            raise HTTPException(status_code=502, detail="暂时连不上 QA Learn，请稍后重试") from None
-        if response.status_code != 200:
-            logger.warning("qa learn review %s returned HTTP %s", op, response.status_code)
-            raise HTTPException(status_code=502, detail=f"QA Learn 返回异常（HTTP {response.status_code}），请稍后重试")
-        try:
-            body = response.json()
-        except ValueError:
-            body = None
-        if not isinstance(body, dict) or not isinstance(body.get("status"), str):
-            raise HTTPException(status_code=502, detail="QA Learn 返回的内容无法识别")
-        return body
+        return qa_learn_client.call(settings.qa_learn_review_url, op, data, self._client_factory)
 
     @staticmethod
     def _unexpected(status: str) -> HTTPException:

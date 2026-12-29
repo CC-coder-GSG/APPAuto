@@ -84,27 +84,7 @@ const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
     assert.deepEqual(await page.evaluate(()=>sent),['first.md','second.md','third.md','second.md']);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
 
-    const mobile = await browser.newPage({viewport:{width:390,height:844}});
-    mobile.on('pageerror',error=>errors.push(error.message));
-    await mobile.route('http://learning.test/**',route=>route.fulfill({contentType:'text/html',body:read('frontend/mobile.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<link[^>]+>/g,'')}));
-    await mobile.goto('http://learning.test/mobile');
-    await mobile.addStyleTag({content:read('frontend/mobile.css')});
-    await mobile.addScriptTag({content:read('frontend/mobile.js')});
-    await mobile.evaluate(async question=>{
-      window.mApi=async()=>({json:async()=>({released:false,answers:[question]})});
-      await openMobileResult(1);
-    },question);
-    assert.deepEqual(await mobile.locator('#mobileResult li').allTextContents(),question.options);
-    assert.doesNotMatch(await mobile.locator('#mobileResult').innerText(),/得分：|参考答案：/);
-    await mobile.evaluate(async question=>{
-      window.mApi=async url=>({json:async()=>url.endsWith('/stats')?{submitted_count:1,expected_count:1,graded_count:1,pending_count:0,questions:[{...question,correct_answers:['选项一'],answered_count:1,correct_rate:100,answers:[]}]}:{title:'讲解原题'}});
-      await openMobileStats(1);
-    },question);
-    assert.deepEqual(await mobile.locator('#mobileStats li').allTextContents(),question.options);
-    assert.match(await mobile.locator('#mobileStats').innerText(),/参考答案：选项一/);
-    assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    if(process.env.RESULT_SCREENSHOT) await mobile.screenshot({path:process.env.RESULT_SCREENSHOT,fullPage:true});
     assert.deepEqual(errors,[]);
-    console.log('PASS: original questions, hidden answers, mobile author review, bottom toolbar, multi-file progress, partial failure retry, narrow layouts.');
+    console.log('PASS: original questions, hidden answers, bottom toolbar, multi-file progress, partial failure retry, narrow layouts.');
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

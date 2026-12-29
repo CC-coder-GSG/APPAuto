@@ -29,6 +29,7 @@ for (const [name, user, visible] of [
   const classes = new Set(['hidden']);
   const button = {classList: {toggle(key, force) {if (force) classes.add(key); else classes.delete(key);}}};
   const context = {
+    window: {}, // 角标刷新会读取页面模块，这里没有加载
     currentUser: user,
     document: {getElementById(id) {return id === 'tabCompetitorAnalysisBtn' ? button : null;}},
     canAccessWorkbench: () => true, applyWorkbenchSubtabVisibility: () => {},

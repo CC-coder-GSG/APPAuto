@@ -24,6 +24,7 @@ for (const [name, user, visible] of [
   const classes = new Set(['hidden']);
   const bugly = {classList:{toggle(key, force){if(force)classes.add(key);else classes.delete(key);}}};
   const context = {
+    window: {}, // 角标刷新会读取页面模块，这里没有加载
     currentUser:user, ALL_TAB_KEYS:['mine','bugly'], DEFAULT_ALLOWED_TABS:['mine'],
     document:{getElementById(id){return id === 'tabBuglyBtn' ? bugly : null;}},
     canAccessWorkbench:()=>true, applyWorkbenchSubtabVisibility:()=>{},

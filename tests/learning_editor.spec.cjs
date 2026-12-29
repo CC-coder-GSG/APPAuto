@@ -119,40 +119,8 @@ const read = name => fs.readFileSync(path.join(root, name), 'utf8');
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
 
-    // Android loads this same /mobile page: render and submit editor-generated values.
-    const mobile = await browser.newPage({ viewport: { width:390, height:844 } });
-    mobile.on('pageerror', error => errors.push(error.message));
-    mobile.on('dialog', dialog => dialog.accept());
-    await mobile.route('http://learning-editor.test/**', route => {
-      if (route.request().url().endsWith('/mobile')) {
-        return route.fulfill({ contentType:'text/html', body:read('frontend/mobile.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '') });
-      }
-      return route.fulfill({ contentType:'text/css', body:read('frontend/mobile.css') });
-    });
-    await mobile.goto('http://learning-editor.test/mobile');
-    await mobile.addScriptTag({ content:read('frontend/mobile.js') });
-    await mobile.evaluate(async quiz => {
-      window.mApi = async (url, options) => {
-        if (options?.method === 'POST') window.mobileSubmission = JSON.parse(options.body);
-        return { json:async () => url.endsWith('/123') ? quiz : [] };
-      };
-      await openMobileQuiz(123);
-    }, { ...first, id:123, questions:first.questions.map((q, i) => ({ ...q, id:i + 1, position:i + 1 })) });
-    await mobile.locator('input[name="mq_1"]').nth(1).check();
-    await mobile.locator('input[name="mq_2"]').nth(0).check();
-    await mobile.locator('input[name="mq_2"]').nth(2).check();
-    await mobile.locator('#ma_3').fill('OmniQA; Omni QA');
-    await mobile.locator('#ma_4').fill('检查边界值与兼容性');
-    assert.match(await mobile.locator('.mobile-question').nth(2).innerText(), /______/);
-    await mobile.evaluate(() => submitMobileQuiz());
-    assert.deepEqual(await mobile.evaluate(() => mobileSubmission.answers), [
-      { question_id:1, answer:'兼容性测试（更新）' },
-      { question_id:2, answer:['<script>alert(1)</script>', '第四项'] },
-      { question_id:3, answer:'OmniQA; Omni QA' },
-      { question_id:4, answer:'检查边界值与兼容性' }
-    ]);
     assert.deepEqual(errors, []);
-    console.log('PASS: option numbering/selection/deletion, text edits, blank insertion, validation, draft round-trip, responsive layout, mobile rendering/submission for all four types, no browser errors.');
+    console.log('PASS: option numbering/selection/deletion, text edits, blank insertion, validation, draft round-trip, responsive layout, no browser errors.');
   } finally {
     await browser.close();
   }

@@ -37,7 +37,7 @@ const item = (over = {}) => ({
       const file = url.pathname === '/mobile' ? 'mobile.html' : url.pathname.startsWith('/static/') ? url.pathname.slice(8) : null;
       if (file) return fs.existsSync(path.join(root, file)) ? route.fulfill({ contentType: TYPES[path.extname(file)], body: fs.readFileSync(path.join(root, file)) }) : route.fulfill({ status: 404 });
       calls.push({ key, body: req.postData() });
-      const base = { 'GET /auth/me': { id: 3, username: 'u', display_name: '小李' + EVIL, role }, 'GET /learning/quizzes': [], 'GET /learning/contents': [], 'GET /content-review/items': { configured: true, pending_count: 1, items: [item()] } };
+      const base = { 'GET /auth/me': { id: 3, username: 'u', display_name: '小李' + EVIL, role }, 'GET /learning/quizzes': [], 'GET /learning/contents': [], 'GET /daily-articles': { configured: false, items: [] }, 'GET /content-review/items': { configured: true, pending_count: 1, items: [item()] } };
       let r = api[key] ?? base[key];
       if (typeof r === 'function') r = r();
       if (r === undefined) return route.fulfill({ status: 404, json: { detail: 'unexpected ' + key } });
@@ -82,6 +82,47 @@ const item = (over = {}) => ({
       const sent = JSON.parse(calls.filter((c) => c.key.startsWith('POST')).at(-1).body);
       assert.equal(sent.answers[0].answer, '甲' + EVIL);
       assert.equal(sent.answers[1].answer, '需要回归');
+    },
+    async '四种题型都能作答并按原文提交'() {
+      const questions = [
+        { id: 1, position: 1, question_type: 'single_choice', prompt: '单选', score: 2, options: ['A 项', '兼容性测试（更新）'] },
+        { id: 2, position: 2, question_type: 'multiple_choice', prompt: '多选', score: 2, options: [EVIL, '第二项', '第四项'] },
+        { id: 3, position: 3, question_type: 'fill_blank', prompt: '平台叫 ______', score: 2, options: [] },
+        { id: 4, position: 4, question_type: 'short_answer', prompt: '简答', score: 4, options: [] },
+      ];
+      let done = false;
+      const { page, calls } = await open('user', {
+        'GET /learning/quizzes/7': () => ({ ...quiz(done ? { my_submission: { id: 1 } } : {}), questions }),
+        'POST /learning/quizzes/7/submissions': () => ((done = true), { id: 1 }),
+        'GET /learning/quizzes/7/my-result': { released: false, submitted_at: '2026-12-29T00:00:00', answers: [] },
+      }, { hash: '#/quiz/7' });
+      const next = () => page.click('text=下一题');
+      await page.click('.opt >> nth=1'); await next();
+      await page.click('.opt >> nth=0'); await page.click('.opt >> nth=2'); await next();
+      assert.match(await page.textContent('.q'), /______/);
+      await page.fill('#a', 'OmniQA; Omni QA'); await next();
+      await page.fill('#a', '检查边界值与兼容性');
+      await page.click('text=交卷');
+      await page.click('#sheet .btn >> nth=1');
+      await page.waitForURL(/#\/result\/7$/);
+      assert.deepEqual(JSON.parse(calls.filter((c) => c.key.startsWith('POST')).at(-1).body).answers, [
+        { question_id: 1, answer: '兼容性测试（更新）' }, { question_id: 2, answer: [EVIL, '第四项'] }, { question_id: 3, answer: 'OmniQA; Omni QA' }, { question_id: 4, answer: '检查边界值与兼容性' }]);
+      await clean(page);
+    },
+    async '成绩未公布时不露得分和答案，作者能看统计'() {
+      const q = { question_id: 71, position: 1, question_type: 'single_choice', prompt: '原题' + EVIL, max_score: 2, score: 2, options: ['选项一', '选项二' + EVIL], answer: '选项二' + EVIL };
+      const me = await open('user', { 'GET /learning/quizzes/7': quiz({ my_submission: { id: 1 } }), 'GET /learning/quizzes/7/my-result': { released: false, submitted_at: '2026-12-29T00:00:00', answers: [q] } }, { hash: '#/result/7' });
+      await me.page.waitForSelector('.ans .opt');
+      assert.deepEqual(await me.page.locator('.ans .opt .x').allTextContents(), [q.options[0], q.options[1] + ' 你选了这项']);
+      assert.equal(await me.page.locator('.ans .good, .ans .wrong, .score').count(), 0);
+      assert.doesNotMatch(await me.page.textContent('#app'), /参考答案|答对|答错/);
+      await clean(me.page);
+      const author = await open('user', { 'GET /learning/quizzes/7': quiz({ is_creator: true }), 'GET /learning/quizzes/7/stats': { submitted_count: 1, expected_count: 1, graded_count: 1, pending_count: 0, average_score: 2, questions: [{ ...q, correct_answers: ['选项一'], answered_count: 1, correct_rate: 100, answers: [] }] } }, { hash: '#/stats/7' });
+      await author.page.waitForSelector('.ans .opt');
+      assert.deepEqual(await author.page.locator('.ans .opt .x').allTextContents(), q.options);
+      assert.equal(await author.page.locator('.ans .opt.good').count(), 1);
+      assert.ok(await author.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await clean(author.page);
     },
     async '复核：不可信内容不执行，冲突时说明原因且不重复提交'() {
       let hits = 0;
@@ -137,6 +178,48 @@ const item = (over = {}) => ({
       const { page } = await open('admin', { 'GET /content-review/items': { http: 502, detail: 'x' }, 'GET /learning/quizzes': [quiz()] });
       await page.waitForSelector('.row .go');
       await clean(page);
+    },
+    async '每日文章：首页提示、按主题翻页、读到末尾才算已读'() {
+      const card = (id, day, over = {}) => ({ id, day, topic_id: 1, topic: '测试设计' + EVIL, title: `文章${id}` + EVIL, source: 'S', minutes: 6, difficulty: 2, read: false, ...over });
+      let read = false, fail = true;
+      const list = () => ({ configured: true, today: '2026-12-30', state: 'published', publish_at: '09:00', topics: [{ id: 1, name: '测试设计', count: 2 }, { id: 2, name: '空', count: 0 }], items: [card(9, '2026-12-30', { read }), card(8, '2026-12-29')], more: true });
+      const { page, calls } = await open('user', {
+        'GET /daily-articles': list,
+        'GET /daily-articles/9': () => ({ ...card(9, '2026-12-30', { read }), reason: EVIL, url: 'javascript:window.pwned=1', source_title: EVIL, author: EVIL, license: 'CC BY 4.0', license_url: 'https://e.com/l', term_notes: [{ en: 'a', zh: EVIL, note: EVIL }], sections: Array.from({ length: 40 }, (_, i) => ({ zh: `第${i}段${EVIL}`, en: `part ${i}` })) }),
+        'POST /daily-articles/9/read': () => (fail ? { http: 502, detail: 'x' } : ((read = true), { read: true })),
+      });
+      await page.waitForSelector('.today');
+      assert.equal(await page.locator('#tabbar a:has-text("学习") b').textContent(), '1');
+      await page.click('.today');
+      await page.waitForSelector('.read .md');
+      const posts = () => calls.filter((c) => c.key.startsWith('POST /daily')).length;
+      assert.equal(posts(), 0, '刚打开不算已读');
+      assert.equal(await page.locator('.read .src').count(), 0);
+      await page.click('text=对照原文');
+      assert.equal(await page.locator('.read .src').count(), 40);
+      assert.equal(await page.locator('a[href^="javascript"]').count(), 0);
+      const bottom = () => page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+      await bottom();
+      await page.waitForTimeout(300);
+      assert.equal(posts(), 1);
+      assert.equal((await page.textContent('#readState')).trim(), '', '没保存成功不能显示已读');
+      fail = false;
+      await page.reload();
+      await page.waitForSelector('.read .md');
+      await bottom();
+      await page.waitForSelector('#readState:has-text("已读完")');
+      await page.goto(`${ORIGIN}/mobile#/daily`);
+      await page.waitForSelector('.row');
+      assert.equal(await page.locator('.topics button').count(), 2, '没有文章的主题不显示');
+      assert.match(await page.textContent('.row >> nth=1'), /昨天/);
+      await page.click('[data-act=more]');
+      await page.waitForFunction(() => document.querySelectorAll('.row').length === 4);
+      await clean(page);
+    },
+    async '每日文章服务不可用时首页照常显示'() {
+      const { page } = await open('user', { 'GET /daily-articles': { http: 502, detail: 'x' }, 'GET /learning/quizzes': [quiz()] });
+      await page.waitForSelector('.row .go');
+      assert.equal(await page.locator('.today').count(), 0);
     },
     async '安卓外壳内附件交给系统下载'() {
       const file = { id: 5, original_name: '讲义.pdf', file_size: 10, previewable: true, preview_kind: 'pdf' };
