@@ -1812,7 +1812,7 @@ class OverallTestService:
         major: Version,
         normalized: dict,
         actor: User,
-        execution_id: int,
+        execution_id: int | None,
         existing_by_zentao_id: dict[str, BugTracking] | None = None,
         existing_by_bug_id: dict[str, BugTracking] | None = None,
     ) -> tuple[BugTracking, bool, bool]:
@@ -1884,6 +1884,37 @@ class OverallTestService:
         )
 
         return bug_row, created, updated and not created
+
+    def apply_edited_bug(self, raw_bug: dict, base_url: str, actor: User) -> tuple[str, str] | None:
+        """平台内修改 Bug 后，把回读到的禅道详情写回本地已有记录（归属版本按同步口径重新判定）。
+
+        返回 (修改前状态, 修改后状态)；本地没有这条 Bug 时返回 None，等下次同步再入库。
+        """
+        normalized = self._normalize_zentao_bug_summary(raw_bug, base_url.rstrip("/"))
+        row = normalized and (
+            self.db.query(BugTracking).filter(BugTracking.zentao_bug_id == normalized["zentao_bug_id"]).first()
+        )
+        if not row:
+            return None
+        before = str(row.zentao_live_status or "")
+        major = self.db.query(Version).filter(Version.id == row.major_version_id).first()
+        self._upsert_zentao_bug_summary(major=major, normalized=normalized, actor=actor, execution_id=None)
+        # 同步写入遇到空值会保留旧值（列表接口可能缺字段）；这里是完整详情，清空就是真的清空
+        if not normalized["assigned_to_account"]:
+            row.zentao_assigned_to_account = row.zentao_assigned_to_name = None
+        if not normalized["story_ref_id"]:
+            row.zentao_story_id = None
+        if not normalized["case_ref_id"]:
+            row.zentao_linked_case_id = None
+        if not normalized["execution_ref_id"]:
+            row.zentao_execution_id = row.zentao_execution_name = None
+        if normalized["status"] == "closed" and before != "closed":
+            self._auto_create_zentao_close_record(row, normalized)  # 闭环记在禅道的关闭者名下
+        row.zentao_sync_message = "通过平台修改 Bug"
+        row.last_zentao_checked_at = local_now()
+        row.updated_at = local_now()
+        self.db.commit()
+        return before, normalized["status"]
 
     def _write_bug_fields_from_normalized(
         self,

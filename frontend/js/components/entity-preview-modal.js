@@ -15,6 +15,7 @@ import { commentActive, fmtSize, mountComment, openComment } from './preview-com
 //  - 网络：同一实体的并发请求合并；60 秒内直接用缓存，10 分钟内先显示缓存再后台刷新；
 //    鼠标在预览按钮上停留 120ms 即预取，点开时多半已就绪。
 //  - 测试工作台原有的独立 Bug 预览弹窗（overall-test.js）已并入这里。
+// 2026-12-29：Bug 预览可直接「修改」（bug-edit-modal.js），保存后自动刷新预览内容。
 // 2026-12-24：视频附件（含正文 / 备注里的视频链接）可直接在线播放（video-player.js）。
 // 2026-12-23：任务预览补齐相关研发需求 / 附件 / 子任务 / 关联 Bug / 历史记录；Bug 与任务可直接添加备注
 //   （preview-comment.js）；备注里的附件与正文附件一样可下载、可生成分享码。样式 weave.css R36。
@@ -291,6 +292,7 @@ const _ICON = {
   down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>',
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
   note: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/><path d="M13 8.5v7"/><path d="M9.5 12h7"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   alert: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
 };
 
@@ -314,6 +316,7 @@ function ensureModalRoot() {
         </div>
         <div class="epv-actions">
           <button type="button" id="entityPreviewBack" class="epv-open" hidden>${_ICON.back}<span>返回</span></button>
+          <button type="button" id="entityPreviewEdit" class="epv-open" title="修改这条禅道 Bug" hidden>${_ICON.edit}<span>修改</span></button>
           <button type="button" id="entityPreviewNote" class="epv-open" hidden>${_ICON.note}<span>添加备注</span></button>
           <a id="entityPreviewExtLink" class="epv-open" target="_blank" rel="noopener noreferrer" hidden>${_ICON.external}<span>在禅道打开</span></a>
           <button type="button" id="entityPreviewClose" class="epv-close" aria-label="关闭预览" title="关闭（Esc）">${_ICON.x}</button>
@@ -328,6 +331,7 @@ function ensureModalRoot() {
   root.addEventListener('click', (e) => { if (e.target === root && root._downOnBackdrop) close(); });
   root.querySelector('#entityPreviewClose').addEventListener('click', close);
   root.querySelector('#entityPreviewNote').addEventListener('click', () => { if (_current) openComment(_current.kind, _current.id); });
+  root.querySelector('#entityPreviewEdit').addEventListener('click', () => { if (_current?.kind === 'bug') window.OmniQABugEdit?.open(_current.id); });
   root.querySelector('#entityPreviewBack').addEventListener('click', () => { const prev = _trail.pop(); if (prev) _genericOpen(prev.kind, prev.id); });
   root.addEventListener('click', (e) => {
     const link = e.target.closest('[data-epv-open]');
@@ -401,6 +405,7 @@ function _setKicker(kind, id) {
   badge.className = `epv-kind epv-kind--${kind}`;
   root.querySelector('#entityPreviewId').textContent = `${info.prefix}${id}`;
   root.querySelector('#entityPreviewBack').hidden = !_trail.length;
+  root.querySelector('#entityPreviewEdit').hidden = true; // 由 _renderBug 打开，禅道已删除的不能改
   root.querySelector('#entityPreviewNote').hidden = true; // 由 _renderHistory 按能否备注打开
 }
 
@@ -614,7 +619,29 @@ function _renderBug(data) {
   `;
   _afterRender(body);
   _mountComment('bug', data);
+  document.getElementById('entityPreviewEdit').hidden = !!data.deleted;
 }
+
+// 平台内修改 Bug 后：旧缓存作废；正在看这条时换成最新内容（正在写备注则不打断）
+document.addEventListener('zentao-bug-updated', async (e) => {
+  const id = Number(e.detail?.bugId);
+  const key = `bug:${id}`;
+  _revision.set(key, (_revision.get(key) || 0) + 1);
+  _inflight.delete(key);
+  _cache.bug.delete(id);
+  if (_current?.kind !== 'bug' || _current.id !== id) return;
+  if (commentActive('bug', id)) { _setFoot('Bug 已修改，写完备注后重新打开即可看到最新内容'); return; }
+  const generation = _previewGeneration;
+  _setFoot('正在读取修改后的内容…');
+  try {
+    const data = await _fetchDetail('bug', id);
+    if (generation !== _previewGeneration || commentActive('bug', id)) return;
+    _rerender('bug', data);
+    _setFoot('已更新为禅道最新数据');
+  } catch {
+    if (generation === _previewGeneration) _setFoot('读取修改后的内容失败，请关闭后重新打开');
+  }
+});
 
 // ─── Testcase renderer ──────────────────────────────────────────────────────
 function _renderTestcase(data) {

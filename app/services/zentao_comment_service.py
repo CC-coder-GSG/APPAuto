@@ -30,7 +30,7 @@ def comment_html(text: str) -> str:
     return "".join(f"<p>{html.escape(line) or '<br>'}</p>" for line in text.splitlines())
 
 
-def _prepare_files(files: list[UploadFile]) -> list[tuple]:
+def prepare_files(files: list[UploadFile]) -> list[tuple]:
     if len(files) > MAX_FILES:
         raise HTTPException(400, f"一次最多添加 {MAX_FILES} 个附件")
     prepared, total = [], 0
@@ -55,7 +55,7 @@ def add_comment(db: Session, user_id: int, object_type: str, object_id: int, tex
     text = (text or "").strip()
     if len(text) > MAX_COMMENT_CHARS:
         raise HTTPException(400, f"备注最多 {MAX_COMMENT_CHARS} 字")
-    files = _prepare_files(uploads)
+    files = prepare_files(uploads)
     if not text and not files:
         raise HTTPException(400, "请填写备注内容或添加附件")
     login = get_user_zentao_web_login(user_id, db)

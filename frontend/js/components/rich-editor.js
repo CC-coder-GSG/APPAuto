@@ -7,6 +7,7 @@
 //   const ed = createRichEditor(host, { value, placeholder, uploadImage, onFiles, onChange });
 //   uploadImage(file) => Promise<{ src, submitSrc, fileId }>   // src 预览用，submitSrc 提交给禅道
 //   onFiles(files)  // 拖进来的非图片文件（交给附件区）
+//   keepFormat: true  // 编辑已有内容：保留原有排版（字体、字号、表格、视频），由后端清洗；粘贴进来的仍会清洗
 //   ed.getHTML() → 提交用 HTML（图片换成 submitSrc）；ed.setHTML(html)；ed.isEmpty()；ed.pendingUploads()
 import { escapeHtml } from '../utils.js';
 
@@ -387,7 +388,7 @@ export function createRichEditor(host, opts = {}) {
   }
 
   function isEmpty() {
-    if (area.querySelector('img')) return false;
+    if (area.querySelector(o.keepFormat ? 'img, video' : 'img')) return false;
     return !area.textContent.replace(/[\s​]/g, '');
   }
 
@@ -401,14 +402,25 @@ export function createRichEditor(host, opts = {}) {
     const clone = area.cloneNode(true);
     clone.querySelectorAll('img.rte-uploading').forEach((n) => n.remove());
     clone.querySelectorAll('.rte-upload-fail').forEach((n) => n.remove());
+    if (o.keepFormat) {
+      clone.querySelectorAll('video[data-submit-src], source[data-submit-src]').forEach((el) => {
+        el.setAttribute('src', el.getAttribute('data-submit-src'));
+        el.removeAttribute('data-submit-src');
+      });
+      clone.querySelectorAll('[data-hc-title]').forEach((el) => { // 悬停提示（hover-card.js）会暂时挪走 title
+        if (!el.hasAttribute('title')) el.setAttribute('title', el.dataset.hcTitle);
+        el.removeAttribute('data-hc-title');
+      });
+    }
     clone.querySelectorAll('img').forEach((img) => {
-      img.classList.remove('is-picked');
+      img.classList.remove('is-picked', 'ze-img-fail');
       if (!img.getAttribute('class')) img.removeAttribute('class');
       const submit = img.getAttribute('data-submit-src');
       if (submit) img.setAttribute('src', submit);
       if (!forDraft) { img.removeAttribute('data-submit-src'); img.removeAttribute('data-file-id'); }
       if (/^blob:/.test(img.getAttribute('src') || '')) img.remove();
     });
+    if (o.keepFormat) return clone.innerHTML.trim();
     // 浏览器 insertHTML 会把计算样式（letter-spacing 等）写进内联 style，统一再清洗一遍
     return sanitizePastedHtml(clone.innerHTML).trim();
   }
