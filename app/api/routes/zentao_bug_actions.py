@@ -48,7 +48,7 @@ from app.services.zentao_auth_service import get_valid_token, invalidate_token
 from app.services.zentao_build_names import clean_build_name, resolve_build_labels
 from app.services.zentao_bug_form import BugFormAccessError, read_bug_create_form, sanitize_steps_html
 from app.services.zentao_client_service import ZentaoClient, ZentaoAPIError
-from app.services.zentao_module_names import fill_with_client
+from app.services.zentao_reference_names import fill_with_client
 from app.services.zentao_normalizer import normalize_bug_detail, rewrite_file_urls
 from app.utils.time_utils import local_now
 
