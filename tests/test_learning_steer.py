@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+import app.services.learning_steer_service as lss
+from app.api.deps import get_db
+from app.core.config import settings
+from app.main import app
+from app.models import AuditLog, User, UserRole
+
+TOPIC = {"active": True, "level_min": 1, "level_max": 2, "directions": [12], "allow_code": False, "version": "1767080000000000"}
+WRITES = [
+    ("put", "/learning-steer/topics/1", TOPIC, "steer_set"),
+    ("post", "/learning-steer/queue", {"article_id": 5}, "steer_pin"),
+    ("put", "/learning-steer/queue", {"ids": [2, 1], "base": [1, 2]}, "steer_order"),
+    ("delete", "/learning-steer/queue/3", None, "steer_drop"),
+    ("put", "/learning-steer/articles/5/level", {"level": 1}, "steer_level"),
+]
+
+
+@pytest.fixture()
+def steer(db_session, monkeypatch):
+    db_session.add_all([
+        User(username="boss", password_hash=User.hash_password("pass"), role=UserRole.ADMIN),
+        User(username="member", password_hash=User.hash_password("pass"), role=UserRole.USER),
+    ])
+    db_session.commit()
+    monkeypatch.setattr(settings, "qa_learn_review_url", "https://qa-learn.test/webhook/qa-learn/v1/review/api")
+    monkeypatch.setattr(settings, "qa_learn_api_key", "platform-test-key")
+    calls, state = [], {"reply": {"status": "ok"}}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == settings.qa_learn_review_url and request.headers["X-QA-Platform-Key"] == "platform-test-key"
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, json=state["reply"])
+
+    real = lss.LearningSteerService.__init__
+    monkeypatch.setattr(lss.LearningSteerService, "__init__", lambda self, db: real(self, db, lambda **kw: httpx.Client(transport=httpx.MockTransport(handler), **kw)))
+    app.dependency_overrides[get_db] = lambda: (yield db_session)
+    client = TestClient(app)
+
+    class Ctx:
+        def send(self, method, url, body=None, user="boss"):
+            token = client.post("/auth/token", data={"username": user, "password": "pass"}).json()["access_token"]
+            return client.request(method, url, headers={"Authorization": f"Bearer {token}"}, **({"json": body} if body is not None else {}))
+
+    ctx = Ctx()
+    ctx.client, ctx.calls, ctx.state, ctx.db = client, calls, state, db_session
+    yield ctx
+    app.dependency_overrides.pop(get_db, None)
+
+
+def test_admin_only(steer):
+    for method, url, body, _ in [("get", "/learning-steer", None, ""), ("get", "/learning-steer/candidates", None, ""), *WRITES]:
+        assert steer.client.request(method, url, **({"json": body} if body else {})).status_code == 401
+        assert steer.send(method, url, body, "member").status_code == 403
+    assert steer.calls == []
+
+
+def test_overview(steer, monkeypatch):
+    steer.state["reply"] = {"status": "ok", "enabled": False, "topics": [{"id": 1, "steered_by": "omniqa:7:boss"}], "queue": [{"id": 1, "picked_by": "omniqa:7:boss"}, {"id": 2, "picked_by": None}]}
+    d = steer.send("get", "/learning-steer").json()
+    assert (d["supported"], d["topics"][0]["steered_by"], [x["picked_by"] for x in d["queue"]]) == (True, "boss", ["boss", None])
+    steer.state["reply"] = {"status": "bad_request"}  # 尚未升级的 QA Learn
+    assert steer.send("get", "/learning-steer").json() == {"configured": True, "supported": False}
+    monkeypatch.setattr(settings, "qa_learn_review_url", "")
+    assert steer.send("get", "/learning-steer").json()["configured"] is False
+    assert steer.send("post", "/learning-steer/queue", {"article_id": 5}).status_code == 503
+
+
+def test_writes_carry_operator_and_are_logged(steer):
+    steer.state["reply"] = {"status": "ok", "plan": {"dropped": 2}}
+    for method, url, body, op in WRITES:
+        r = steer.send(method, url, body)
+        assert (r.status_code, r.json()) == (200, {"status": "ok", "dropped": 2}), url
+        sent = steer.calls[-1]
+        assert sent["op"] == op and sent["username"] == "boss" and isinstance(sent["user_id"], int)
+    assert steer.calls[0] | TOPIC == steer.calls[0] and steer.calls[0]["topic"] == 1
+    assert steer.db.query(AuditLog).filter(AuditLog.action.like("learning_steer.%")).count() == len(WRITES)
+
+
+def test_errors(steer):
+    for status, code in (("stale", 409), ("not_found", 404), ("already_published", 409), ("bad_request", 400), ("surprise", 502)):
+        steer.state["reply"] = {"status": status}
+        assert steer.send("post", "/learning-steer/queue", {"article_id": 5}).status_code == code
+    assert steer.db.query(AuditLog).filter(AuditLog.action.like("learning_steer.%")).count() == 0  # 没有生效的不记
+    steer.state["reply"] = {"status": "already_pinned"}
+    assert steer.send("post", "/learning-steer/queue", {"article_id": 5}).json() == {"status": "ok", "dropped": 0}
+
+
+def test_candidates_and_bad_input(steer):
+    steer.state["reply"] = {"status": "ok", "total": 0, "items": []}
+    assert steer.send("get", "/learning-steer/candidates?topic=1&q=%20ab%20&fits=true&offset=20").json() == {"total": 0, "items": []}
+    assert steer.calls[-1] == {"op": "steer_candidates", "topic": 1, "q": "ab", "fits": True, "offset": 20}
+    n = len(steer.calls)
+    for method, url, body in (
+        ("get", "/learning-steer/candidates?level=6", None), ("put", "/learning-steer/topics/1", {**TOPIC, "level_min": 3}), ("put", "/learning-steer/topics/1", {"active": True}),
+        ("post", "/learning-steer/queue", {"article_id": 0}), ("put", "/learning-steer/queue", {"ids": [1]}), ("put", "/learning-steer/topics/1", {**TOPIC, "version": "x"}), ("put", "/learning-steer/articles/5/level", {"level": 0}),
+    ):
+        assert steer.send(method, url, body).status_code == 422, (method, url)
+    assert len(steer.calls) == n

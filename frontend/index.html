@@ -9,11 +9,12 @@
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <link rel="stylesheet" href="/static/css/content-review.css?v=20261229-2">
   <link rel="stylesheet" href="/static/css/daily-articles.css?v=20261230-2">
+  <link rel="stylesheet" href="/static/css/learning-steer.css?v=20261230-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261230-ops-1"></script>
+  <script type="module" src="/static/js/app.js?v=20261230-steer-1"></script>
   <script src="/static/js/weave-motion.js?v=20261229-crv-1" defer></script>
   <script src="/static/js/shell.js?v=20261229-crv-1" defer></script>
   <script>
@@ -196,6 +197,7 @@
         <button id="tabTerminalBtn" class="hidden" onclick="showTab('terminal')"><svg class="nav-ic"><use href="#i-terminal"/></svg><span class="nav-label">终端控制台</span></button>
         <button id="tabSimulatorBtn" class="hidden" onclick="showTab('simulator')"><svg class="nav-ic"><use href="#i-radar"/></svg><span class="nav-label">模拟接收机</span></button>
         <button id="tabLearningBtn" class="hidden" onclick="showTab('learning')"><svg class="nav-ic"><use href="#i-book"/></svg><span class="nav-label">学习中心</span><span id="tabLearningBadge" class="nav-badge hidden"></span></button>
+        <button id="tabLearningSteerBtn" class="hidden" onclick="showTab('learning-steer')"><svg class="nav-ic"><use href="#i-compass"/></svg><span class="nav-label">学习安排</span></button>
         <button id="tabContentReviewBtn" class="hidden" onclick="showTab('content-review')"><svg class="nav-ic"><use href="#i-edit"/></svg><span class="nav-label">内容复核</span><span id="tabContentReviewBadge" class="nav-badge hidden"></span></button>
       </div>
       <div class="nav-group" data-group="系统">
@@ -408,6 +410,15 @@
       <div id="assignProgressArea"></div>
     </div>
 
+  </section>
+
+  <section id="tab-learning-steer" class="hidden card">
+    <div class="ph">
+      <span class="ph-icon" aria-hidden="true"><svg><use href="#i-compass"/></svg></span><svg class="ph-mark" aria-hidden="true"><use href="#i-compass"/></svg>
+      <div class="ph-text"><h2>学习安排</h2><p class="muted page-desc">决定每个板块接下来往哪个方向推送，也可以直接指定文章</p></div>
+      <div class="row ph-actions"><button class="secondary" onclick="window.OmniQALearningSteerTab?.activate()"><svg class="ui-ic" aria-hidden="true"><use href="#i-refresh"/></svg>刷新</button></div>
+    </div>
+    <div id="learningSteerRoot"></div>
   </section>
 
   <section id="tab-content-review" class="hidden card">
@@ -2318,6 +2329,7 @@ function canAccessWorkbench(){
 function canAccessTab(name){
   if(name==='feature-tree') return true; // 功能图谱：全员可访问，仅经入口按钮进入
   if(name==='simulator') return !!currentUser && currentUser.account_type!=='external'; // 模拟接收机：内部账号全员可用
+  if(name==='learning-steer') return currentUser?.role==='admin'; // 学习安排：仅管理员，服务端同样校验
   if(name==='content-review') return currentUser?.role==='admin'; // 内容复核：仅管理员，服务端同样校验
   if(name==='mine') return canAccessWorkbench();
   if(name==='tools') return canAccessRawTab('database-compare');
@@ -2568,6 +2580,7 @@ function applyTabVisibility(){
   });
   document.getElementById('tabSimulatorBtn')?.classList.toggle('hidden', !canAccessTab('simulator'));
   document.getElementById('tabContentReviewBtn')?.classList.toggle('hidden', !canAccessTab('content-review'));
+  document.getElementById('tabLearningSteerBtn')?.classList.toggle('hidden', !canAccessTab('learning-steer'));
   if(canAccessTab('content-review')) Promise.resolve(window.OmniQABootReady).then(()=>window.OmniQAContentReviewTab?.refreshBadge());
   if(canAccessTab('learning')) Promise.resolve(window.OmniQABootReady).then(()=>window.OmniQADailyArticles?.start());
   applyWorkbenchSubtabVisibility();
@@ -2601,6 +2614,7 @@ function getTabNamespaceName(name){
     simulator:'OmniQASimulatorTab',
     learning:'OmniQALearningTab',
     'content-review':'OmniQAContentReviewTab',
+    'learning-steer':'OmniQALearningSteerTab',
     'feature-tree':'OmniQAFeatureTreeTab',
     bugly:'OmniQABuglyTab',
     'competitor-analysis':'OmniQACompetitorTab',
@@ -2636,7 +2650,7 @@ async function showTab(name){
     if(!fallback || fallback===name) return;
     name = fallback;
   }
-  ['assign','mine','task-board','feedback','field-test','build-records','testcase-center','report','activity','data','zentao-ai','jenkins','cad-test','tools','terminal','simulator','learning','content-review','bugly','competitor-analysis','feature-tree'].forEach(x=>{
+  ['assign','mine','task-board','feedback','field-test','build-records','testcase-center','report','activity','data','zentao-ai','jenkins','cad-test','tools','terminal','simulator','learning','content-review','learning-steer','bugly','competitor-analysis','feature-tree'].forEach(x=>{
     const el=document.getElementById('tab-'+x);
     if(el) el.classList.add('hidden');
   });
@@ -2670,6 +2684,7 @@ async function showTab(name){
   if(name === 'bugly') { window.OmniQABuglyTab?.activate().catch(err=>showMessage(err.message||'加载 Bugly 问题中心失败','error')); }
   if(name === 'competitor-analysis') { window.OmniQACompetitorTab?.activate(); }
   if(name === 'content-review') { window.OmniQAContentReviewTab?.activate(); }
+  if(name === 'learning-steer') { window.OmniQALearningSteerTab?.activate(); }
 }
 function isAllUsersReport(){return currentUser && currentUser.role==='admin' && reportUserSelect && reportUserSelect.value==='0'}
 function adjustReportChartVisibility(){

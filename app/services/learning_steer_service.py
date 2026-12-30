@@ -1,0 +1,70 @@
+"""学习安排：管理员按板块定推送方向、指定文章、调整顺序。
+
+规则和数据都在 QA Learn，这里只转发并记操作日志。指定文章不会绕过翻译和人工复核。
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import httpx
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.models import User
+from app.services import qa_learn_client
+from app.services.audit_service import audit
+from app.services.content_review_service import _reviewer_name, is_configured
+
+logger = logging.getLogger(__name__)
+
+ERRORS = {
+    "not_found": (404, "这篇文章现在不能推送，可能已被撤下或原文有更新，请刷新后再试"),
+    "stale": (409, "刚刚有别人改过，页面已更新，请核对后再操作"),
+    "already_published": (409, "这篇文章已经推送过了"),
+    "bad_request": (400, "提交的内容不完整，请检查后重试"),
+}
+
+
+class LearningSteerService:
+    def __init__(self, db: Session, client_factory=httpx.Client):
+        self.db = db
+        self._client_factory = client_factory
+
+    def _call(self, op: str, **data: Any) -> dict:
+        if not is_configured():
+            raise HTTPException(status_code=503, detail="学习安排尚未配置，请联系系统管理员")
+        return qa_learn_client.call(settings.qa_learn_review_url, f"steer_{op}", data, self._client_factory)
+
+    @staticmethod
+    def _body(body: dict) -> dict:
+        if body["status"] in ERRORS:
+            code, detail = ERRORS[body["status"]]
+            raise HTTPException(status_code=code, detail=detail)
+        if body["status"] != "ok":
+            logger.warning("qa learn steer unexpected status: %s", body["status"])
+            raise HTTPException(status_code=502, detail="QA Learn 返回的内容无法识别")
+        return {k: v for k, v in body.items() if k != "status"}
+
+    def overview(self) -> dict:
+        body = self._call("get")
+        if body["status"] == "bad_request":  # 还没有升级的 QA Learn 不认识这个操作
+            return {"configured": True, "supported": False}
+        out = self._body(body)
+        for x in out.get("queue") or []:
+            x["picked_by"] = _reviewer_name(x["picked_by"]) if x.get("picked_by") else None
+        for x in out.get("topics") or []:
+            x["steered_by"] = _reviewer_name(x["steered_by"]) if x.get("steered_by") else None
+        return {"configured": True, "supported": True, **out}
+
+    def candidates(self, **filters: Any) -> dict:
+        return self._body(self._call("candidates", **{k: v for k, v in filters.items() if v not in (None, "", False)}))
+
+    def write(self, op: str, actor: User, target: Any, **data: Any) -> dict:
+        body = self._call(op, user_id=actor.id, username=actor.username, **data)
+        if op == "pin" and body["status"] == "already_pinned":  # 重复点击
+            return {"status": "ok", "dropped": 0}
+        self._body(body)
+        audit(self.db, action=f"learning_steer.{op}", target_type="qa_learn_steer", actor_id=actor.id, target_id=str(target), detail=str(data)[:500])
+        return {"status": "ok", "dropped": (body.get("plan") or {}).get("dropped") or 0}
