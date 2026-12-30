@@ -24,8 +24,15 @@
 /* 接下来推送 */
 .str-queue, .str-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--w-hairline); border-radius: 14px; background: var(--w-raised); overflow: hidden; }
 .str-queue li { display: grid; grid-template-columns: 28px minmax(0, 1fr) 118px auto; gap: 14px; align-items: center; padding: 13px 12px 13px 18px; } .str-queue li + li, .str-list li + li { border-top: 1px solid var(--w-hairline); } .str-queue li:hover, .str-list li:hover { background: rgba(28,25,23,.018); }
-.str-queue .n { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: rgba(28,25,23,.06); font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; } .str-queue li:first-child .n { background: var(--w-accent); color: #fff; }
+.str-queue .n { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: rgba(28,25,23,.06); font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; } .str-queue li.first .n { background: var(--w-accent); color: #fff; }
 .str-queue .how { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; } .str-queue .how small { font-size: 12px; color: var(--w-ink-soft); overflow-wrap: anywhere; } .str-queue .act { display: flex; }
+#learningSteerRoot .str-queue li.day { display: flex; gap: 12px; padding: 8px 18px; background: rgba(28,25,23,.035); font-size: 13px; } .str-queue .day b { font-weight: 650; } .str-queue .day span { color: var(--w-ink-soft); font-variant-numeric: tabular-nums; } .str-queue .day .dly-tag { margin-left: auto; }
+#learningSteerRoot .str-pace { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 0 auto; font-size: 13.5px; font-weight: 600; color: var(--w-ink) !important; } #learningSteerRoot .str-pace select { width: auto; min-width: 84px; height: 34px; min-height: 0 !important; margin: 0; padding-top: 0 !important; padding-bottom: 0 !important; font-size: 13px !important; }
+
+/* 自动通过 */
+.str-auto { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 20px; border: 1px solid var(--w-hairline); border-radius: 14px; background: var(--w-raised); } .str-auto > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; } .str-auto b { font-size: 15px; font-weight: 650; } .str-auto small { font-size: 12px; color: var(--w-ink-soft); }
+#learningSteerRoot .str-auto > button { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 34px !important; min-height: 0 !important; padding: 0 14px !important; font-size: 13px !important; white-space: nowrap; } #strAutoForm .range { flex-wrap: wrap; }
+.str-try { padding: 12px 16px; border-radius: 10px; background: var(--w-raised); line-height: 1.7; } .str-try ul { margin: 4px 0 0; padding-left: 1.2em; } .str-try small { margin-left: 10px; font-size: 12.5px; color: var(--w-ink-soft); } .str-try > * + * { margin-top: 6px !important; } .str-try summary { cursor: pointer; color: var(--w-ink-soft); } .str-know { line-height: 1.7; color: var(--w-ink-soft); max-width: 78ch; }
 
 /* 挑选文章：左侧板块，右侧列表 */
 .str-pick { display: grid; grid-template-columns: 196px minmax(0, 1fr); border: 1px solid var(--w-hairline); border-radius: 14px; background: var(--w-raised); }

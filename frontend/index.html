@@ -9,14 +9,14 @@
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <link rel="stylesheet" href="/static/css/content-review.css?v=20261230-3">
   <link rel="stylesheet" href="/static/css/daily-articles.css?v=20261230-3">
-  <link rel="stylesheet" href="/static/css/learning-steer.css?v=20261230-2">
+  <link rel="stylesheet" href="/static/css/learning-steer.css?v=20261230-3">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261230-hub-1"></script>
-  <script src="/static/js/weave-motion.js?v=20261230-hub-1" defer></script>
-  <script src="/static/js/shell.js?v=20261230-hub-1" defer></script>
+  <script type="module" src="/static/js/app.js?v=20261230-hub-2"></script>
+  <script src="/static/js/weave-motion.js?v=20261230-hub-2" defer></script>
+  <script src="/static/js/shell.js?v=20261230-hub-2" defer></script>
   <script>
     /* 壳层布局标记 + 侧栏收起态需在首帧前生效，避免加载时宽度跳变（shell.js 负责后续切换） */
     document.documentElement.classList.add('omniqa-shell');
@@ -2239,7 +2239,7 @@
 
 </div>
 
-<script src="/static/learning.js?v=20261230-hub-1"></script>
+<script src="/static/learning.js?v=20261230-hub-2"></script>
 <script>
 // 企业微信清单链接（#build-verify=<id>）：页面一加载就暂存到本标签页，之后无论从哪条路径跳登录页（未登录 / 登录过期的 401 / SSE 401），登录回来都能接着打开；build-verify-drawer.js 打开后清除
 if(/^#build-verify=\d+$/.test(location.hash)) sessionStorage.setItem('omniqa.pendingHash', location.hash);

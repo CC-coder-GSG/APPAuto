@@ -32,6 +32,24 @@ const data = () => ({
   }
   const clean = async (page) => { assert.equal(await page.evaluate(() => window.pwned), undefined); assert.equal(await page.locator('a[href^="javascript"], #learningSteerRoot img, #strReader img').count(), 0); };
   const tests = {
+    async '每天几篇：按天分组估算时间，改篇数带上原值，失败恢复原样'() {
+      const q = (n, minutes, over = {}) => ({ ...data().queue[1], id: 30 + n, article_id: 30 + n, title: 'Q' + n, minutes, ...over }), full = () => ({ ...data(), version: '', auto: { score: null, marks: 0, set_by: null, pending: [], unseen: 0 }, days: [{ day: '2027-01-04', room: 1 }, { day: '2027-01-05', room: 2 }], per_day: 2, queue: [q(1, 4), q(2, 5), q(3, 30, { stage: 'ready', auto: true }), q(4, 2)] });
+      const s = { d: full() }, { page, writes } = await open(s), days = async () => (await page.locator('.str-queue .day').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')); 
+      assert.deepEqual(await days(), ['1月4日 周一 1 篇，约 4 分钟 内容偏少', '1月5日 周二 2 篇，约 35 分钟', '第 3 天 1 篇，约 2 分钟']); assert.ok((await page.locator('.str-queue').innerText()).includes('自动通过'));
+      await page.selectOption('#strPace', '3'); await page.waitForFunction(() => window.said.length && !document.querySelector('[aria-busy]')); assert.deepEqual(writes()[0], ['PUT', '/learning-steer/pace', { per_day: 3, base: 2 }]); assert.ok((await page.evaluate(() => said[0][0])).includes('多备'));
+      s.write = () => ({ http: 409, detail: '刚刚有别人改过' }); await page.selectOption('#strPace', '5'); await page.waitForFunction(() => window.said.at(-1)[1] === 'error' && !document.querySelector('[aria-busy]')); assert.equal(await page.inputValue('#strPace'), '2');
+      const old = await open({ d: data() }); assert.equal(await old.page.locator('#strPace, .str-auto, .day').count(), 0, 'QA Learn 没升级时不显示做不了的操作');
+    },
+    async '自动通过：先预览再保存，被别人改过时不覆盖，抽查入口'() {
+      const pend = [{ title: '好' + EVIL, score: 89, marks: 0, why: null }, { title: '中', score: 87, marks: 2, why: null }, { title: '课', score: 80, marks: 0, why: 'lesson' }], full = (over) => ({ ...data(), version: '', days: [], auto: { score: null, marks: 0, set_by: null, pending: pend, unseen: 0, ...over } });
+      const s = { d: full() }, { page, writes } = await open(s), t = () => page.locator('#strAutoForm').innerText(); assert.ok((await page.locator('.str-auto').innerText()).includes('未开启')); await page.click('#strAuto'); assert.ok(await page.isDisabled('#strScore')); assert.ok(!(await t()).includes('会直接通过'));
+      await page.check('#strAutoOn', { force: true }); assert.ok((await t()).includes('有 1 篇会直接通过')); assert.ok((await t()).includes('另有 1 篇始终要你复核')); await page.selectOption('#strMarks', '2'); assert.ok((await t()).includes('有 2 篇会直接通过')); await page.selectOption('#strScore', '95'); assert.ok((await t()).includes('没有一篇达到')); await page.selectOption('#strScore', '85'); await clean(page);
+      // 填写期间别人改过：提示并禁止保存，载入后才能继续
+      s.d = { ...full({ score: 90, set_by: 'z' }), version: '99' }; await page.click('#strList [data-pin="5"]'); await page.waitForFunction(() => window.said.length === 1 && !document.querySelector('[aria-busy]')); assert.ok(await page.isDisabled('#strAutoForm [type=submit]')); assert.equal(await page.inputValue('#strScore'), '85'); await page.click('[data-auto-reload]'); assert.equal(await page.inputValue('#strScore'), '90');
+      await page.selectOption('#strMarks', '1'); await page.click('#strAutoForm [type=submit]'); await page.waitForFunction(() => window.said.length === 2 && !document.querySelector('[aria-busy]')); assert.deepEqual(writes().at(-1), ['PUT', '/learning-steer/auto', { score: 90, marks: 1, version: '99' }]); assert.equal(await page.locator('#strAutoForm').count(), 0);
+      s.write = () => ({ http: 502, detail: 'x' }); await page.click('#strAuto'); await page.uncheck('#strAutoOn', { force: true }); await page.click('#strAutoForm [type=submit]'); await page.waitForFunction(() => window.said.length === 3 && !document.querySelector('[aria-busy]')); assert.deepEqual([writes().at(-1)[2].score, await page.isChecked('#strAutoOn')], [null, false], '保存失败时填的内容还在');
+      s.d = full({ score: 90, unseen: 3 }); await page.click('#strAuto'); await page.evaluate(() => { window.went = []; window.OmniQAContentReviewTab = { focus: (...a) => went.push(a) }; window.OmniQALearningHub = { show: (v) => went.push(v) }; }); await page.click('#strList [data-pin="5"]'); await page.waitForSelector('[data-unseen]'); await page.waitForFunction(() => !document.querySelector('[aria-busy]')); await page.click('[data-unseen]'); assert.deepEqual(await page.evaluate(() => went), [[0, 'auto'], 'review']);
+    },
     async '排期、推荐、板块状况'() {
       const { page } = await open({ d: data() }), t = await page.locator('#learningSteerRoot').innerText();
       for (const x of ['工作日 09:00', '每天 1 篇', '甲', '待复核', '系统自动选', '难度不限，方向不限', '接下来适合', '1 篇等你复核', '还有 1 篇在排队', '推荐']) assert.ok(t.includes(x), x);

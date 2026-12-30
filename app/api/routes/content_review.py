@@ -55,7 +55,7 @@ class RevisionPayload(BaseModel):
 
 @router.get("/items")
 def list_items(
-    status: Literal["pending", "done", "all"] = Query(default="pending"),
+    status: Literal["pending", "auto", "done", "all"] = Query(default="pending"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):

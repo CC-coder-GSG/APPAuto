@@ -75,6 +75,13 @@ const card = (id, day, over = {}) => ({ id, day, topic_id: 1, topic: '设计' + 
       assert.equal(calls.filter((c) => c.startsWith('POST')).length, 1);
       await clean(page);
     },
+    async '署名按实际情况写：人工复核、自动通过、中文转载、自编课程'() {
+      const body = (over) => ({ ...card(9, '2026-12-30'), reason: '好', url: 'https://e.com/a', source_title: 'T', author: '张三', source: 'S', license: 'CC BY 4.0', license_url: 'https://e.com/l', term_notes: [], sections: [{ zh: '正文', en: over.original ? '正文' : 'text' }], ...over });
+      for (const [name, over, yes, no] of [['人工复核', {}, '经人工复核', '没有人工'], ['自动通过', { reviewed: false }, '还没有人工复核', '经人工复核'], ['中文转载', { original: true, reposted: true, reviewed: true }, '本文为中文原文，未作改动', '机器翻译'], ['自编课程', { original: true, reviewed: true }, '团队整理的课程', '机器翻译']]) {
+        const { page } = await open({ 'GET /daily-articles/today': () => ({ configured: true, today: '2026-12-30', unread: 1, items: [card(9, '2026-12-30')] }), 'GET /daily-articles': () => ({ configured: true, today: '2026-12-30', state: 'published', topics: [], items: [card(9, '2026-12-30')], more: false }), 'GET /daily-articles/9': () => body(over) });
+        await page.evaluate(() => window.OmniQADailyArticles.check(true)); await page.click('[data-dly-go]'); await page.waitForSelector('.dly-credit'); const t = await page.textContent('.dly-credit'); assert.ok(t.includes(yes) && !t.includes(no), name + t); if (over.reposted) assert.ok(t.includes('张三') && t.includes('CC BY 4.0')); assert.equal(await page.locator('[data-dly-mode]').count(), over.original ? 0 : 2);
+      }
+    },
     async '往期按主题筛选、翻页；返回后忽略迟到的结果'() {
       let slow = 0;
       const { page, calls } = await open({ 'GET /daily-articles': async (url) => {

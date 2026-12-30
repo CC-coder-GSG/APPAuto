@@ -191,6 +191,13 @@ const item = (over = {}) => ({
       await clean(page);
       const u = await open('user', {}, { hash: '#/health' }); await u.page.waitForURL(/#\/home$/); assert.ok(!u.calls.some((c) => c.key.includes('/health')));
     },
+    async '每日文章：署名按实际情况写'() {
+      const card = (id, day) => ({ id, day, topic_id: 1, topic: '测试设计', title: `文章${id}`, minutes: 6, difficulty: 2, read: false });
+      const body = (over) => ({ ...card(9, '2026-12-30'), reason: '好', url: 'https://e.com/a', source_title: 'T', author: '张三', source: 'S', license: 'CC BY 4.0', license_url: 'https://e.com/l', term_notes: [], sections: [{ zh: '正文', en: over.original ? '正文' : 'text' }], ...over });
+      for (const [name, over, yes, no] of [['人工复核', {}, '经人工复核', '没有人工'], ['自动通过', { reviewed: false }, '还没有人工复核', '经人工复核'], ['中文转载', { original: true, reposted: true, reviewed: true }, '本文为中文原文，未作改动', '机器翻译'], ['自编课程', { original: true, reviewed: true }, '团队整理的课程', '机器翻译']]) {
+        const { page } = await open('user', { 'GET /daily-articles/9': () => body(over) }, { hash: '#/daily/9' }); await page.waitForSelector('.credit'); const t = await page.textContent('.credit'); assert.ok(t.includes(yes) && !t.includes(no), name + t); if (over.reposted) assert.ok(t.includes('张三') && t.includes('CC BY 4.0'));
+      }
+    },
     async '每日文章：首页提示、按主题翻页、读到末尾才算已读'() {
       const card = (id, day, over = {}) => ({ id, day, topic_id: 1, topic: '测试设计' + EVIL, title: `文章${id}` + EVIL, source: 'S', minutes: 6, difficulty: 2, read: false, ...over });
       let read = false, fail = true;

@@ -19,6 +19,8 @@ WRITES = [
     ("put", "/learning-steer/queue", {"ids": [2, 1], "base": [1, 2]}, "steer_order"),
     ("delete", "/learning-steer/queue/3", None, "steer_drop"),
     ("put", "/learning-steer/articles/5/level", {"level": 1}, "steer_level"),
+    ("put", "/learning-steer/pace", {"per_day": 3, "base": 1}, "steer_pace"),
+    ("put", "/learning-steer/auto", {"score": None, "marks": 0, "version": ""}, "steer_auto"),
 ]
 
 
@@ -62,9 +64,10 @@ def test_admin_only(steer):
 
 
 def test_overview(steer, monkeypatch):
-    steer.state["reply"] = {"status": "ok", "enabled": False, "topics": [{"id": 1, "steered_by": "omniqa:7:boss"}], "queue": [{"id": 1, "picked_by": "omniqa:7:boss"}, {"id": 2, "picked_by": None}]}
+    steer.state["reply"] = {"status": "ok", "enabled": False, "topics": [{"id": 1, "steered_by": "omniqa:7:boss"}], "queue": [{"id": 1, "picked_by": "omniqa:7:boss"}, {"id": 2, "picked_by": None}], "auto": {"score": 85, "set_by": "omniqa:7:boss"}}
     d = steer.send("get", "/learning-steer").json()
     assert (d["supported"], d["topics"][0]["steered_by"], [x["picked_by"] for x in d["queue"]]) == (True, "boss", ["boss", None])
+    assert d["auto"] == {"score": 85, "set_by": "boss"}
     steer.state["reply"] = {"status": "bad_request"}  # 尚未升级的 QA Learn
     assert steer.send("get", "/learning-steer").json() == {"configured": True, "supported": False}
     monkeypatch.setattr(settings, "qa_learn_review_url", "")
@@ -113,6 +116,7 @@ def test_candidates_and_bad_input(steer):
     for method, url, body in (
         ("get", "/learning-steer/candidates?level=6", None), ("put", "/learning-steer/topics/1", {**TOPIC, "level_min": 3}), ("put", "/learning-steer/topics/1", {"active": True}),
         ("post", "/learning-steer/queue", {"article_id": 0}), ("put", "/learning-steer/queue", {"ids": [1]}), ("put", "/learning-steer/topics/1", {**TOPIC, "version": "x"}), ("put", "/learning-steer/articles/5/level", {"level": 0}),
+        ("put", "/learning-steer/pace", {"per_day": 6, "base": 1}), ("put", "/learning-steer/pace", {"per_day": 2}), ("put", "/learning-steer/auto", {"score": 59, "marks": 0, "version": ""}), ("put", "/learning-steer/auto", {"marks": 0, "version": ""}), ("put", "/learning-steer/auto", {"score": 80, "marks": 21, "version": ""}),
     ):
         assert steer.send(method, url, body).status_code == 422, (method, url)
     assert len(steer.calls) == n

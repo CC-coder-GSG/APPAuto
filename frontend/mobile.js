@@ -268,11 +268,11 @@
     };
     const paint = () => {
       ctx.draw(`${navbar("", "/daily")}<article class="art"><span class="tag hot">${esc(x.topic)}</span><h1>${esc(x.title)}</h1><p class="by">${esc(dailyMeta(x))}</p>
-        ${x.reason ? `<details class="why-read"><summary>${x.original ? "这一课讲什么" : "为什么推荐这篇<small>AI 生成</small>"}</summary><p>${esc(x.reason)}</p></details>` : ""}</article>
+        ${x.reason ? `<details class="why-read"><summary>${x.original && !x.reposted ? "这一课讲什么" : "为什么推荐这篇<small>AI 生成</small>"}</summary><p>${esc(x.reason)}</p></details>` : ""}</article>
         ${x.original ? "" : segs("readMode", [["zh", "译文"], ["pair", "对照原文"]])}
         <div class="body-card read">${x.sections.filter((s, i) => !(x.original && !i && s.zh.trim() === `# ${x.title}`)).map((s) => { const same = String(s.en).trim() === String(s.zh).trim(); return `<div class="md">${MdLite.render(s.zh)}</div>${!x.original && S.readMode === "pair" && !same ? `<div class="src"><div class="md" lang="en">${MdLite.render(s.en)}</div></div>` : ""}`; }).join("")}</div>
         ${x.term_notes?.length ? `<div class="sec"><h2>术语注释</h2><span>编辑加注，非原文</span></div><div class="list">${x.term_notes.map((t) => `<div class="row term"><span class="m"><span class="h">${esc(t.zh)}<small lang="en">${esc(t.en)}</small></span>${t.note ? `<span class="s">${esc(t.note)}</span>` : ""}</span></div>`).join("")}</div>` : ""}
-        <p class="credit">${x.original ? "团队整理的课程，参考资料和许可见文中说明。" : `原文 ${link(x.url, `<span lang="en">${esc(x.source_title)}</span>`)}${x.author ? `，作者 ${esc(x.author)}` : ""}，来自 ${esc(x.source)}。<br>本文为机器翻译并经人工复核，有改动。${x.license ? `许可：${link(x.license_url, esc(x.license))}。` : ""}`}</p>
+        <p class="credit">${x.original && !x.reposted ? "团队整理的课程，参考资料和许可见文中说明。" : `原文 ${link(x.url, `<span${x.reposted ? "" : ' lang="en"'}>${esc(x.source_title)}</span>`)}${x.author ? `，作者 ${esc(x.author)}` : ""}，来自 ${esc(x.source)}。<br>${x.reposted ? "本文为中文原文，未作改动。" : x.reviewed === false ? "本文为机器翻译，已通过自动检查，还没有人工复核，有疑问请对照原文。" : "本文为机器翻译并经人工复核，有改动。"}${x.license ? `许可：${link(x.license_url, esc(x.license))}。` : ""}`}</p>
         <p class="hint" id="readState" role="status">${x.read ? "已读完" : ""}</p>`);
       watch?.disconnect();
       watch = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { watch.disconnect(); markRead(); } });

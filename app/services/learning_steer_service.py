@@ -1,6 +1,6 @@
-"""学习安排：管理员按板块定推送方向、指定文章、调整顺序。
+"""学习安排：管理员定每天篇数、自动通过门槛、各板块推送方向，指定文章、调整顺序。
 
-规则和数据都在 QA Learn，这里只转发并记操作日志。指定文章不会绕过翻译和人工复核。
+规则和数据都在 QA Learn，这里只转发并记操作日志。指定文章不会绕过翻译和复核。
 """
 from __future__ import annotations
 
@@ -56,6 +56,8 @@ class LearningSteerService:
             x["picked_by"] = _reviewer_name(x["picked_by"]) if x.get("picked_by") else None
         for x in out.get("topics") or []:
             x["steered_by"] = _reviewer_name(x["steered_by"]) if x.get("steered_by") else None
+        if (out.get("auto") or {}).get("set_by"):
+            out["auto"] = {**out["auto"], "set_by": _reviewer_name(out["auto"]["set_by"])}
         return {"configured": True, "supported": True, **out}
 
     def candidates(self, **filters: Any) -> dict:

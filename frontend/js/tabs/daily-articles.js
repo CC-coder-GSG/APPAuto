@@ -81,11 +81,11 @@ async function openArticle(id) {
 function drawArticle() {
   const x = st.item, pair = !x.original && st.mode === 'pair';
   show(`<article class="dly-art"><div>${tag(x.topic, 'hot')}</div><h2>${esc(x.title)}</h2><p class="muted">${esc(meta(x))}</p>
-    ${x.reason ? `<p class="dly-reason"><b>${x.original ? '这一课讲什么' : '为什么推荐'}</b>${esc(x.reason)}${x.original ? '' : '<small>AI 生成</small>'}</p>` : ''}
+    ${x.reason ? `<p class="dly-reason"><b>${x.original && !x.reposted ? '这一课讲什么' : '为什么推荐'}</b>${esc(x.reason)}${x.original && !x.reposted ? '' : '<small>AI 生成</small>'}</p>` : ''}
     ${x.original ? '' : `<div class="dly-topics" role="group" aria-label="显示方式">${[['zh', '译文'], ['pair', '对照原文']].map(([k, t]) => `<button type="button" data-dly-mode="${k}" aria-pressed="${st.mode === k}">${t}</button>`).join('')}</div>`}
     <div class="dly-body ${pair ? 'pair' : ''}">${x.sections.filter((s, i) => !(x.original && !i && s.zh.trim() === `# ${x.title}`)).map((s) => { const same = String(s.en).trim() === String(s.zh).trim(); return `<div class="dly-sec ${same ? 'same' : ''}"><div class="md">${render(s.zh)}</div>${pair && !same ? `<div class="md en" lang="en">${render(s.en)}</div>` : ''}</div>`; }).join('')}</div>
     ${x.term_notes?.length ? `<section class="dly-notes"><h4>术语注释<small>编辑加注，非原文</small></h4><dl>${x.term_notes.map((t) => `<div><dt>${esc(t.zh)}<span lang="en">${esc(t.en)}</span></dt><dd>${esc(t.note)}</dd></div>`).join('')}</dl></section>` : ''}
-    <p class="dly-credit">${x.original ? '团队整理的课程，参考资料和许可见文中说明。' : `原文 ${link(x.url, `<span lang="en">${esc(x.source_title)}</span>`)}${x.author ? `，作者 ${esc(x.author)}` : ''}，来自 ${esc(x.source)}。本文为机器翻译并经人工复核，有改动。${x.license ? `许可：${link(x.license_url, esc(x.license))}。` : ''}`}</p>
+    <p class="dly-credit">${x.original && !x.reposted ? '团队整理的课程，参考资料和许可见文中说明。' : `原文 ${link(x.url, `<span${x.reposted ? "" : ' lang="en"'}>${esc(x.source_title)}</span>`)}${x.author ? `，作者 ${esc(x.author)}` : ''}，来自 ${esc(x.source)}。${x.reposted ? '本文为中文原文，未作改动。' : x.reviewed === false ? '本文为机器翻译，已通过自动检查，还没有人工复核，有疑问请对照原文。' : '本文为机器翻译并经人工复核，有改动。'}${x.license ? `许可：${link(x.license_url, esc(x.license))}。` : ''}`}</p>
     <p class="muted" id="dlyRead" role="status">${x.read ? '已读完' : ''}</p></article>`);
   st.watch?.disconnect();
   st.watch = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { st.watch.disconnect(); markRead(x); } });

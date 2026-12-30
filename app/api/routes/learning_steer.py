@@ -48,6 +48,17 @@ class LevelPayload(BaseModel):
     level: int = Field(ge=1, le=5)
 
 
+class PacePayload(BaseModel):
+    per_day: int = Field(ge=1, le=5)
+    base: int = Field(ge=1, le=5)  # 页面上看到的原设定，别人先改过则拒绝
+
+
+class AutoPayload(BaseModel):
+    score: Optional[int] = Field(ge=60, le=100)  # 空表示关闭自动通过
+    marks: int = Field(ge=0, le=20)
+    version: str = Field(max_length=20, pattern=r"^\d*$")
+
+
 @router.get("")
 def overview(_: User = Depends(admin), db: Session = Depends(get_db)):
     if not is_configured():
@@ -77,6 +88,16 @@ def article(article_id: int = Path(ge=1, le=MAX_ID), _: User = Depends(admin), d
 @router.put("/topics/{topic_id}")
 def set_topic(payload: TopicPayload, topic_id: int = Path(ge=1, le=99), user: User = Depends(admin), db: Session = Depends(get_db)):
     return LearningSteerService(db).write("set", user, topic_id, topic=topic_id, **payload.model_dump())
+
+
+@router.put("/pace")
+def set_pace(payload: PacePayload, user: User = Depends(admin), db: Session = Depends(get_db)):
+    return LearningSteerService(db).write("pace", user, "pace", per_day=payload.per_day, base=payload.base)
+
+
+@router.put("/auto")
+def set_auto(payload: AutoPayload, user: User = Depends(admin), db: Session = Depends(get_db)):
+    return LearningSteerService(db).write("auto", user, "auto", score=payload.score, marks=payload.marks, version=payload.version)
 
 
 @router.post("/queue")

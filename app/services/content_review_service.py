@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.models import User
 from app.services import qa_learn_client
 from app.services.audit_service import audit
+from app.services.daily_article_service import clear_cache
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +97,7 @@ class ContentReviewService:
         return {
             "configured": True,
             "pending_count": body.get("pending_count") or 0,
+            "auto_count": body.get("auto_count"),  # 还没有升级的 QA Learn 没有这一项
             "items": [_present(x) for x in body.get("items") or []],
         }
 
@@ -122,6 +124,7 @@ class ContentReviewService:
         )
         status = body["status"]
         if status == "saved":
+            clear_cache()  # 撤下或换成新版本后，读者马上看到
             audit(
                 self.db,
                 action=f"content_review.{decision}",
