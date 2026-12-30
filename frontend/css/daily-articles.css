@@ -40,6 +40,10 @@
 .dly-credit { margin: 20px 0 6px; font-size: 13.5px; line-height: 1.75; color: var(--w-ink-soft); overflow-wrap: anywhere; }
 .dly-notice { position: fixed; right: 22px; bottom: 22px; z-index: 900; width: min(340px, calc(100vw - 32px)); padding: 16px 18px; border: 1px solid var(--w-hairline-strong); border-radius: 14px; background: var(--w-raised, #fff); box-shadow: 0 12px 36px rgba(28,25,23,.16); }
 .dly-notice small { color: var(--w-ink-soft); } .dly-notice strong { display: block; margin: 4px 0 14px; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; } .dly-notice div { display: flex; justify-content: flex-end; gap: 8px; }
+.dly-notice.ops { top: 22px; bottom: auto; border-color: #b3261e; } .dly-notice.ops small { color: #b3261e; }
+.dly-alerts { margin-bottom: 16px; padding: 14px 16px 4px; border: 1px solid #b3261e; border-radius: 12px; background: var(--w-raised); font-size: 14px; } .dly-alerts h4 { margin: 0 0 6px; font-size: 15px; }
+.dly-alerts ul { margin: 0; padding: 0; list-style: none; } .dly-alerts li { display: flex; align-items: baseline; gap: 8px; padding: 10px 0; border-top: 1px solid var(--w-hairline); } .dly-alerts li > .dly-tag { flex: none; }
+.dly-alerts li > div { min-width: 0; overflow-wrap: anywhere; line-height: 1.6; } .dly-alerts :is(div > span, small) { display: block; color: var(--w-ink-soft); }
 .dly-plan { margin-bottom: 16px; padding: 0 16px; border: 1px solid var(--w-hairline); border-radius: 12px; background: var(--w-raised); font-size: 14px; } .dly-plan.warn { border-color: var(--w-accent); background: var(--w-accent-soft); }
 .dly-plan summary { padding: 12px 0; cursor: pointer; } .dly-plan summary b { margin-right: 12px; }
 .dly-plan ol { margin: 0 0 12px; padding: 0; list-style: none; } .dly-plan li { display: flex; align-items: baseline; gap: 6px; padding: 7px 0; border-top: 1px solid var(--w-hairline); } .dly-plan li > span:not(.dly-tag) { flex: 1; min-width: 0; overflow-wrap: anywhere; } .dly-plan small { color: var(--w-ink-soft); }

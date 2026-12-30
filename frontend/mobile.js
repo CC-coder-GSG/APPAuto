@@ -82,7 +82,7 @@
   /* ── 路由 ───────────────────────────────────────────── */
   const routes = [
     [/^\/home$/, home, "home"], [/^\/learn$/, learn, "learn"], [/^\/exam$/, exam, "exam"], [/^\/review$/, review, "review"], [/^\/me$/, me, "me"],
-    [/^\/daily$/, daily], [/^\/daily\/(\d+)$/, dailyItem],
+    [/^\/health$/, health], [/^\/daily$/, daily], [/^\/daily\/(\d+)$/, dailyItem],
     [/^\/learn\/(\d+)$/, article], [/^\/file\/(\d+)$/, file], [/^\/quiz\/(\d+)$/, take], [/^\/result\/(\d+)$/, result], [/^\/stats\/(\d+)$/, stats],
     [/^\/review\/(\d+)$/, reviewItem], [/^\/review\/(\d+)\/(allow|reject)$/, decide], [/^\/review\/(\d+)\/(edit|note)\/(\d+)$/, editPart],
   ];
@@ -97,7 +97,7 @@
     cleanup?.(); cleanup = null;
     if (!S.token || !S.user) return login();
     const p = path(), hit = routes.map(([re, fn, tab]) => { const m = re.exec(p); return m && { fn, tab, args: m.slice(1) }; }).find(Boolean);
-    if (!hit || (p.startsWith("/review") && !isAdmin())) return go("/home", true);
+    if (!hit || (/^\/(review|health)/.test(p) && !isAdmin())) return go("/home", true);
     current = p;
     const id = ++seq;
     app.className = hit.tab ? "" : "no-tabs";
@@ -107,7 +107,7 @@
     Promise.resolve(hit.fn({ live, args: hit.args, draw: (html) => { if (!live()) return false; const y = scrollY; app.innerHTML = html; const first = app.dataset.k !== p; if (!html.includes('class="skel"')) app.dataset.k = p; scrollTo(0, first ? scrolls[p] || 0 : y); return true; } }))
       .catch((e) => { if (live() && !e.auth) app.innerHTML = `${hit.tab ? "" : navbar("", parentOf(p))}<div class="empty" style="margin-top:24px"><strong>没有加载成功</strong><p>${esc(e.message)}</p><button class="btn quiet" data-act="reload">重新加载</button></div>`; });
   }
-  const parentOf = (p) => (/^\/daily\/\d/.test(p) ? "/daily" : p.startsWith("/daily") || p.startsWith("/learn") || p.startsWith("/file") ? "/learn" : p.startsWith("/review") ? "/review" : "/exam");
+  const parentOf = (p) => (/^\/daily\/\d/.test(p) ? "/daily" : p.startsWith("/daily") || p.startsWith("/learn") || p.startsWith("/file") ? "/learn" : p.startsWith("/review") ? "/review" : p === "/health" ? "/home" : "/exam");
   addEventListener("scroll", () => { if (current && app.dataset.k === current) scrolls[current] = scrollY; $(".nav")?.classList.toggle("line", scrollY > 4); }, { passive: true });
   addEventListener("hashchange", () => { app.dataset.k = ""; route(); });
   addEventListener("popstate", (e) => {
@@ -174,7 +174,7 @@
     };
   }
   function signOut(msg) {
-    S.token = S.user = S.quizzes = S.contents = S.review = S.daily = null;
+    S.token = S.user = S.quizzes = S.contents = S.review = S.daily = S.health = null;
     try { localStorage.removeItem("mobile_token"); } catch { /* 无存储 */ }
     cleanup?.(); cleanup = null; closeSheet?.();
     login(msg);
@@ -191,20 +191,30 @@
   }
 
   /* ── 首页 ───────────────────────────────────────────── */
+  /** 运行异常单独加载：QA Learn 连不上时要等几秒，不能拖住首页。 */
+  async function loadHealth() { try { S.health = await getJson("/daily-articles/health"); } catch (e) { if (e.auth) throw e; } return S.health; }
+  function health(ctx) {
+    const view = (d) => navbar("运行异常", "/home") + (!d ? skeleton : d.alerts.length ? `<div class="list">${d.alerts.map((x) => `<div class="row"><span class="lead ${x.level === "error" ? "bad" : ""}">${ic("flag")}</span><span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc(x.detail)}</span>${x.since ? `<span class="s">从 ${esc(new Date(x.since).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" }))} 开始</span>` : ""}</span></div>`).join("")}</div>` : empty("一切正常", "采集、评估、翻译和备份都在运行"));
+    ctx.draw(view(S.health));
+    return loadHealth().then((d) => { if (!d) throw new Error("暂时查不到运行情况，请稍后重试"); ctx.draw(view(d)); });
+  }
   function home(ctx) {
-    return fresh(ctx, () => {
-      const d = new Date(), todo = todoQuizzes(), results = newResults(), n = S.review?.pending_count || 0;
+    const view = () => {
+      const d = new Date(), todo = todoQuizzes(), results = newResults(), n = S.review?.pending_count || 0, bad = isAdmin() ? S.health?.alerts || [] : [], urgent = bad.some((x) => x.level === "error");
       const rows = [
+        ...(bad.length ? [`<a class="row" href="#/health"><span class="lead ${urgent ? "bad" : ""}">${ic("flag")}</span><span class="m"><span class="h">${esc(bad[0].title)}</span><span class="s">${bad.length > 1 ? `共 ${bad.length} 项运行异常` : "运行异常"}</span></span><span class="go ${urgent ? "" : "quiet"}">查看</span></a>`] : []),
         ...todo.map((q) => `<a class="row" href="#/quiz/${q.id}"><span class="lead">${ic("exam")}</span><span class="m"><span class="h">${esc(q.title)}</span><span class="s">${q.question_count} 题，满分 ${num(q.total_points)}${draftOf(q.id) ? "，已答一部分" : ""}</span></span><span class="go">${draftOf(q.id) ? "继续" : "答题"}</span></a>`),
         ...(n ? [`<a class="row" href="#/review"><span class="lead">${ic("review")}</span><span class="m"><span class="h">${n} 篇译文等你复核</span><span class="s">通过后才能发布给团队</span></span><span class="go">去复核</span></a>`] : []),
         ...results.map((q) => `<a class="row" href="#/result/${q.id}"><span class="lead ok">${ic("check")}</span><span class="m"><span class="h">${esc(q.title)}</span><span class="s">成绩已发布</span></span><span class="go quiet">看成绩</span></a>`),
       ];
-      const total = todo.length + (n ? 1 : 0) + results.length;
+      const total = todo.length + (n ? 1 : 0) + results.length + (urgent ? 1 : 0);
       return `<header class="top"><div class="eyebrow">${d.getMonth() + 1}月${d.getDate()}日 星期${"日一二三四五六"[d.getDay()]}</div><h1>${esc(S.user.display_name || S.user.username)}，${total ? `有 ${total} 件事待办` : "今天没有待办"}</h1></header>
         ${rows.length ? `<div class="list">${rows.join("")}</div>` : ""}${dailyToday()}
         <div class="sec"><h2>最近更新</h2>${S.contents.length > 5 ? '<a href="#/learn">全部内容</a>' : ""}</div>
         ${S.contents.length ? `<div class="list">${S.contents.slice(0, 5).map(contentRow).join("")}</div>` : empty("还没有学习内容", "有人在网页端发布课程或资料后，会显示在这里")}`;
-    });
+    };
+    if (isAdmin()) loadHealth().then(() => { if (ctx.live() && S.quizzes) ctx.draw(view()); }).catch(() => {});
+    return fresh(ctx, view);
   }
 
   /* ── 每日文章 ───────────────────────────────────────── */

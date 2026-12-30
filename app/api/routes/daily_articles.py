@@ -47,6 +47,14 @@ def plan(current_user: User = Depends(get_current_user), db: Session = Depends(g
     return DailyArticleService(db).plan()
 
 
+@router.get("/health")
+def health(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    ensure_admin(current_user)
+    if not is_configured():
+        return {"configured": False, "checked_at": None, "alerts": []}
+    return DailyArticleService(db).health()
+
+
 @router.get("/{issue_id}")
 def get_article(issue_id: int = Path(ge=1, le=MAX_ID), user: User = Depends(reader), db: Session = Depends(get_db)):
     return DailyArticleService(db).get_article(user, issue_id)

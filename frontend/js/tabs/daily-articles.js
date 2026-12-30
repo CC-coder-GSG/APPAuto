@@ -121,10 +121,33 @@ function notify(d) {
   });
   document.body.append(el);
 }
+// ── 管理员：运行异常。同一件严重异常只弹一次，恢复后再出现会重新弹 ──────────
+const isAdmin = () => window.currentUser?.role === 'admin';
+const alertKey = () => `dly-alerts:${window.currentUser?.id}`;
+const known = () => { try { const v = JSON.parse(localStorage.getItem(alertKey())); return Array.isArray(v) ? v : []; } catch { return st.known || []; } };
+const setKnown = (v) => { st.known = v; try { localStorage.setItem(alertKey(), JSON.stringify(v)); } catch { /* 无存储时只在本页内记住 */ } };
+async function checkHealth() {
+  if (!isAdmin()) return;
+  let d;
+  try { d = await json('/daily-articles/health'); } catch { return; }
+  const bad = d.alerts.filter((x) => x.level === 'error'), old = known(), fresh = bad.filter((x) => !old.includes(x.code));
+  setKnown(bad.map((x) => x.code));
+  if (!bad.length) $('opsNotice')?.remove();
+  if (!fresh.length || ($('tab-content-review') && !$('tab-content-review').classList.contains('hidden'))) return;
+  $('opsNotice')?.remove();
+  const el = Object.assign(document.createElement('div'), { id: 'opsNotice', className: 'dly-notice ops' });
+  el.setAttribute('role', 'alert');
+  el.innerHTML = `<small>QA Learn 运行异常</small><strong>${esc(fresh[0].title)}${fresh.length > 1 ? `，另有 ${fresh.length - 1} 项` : ''}</strong><div><button type="button" class="secondary" data-ops-close>知道了</button><button type="button" data-ops-go>查看</button></div>`;
+  el.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; el.remove(); if ('opsGo' in b.dataset) window.showTab?.('content-review'); });
+  document.body.append(el);
+}
+const alertsHtml = (d) => (d?.alerts?.length ? `<section class="dly-alerts" aria-label="运行异常"><h4>运行异常</h4><ul>${d.alerts.map((x) => `<li>${tag(...(x.level === 'error' ? ['需要处理', 'bad'] : ['留意', 'hot']))}<div><b>${esc(x.title)}</b><span>${esc(x.detail)}</span>${x.since ? `<small>从 ${esc(time(x.since))} 开始</small>` : ''}</div></li>`).join('')}</ul></section>` : '');
+
 /** 失败时不打扰用户，下次再查。 */
 export async function check(force) {
   if (!canRead() || (!force && Date.now() - st.checked < CHECK_MS)) return;
   st.checked = Date.now();
+  checkHealth();
   let d;
   try { d = await json('/daily-articles/today'); } catch { return; }
   const badge = $('tabLearningBadge');
@@ -141,13 +164,15 @@ export function start() {
 // ── 管理员：备稿与来源情况 ─────────────────────────────
 const time = (v) => { const d = new Date(v); return Number.isNaN(d.getTime()) || !v ? '还没有同步过' : d.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }); };
 export async function plan(el) {
-  let d;
-  try { d = await json('/daily-articles/plan'); } catch { el.innerHTML = ''; return; } // 旧版 QA Learn 没有此接口，不影响复核
-  if (!d.configured) { el.innerHTML = ''; return; }
+  // 两块互不影响：备稿情况取不到时，异常照样显示
+  const [d, h] = await Promise.all(['plan', 'health'].map((x) => json(`/daily-articles/${x}`).catch(() => null)));
+  el.innerHTML = alertsHtml(h) + (d?.configured ? planHtml(d) : '');
+}
+function planHtml(d) {
   const n = (k) => d.items.filter((x) => x.stage === k).length, ready = n('ready'), warn = d.enabled && ready < d.per_day;
   const parts = Object.entries(STAGE).filter(([k]) => n(k)).map(([k, [t]]) => `${n(k)} 篇${t}`);
   const ev = d.evaluation || {}, broken = d.sources.filter((s) => s.error || s.gap_at);
-  el.innerHTML = `<details class="dly-plan ${warn ? 'warn' : ''}"><summary><b>每日文章</b><span>${d.enabled ? (parts.join('，') || '没有备稿') : '还没有开启每日发布'}${warn ? '。可发布的不够下一次发布，请先复核' : ''}${ev.paused ? '。AI 评估已暂停，需要处理' : ''}${broken.length ? `。${broken.length} 个来源同步异常` : ''}</span></summary>
+  return `<details class="dly-plan ${warn ? 'warn' : ''}"><summary><b>每日文章</b><span>${d.enabled ? (parts.join('，') || '没有备稿') : '还没有开启每日发布'}${warn ? '。可发布的不够下一次发布，请先复核' : ''}${ev.paused ? '。AI 评估已暂停，需要处理' : ''}${broken.length ? `。${broken.length} 个来源同步异常` : ''}</span></summary>
     ${d.items.length ? `<ol>${d.items.map((x) => `<li>${tag(...(STAGE[x.stage] || [x.stage]))}<span>${esc(x.title)}</span><small>${esc(x.topic)} · ${esc(x.source)}</small></li>`).join('')}</ol>` : ''}
     <table><thead><tr><th>来源</th><th>全部文章</th><th>还没拉取</th><th>最近同步</th></tr></thead><tbody>${d.sources.map((s) => `<tr><td>${esc(s.name)}</td><td>${s.total ?? '—'}</td><td>${s.remaining ?? '—'}</td><td>${s.error ? `失败：${esc(s.error)}` : esc(time(s.synced_at))}${s.gap_at ? '，中间可能有遗漏' : ''}</td></tr>`).join('')}</tbody></table>
     <p class="muted">今天 AI 评估 ${ev.used ?? 0} / ${ev.daily_calls ?? 0} 次${ev.enabled ? '' : '（未开启）'}</p></details>`;

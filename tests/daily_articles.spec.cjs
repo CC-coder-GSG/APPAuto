@@ -110,6 +110,24 @@ const card = (id, day, over = {}) => ({ id, day, topic_id: 1, topic: '设计' + 
       assert.match(text, /1 篇待复核/); assert.match(text, /请先复核/); assert.match(text, /评估已暂停/); assert.match(text, /1 个来源同步异常/);
       await clean(page);
     },
+    async '运行异常：只提示管理员，同一件只弹一次，恢复后再出现会重弹'() {
+      const bad = { code: 'silent_backup', level: 'error', title: '没有备份' + EVIL, detail: '去看日志' + EVIL, since: '2026-12-30T01:00:00Z' }, warn = { ...bad, code: 'sync_failed', level: 'warn' };
+      let alerts = [bad, warn], hits = 0;
+      const { page, calls } = await open({ 'GET /daily-articles/today': { configured: true, today: '2026-12-30', unread: 0, items: [] }, 'GET /daily-articles/health': () => (hits++, { configured: true, alerts }) });
+      const check = async () => { const n = hits; await page.evaluate(() => window.OmniQADailyArticles.check(true)); for (let i = 0; i < 40 && hits === n; i++) await page.waitForTimeout(25); await page.waitForTimeout(80); };
+      await page.evaluate(() => window.OmniQADailyArticles.check(true)); await page.waitForTimeout(150);
+      assert.ok(!calls.some((c) => c.includes('health')), '普通组员不查');
+      await page.evaluate(() => { window.currentUser.role = 'admin'; });
+      await check(); await page.waitForSelector('#opsNotice'); assert.match(await page.textContent('#opsNotice'), /没有备份/);
+      await page.click('[data-ops-close]'); await check(); assert.equal(await page.locator('#opsNotice').count(), 0, '不重复弹');
+      alerts = [warn]; await check(); assert.equal(await page.locator('#opsNotice').count(), 0, '一般提醒不弹');
+      alerts = [bad]; await check(); assert.equal(await page.locator('#opsNotice').count(), 1, '再次出现');
+      alerts = []; await check(); assert.equal(await page.locator('#opsNotice').count(), 0, '恢复后自动收起');
+      alerts = [bad, warn]; await page.evaluate(() => window.OmniQADailyArticles.plan(document.getElementById('contentReviewPlan'))); // 备稿接口此时是 404
+      assert.equal(await page.locator('.dly-alerts li').count(), 2); assert.match(await page.textContent('.dly-alerts'), /需要处理/);
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/web-alerts.png` });
+      await clean(page);
+    },
   };
   try {
     const results = await Promise.allSettled(Object.entries(tests).map(async ([name, run]) => { try { await run(); } catch (e) { throw new Error(`${name}\n${e.message}`); } }));

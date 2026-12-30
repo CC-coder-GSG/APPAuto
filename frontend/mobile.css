@@ -54,6 +54,7 @@ a.row:active, button.row:active { background: #faf8f6; }
 .row .lead { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-wash); color: var(--accent); }
 .row .lead .ic { width: 21px; height: 21px; }
 .row .lead.ok { background: var(--ok-wash); color: var(--ok); }
+.row .lead.bad { background: var(--bad-wash); color: var(--bad); }
 .row .lead.mute { background: var(--sunken); color: var(--soft); }
 .row .val { font-size: 15px; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .row .go { flex: none; padding: 7px 14px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 14px; font-weight: 600; }

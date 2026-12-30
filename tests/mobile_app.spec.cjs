@@ -39,7 +39,7 @@ const item = (over = {}) => ({
       calls.push({ key, body: req.postData() });
       const base = { 'GET /auth/me': { id: 3, username: 'u', display_name: '小李' + EVIL, role }, 'GET /learning/quizzes': [], 'GET /learning/contents': [], 'GET /daily-articles': { configured: false, items: [] }, 'GET /content-review/items': { configured: true, pending_count: 1, items: [item()] } };
       let r = api[key] ?? base[key];
-      if (typeof r === 'function') r = r();
+      if (typeof r === 'function') r = await r();
       if (r === undefined) return route.fulfill({ status: 404, json: { detail: 'unexpected ' + key } });
       if (r === 'offline') return route.abort('internetdisconnected');
       return route.fulfill({ status: r.http || 200, json: r.http ? { detail: r.detail } : r });
@@ -178,6 +178,18 @@ const item = (over = {}) => ({
       const { page } = await open('admin', { 'GET /content-review/items': { http: 502, detail: 'x' }, 'GET /learning/quizzes': [quiz()] });
       await page.waitForSelector('.row .go');
       await clean(page);
+    },
+    async '运行异常：管理员首页提示并可查看，不拖慢首页，组员看不到'() {
+      let release; const gate = new Promise((r) => { release = r; });
+      const alerts = [{ code: 'a', level: 'error', title: '翻译程序没有响应' + EVIL, detail: '请看 Mac mini' + EVIL, since: '2026-12-30T01:00:00Z' }, { code: 'b', level: 'warn', title: '来源失败', detail: 'x', since: null }];
+      const { page } = await open('admin', { 'GET /daily-articles/health': () => gate.then(() => ({ configured: true, alerts })), 'GET /learning/quizzes': [quiz()] });
+      await page.waitForSelector('.row .go'); assert.equal(await page.locator('a[href="#/health"]').count(), 0, '首页先出来');
+      release(); await page.waitForSelector('a[href="#/health"]'); assert.match(await page.textContent('a[href="#/health"]'), /共 2 项运行异常/);
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/m-home.png` });
+      await page.click('a[href="#/health"]'); await page.waitForSelector('.row .lead.bad'); assert.equal(await page.locator('.row').count(), 2); assert.match(await page.textContent('#app'), /请看 Mac mini/);
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/m-health.png` });
+      await clean(page);
+      const u = await open('user', {}, { hash: '#/health' }); await u.page.waitForURL(/#\/home$/); assert.ok(!u.calls.some((c) => c.key.includes('/health')));
     },
     async '每日文章：首页提示、按主题翻页、读到末尾才算已读'() {
       const card = (id, day, over = {}) => ({ id, day, topic_id: 1, topic: '测试设计' + EVIL, title: `文章${id}` + EVIL, source: 'S', minutes: 6, difficulty: 2, read: false, ...over });

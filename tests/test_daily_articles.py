@@ -73,7 +73,8 @@ def test_access(daily):
     assert daily.client.get("/daily-articles").status_code == 401
     for method, url in (("get", "/daily-articles"), ("get", "/daily-articles/today"), ("get", "/daily-articles/3"), ("post", "/daily-articles/3/read")):
         assert getattr(daily.client, method)(url, headers=other).status_code == 403
-    assert daily.client.get("/daily-articles/plan", headers=member).status_code == 403
+    for name in ("plan", "health"):
+        assert daily.client.get(f"/daily-articles/{name}", headers=member).status_code == 403
     assert daily.calls == []
 
 
@@ -138,3 +139,18 @@ def test_plan_is_admin_only_and_never_cached(daily):
         plan = daily.client.get("/daily-articles/plan", headers=boss).json()
     assert plan["configured"] is True and plan["items"][0]["stage"] == "ready" and "status" not in plan
     assert [c["op"] for c in daily.calls] == ["plan", "plan"]
+
+
+def test_health_reports_outage_as_an_alert(daily, monkeypatch):
+    boss = daily.login("boss")
+    get = lambda: daily.client.get("/daily-articles/health", headers=boss).json()
+    alert = {"code": "silent_backup", "level": "error", "title": "没有备份", "detail": "x", "since": None}
+    daily.replies["health"] = {"status": "ok", "checked_at": "2026-12-30T09:00:00+08:00", "alerts": [alert]}
+    assert get()["alerts"] == [alert]
+    for broken in (httpx.ConnectError("x"), httpx.Response(500), httpx.Response(200, text="<html>")):
+        daily.replies["health"] = broken  # 每次都重新查，不沿用上次的结果
+        assert [(a["code"], a["level"]) for a in get()["alerts"]] == [("unreachable", "error")]
+    daily.replies["health"] = {"status": "bad_request"}  # 还没有升级的 QA Learn
+    assert get() == {"configured": True, "checked_at": None, "alerts": []}
+    monkeypatch.setattr(settings, "qa_learn_review_url", "")
+    assert get()["configured"] is False

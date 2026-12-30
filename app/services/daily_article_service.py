@@ -120,6 +120,19 @@ class DailyArticleService:
                 self.db.rollback()
         return {"read": True}
 
+    def health(self) -> dict:
+        """运行异常清单。QA Learn 连不上本身就是一条异常，不向外报错。"""
+        try:
+            body = qa_learn_client.call(reader_url(), "health", {}, self._client_factory)
+        except HTTPException as exc:
+            return {"configured": True, "checked_at": None, "alerts": [{
+                "code": "unreachable", "level": "error", "title": "连不上 QA Learn", "since": None,
+                "detail": f"{exc.detail}。如果一直这样，请检查服务器和 n8n 是否正常",
+            }]}
+        # 还没有升级的 QA Learn 不认识这个操作，按没有异常处理
+        alerts = body.get("alerts") if body["status"] == "ok" else []
+        return {"configured": True, "checked_at": body.get("checked_at"), "alerts": alerts or []}
+
     def plan(self) -> dict:
         body = self._fetch("plan", 0)
         return {"configured": True, **{k: v for k, v in body.items() if k != "status"}}
