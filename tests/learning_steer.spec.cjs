@@ -59,10 +59,10 @@ const data = () => ({
     },
     async '指定、排序、移出：重复点击只发一次，失败时说明原因'() {
       const s = { d: data(), delay: 150 }, { page, writes } = await open(s);
-      await page.evaluate(() => { const b = document.querySelector('[data-pin="5"]'); b.click(); b.click(); }); await page.waitForFunction(() => window.said.length === 1);
+      await page.evaluate(() => { const b = document.querySelector('[data-pin="5"]'); b.click(); b.click(); }); await page.waitForFunction(() => window.said.length === 1 && !document.querySelector('[aria-busy]'));
       assert.deepEqual(writes(), [['POST', '/learning-steer/queue', { article_id: 5 }]]);
-      await page.click('[data-down="0"]'); await page.waitForFunction(() => window.said.length === 2); assert.deepEqual(writes()[1], ['PUT', '/learning-steer/queue', { ids: [22, 21], base: [21, 22] }]);
-      await page.click('[data-drop="22"]'); await page.waitForFunction(() => window.said.length === 3); assert.equal(writes()[2][1], '/learning-steer/queue/22');
+      await page.click('[data-down="0"]'); await page.waitForFunction(() => window.said.length === 2 && !document.querySelector('[aria-busy]')); assert.deepEqual(writes()[1], ['PUT', '/learning-steer/queue', { ids: [22, 21], base: [21, 22] }]);
+      await page.click('[data-drop="22"]'); await page.waitForFunction(() => window.said.length === 3 && !document.querySelector('[aria-busy]')); assert.equal(writes()[2][1], '/learning-steer/queue/22');
       s.slow = 400; const n = writes().length; await page.evaluate(() => document.querySelector('[data-down="0"]').click()); await page.waitForTimeout(250); await page.evaluate(() => document.querySelector('[data-down="0"]').click()); await page.waitForFunction(() => !document.querySelector('[aria-busy]')); assert.equal(writes().length, n + 1, '刷新完成前不能按旧排期再提交'); s.slow = 0; await page.evaluate(() => { window.said.length = 3; });
       s.write = () => ({ http: 409, detail: '排期刚刚有变化' }); await page.click('[data-up="1"]'); await page.waitForFunction(() => window.said.length === 4); assert.deepEqual(await page.evaluate(() => window.said[3]), ['排期刚刚有变化', 'error']);
     },
@@ -70,7 +70,7 @@ const data = () => ({
       const s = { d: data() }, { page, writes } = await open(s);
       await page.click('#strEdit'); await page.selectOption('[name=level_min]', '3'); await page.selectOption('[name=level_max]', '2'); await page.click('.str-form [type=submit]'); assert.equal(writes().length, 0);
       await page.selectOption('[name=level_min]', '1'); await page.check('[value="12"]'); await page.uncheck('[name=allow_code]'); s.write = () => ({ status: 'ok', dropped: 2 }); await page.click('.str-form [type=submit]'); await page.waitForFunction(() => window.said.at(-1)?.[0].includes('撤下 2 篇'));
-      assert.deepEqual(writes()[0], ['PUT', '/learning-steer/topics/1', { active: true, allow_code: false, level_min: 1, level_max: 2, directions: [12], version: '17' }]); assert.equal(await page.locator('.str-form').count(), 0);
+      assert.deepEqual(writes()[0], ['PUT', '/learning-steer/topics/1', { active: true, allow_code: false, level_min: 1, level_max: 2, directions: [12], version: '17' }]); await page.waitForFunction(() => !document.querySelector('.str-form')); // 先提示，刷新完才收起
       s.write = () => ({ http: 502, detail: 'x' }); await page.click('#strEdit'); await page.selectOption('[name=level_max]', '3'); await page.check('[value="11"]'); await page.uncheck('[name=allow_code]'); await page.click('.str-form [type=submit]'); await page.waitForFunction(() => window.said.at(-1)?.[0] === 'x' && !document.querySelector('[aria-busy]')); assert.deepEqual([await page.inputValue('[name=level_max]'), await page.isChecked('[value="11"]'), await page.isChecked('[name=allow_code]')], ['3', true, false]);
     },
     async '全部文章：筛选、搜索、翻页、更正难度'() {
