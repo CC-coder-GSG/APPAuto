@@ -70,19 +70,7 @@ export async function dispatchEditBug(id) {
   if (!bug) return;
   const zentaoBugId = bug.zentao_bug_id || '';
   if (zentaoBugId) {
-    const current = bug.zentao_bug_title ? String(bug.zentao_bug_title).replace(/&amp;/g, '&') : '';
-    const title = await promptDialog({
-      icon: 'i-bug', title: '修改 Bug 标题', sub: `禅道 Bug #${zentaoBugId}`,
-      label: 'Bug 标题', value: current, maxlength: 255, okText: '保存并同步禅道',
-    });
-    if (title === null) return;
-    try {
-      await api(`/zentao/bugs/${Number(zentaoBugId)}`, { method: 'PUT', headers: window.H, body: { title: title.trim() } });
-      window.showMessage && window.showMessage('禅道 Bug 标题已更新', 'success');
-      await window.OmniQAMineTab.loadMyWorkbench();
-    } catch (err) {
-      window.showMessage && window.showMessage(err.message || '标题更新失败', 'error');
-    }
+    window.OmniQABugEdit.open(zentaoBugId); // 保存后由下方 zentao-bug-updated 刷新
   } else {
     const num = await promptDialog({
       icon: 'i-wrench', title: '纠正 Bug 编号', label: 'Bug 编号', prefix: 'b#',
@@ -152,5 +140,10 @@ export function dispatchReactivateBug(id) {
     onDone: () => window.OmniQAMineTab?.loadMyWorkbench?.(),
   });
 }
+
+document.addEventListener('zentao-bug-updated', (e) => {
+  const shown = (state.currentDispatchData || []).some((b) => Number(b.zentao_bug_id) === Number(e.detail?.bugId));
+  if (shown && window.isWorkbenchSubtabActive?.('demand')) window.OmniQAMineTab.loadMyWorkbench({ background: true }).catch(() => {});
+});
 
 window.OmniQAMineAssignedBugs = { saveDispatchedBug, toggleDispatchedClose, dispatchEditBug, dispatchRemoveBug, dispatchAssignBug, dispatchReactivateBug };

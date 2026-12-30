@@ -293,7 +293,7 @@ _ALLOWED_TAGS = {
     "h1", "h2", "h3", "h4", "ul", "ol", "li", "blockquote", "pre", "code", "a", "img", "hr",
     "table", "thead", "tbody", "tr", "th", "td", "font",
 }
-_VOID_TAGS = {"br", "img", "hr"}
+_VOID_TAGS = {"br", "img", "hr", "source", "col"}
 _DROP_CONTENT = {"script", "style", "iframe", "object", "embed", "noscript", "template", "svg", "math"}
 _ALLOWED_ATTRS = {
     "a": {"href", "title", "target"},
@@ -306,6 +306,13 @@ _ALLOWED_ATTRS = {
 _ALLOWED_STYLE = {"color", "background-color", "text-align", "font-weight", "font-style",
                   "text-decoration", "width", "height", "max-width"}
 _STYLE_VALUE_RE = re.compile(r"^[#a-zA-Z0-9(),.%\s-]{1,64}$")
+# 修改已有 Bug 时保留禅道编辑器原有的排版（字体、字号、表格边框、@ 提及、内嵌视频），只去掉可执行内容
+_KEEP_TAGS = _ALLOWED_TAGS | {"video", "source", "h5", "h6", "figure", "figcaption", "colgroup", "col", "label", "mark"}
+_KEEP_ATTRS = {"class", "title", "align", "valign", "width", "height", "colspan", "rowspan", "start", "type", "border",
+               "cellpadding", "cellspacing", "controls", "color", "size", "face", "alt", "target"}
+_KEEP_STYLE_RE = re.compile(r"^(font|line-height|letter-spacing|text|white-space|vertical-align|padding|margin|border|"
+                            r"(min-|max-)?(width|height)$|list-style-type$|(background-)?color$)")
+_KEEP_STYLE_VALUE_RE = re.compile(r"^[#\w(),.%\s'\"!-]{1,200}$")
 
 
 def _safe_url(value: str, *, image: bool) -> str | None:
@@ -319,21 +326,32 @@ def _safe_url(value: str, *, image: bool) -> str | None:
 
 
 class _Sanitizer(HTMLParser):
-    def __init__(self):
+    def __init__(self, keep_format: bool = False):
         super().__init__(convert_charrefs=True)
+        self.keep = keep_format
+        self.tags = _KEEP_TAGS if keep_format else _ALLOWED_TAGS
         self.out: list[str] = []
         self.stack: list[str] = []
         self.drop = 0
+
+    def _style_allowed(self, prop: str, value: str) -> bool:
+        if re.search(r"url|expression|javascript", value, re.I):
+            return False
+        if self.keep:
+            return bool(_KEEP_STYLE_RE.match(prop) and _KEEP_STYLE_VALUE_RE.match(value))
+        return prop in _ALLOWED_STYLE and bool(_STYLE_VALUE_RE.match(value))
 
     def handle_starttag(self, tag, attrs):
         tag = tag.lower()
         if tag in _DROP_CONTENT:
             self.drop += 1
             return
-        if self.drop or tag not in _ALLOWED_TAGS:
+        if self.drop or tag not in self.tags:
             return
         kept = []
         allowed = _ALLOWED_ATTRS.get(tag, set())
+        if self.keep:
+            allowed = allowed | _KEEP_ATTRS | ({"src"} if tag in {"video", "source"} else set())
         for name, value in attrs:
             name = (name or "").lower()
             value = value or ""
@@ -343,11 +361,11 @@ class _Sanitizer(HTMLParser):
                     if ":" not in decl:
                         continue
                     prop, val = (x.strip() for x in decl.split(":", 1))
-                    if prop.lower() in _ALLOWED_STYLE and _STYLE_VALUE_RE.match(val) and "url" not in val.lower():
+                    if self._style_allowed(prop.lower(), val):
                         rules.append(f"{prop.lower()}:{val}")
                 if rules:
                     kept.append(("style", ";".join(rules)))
-            elif name in allowed:
+            elif name in allowed or (self.keep and re.fullmatch(r"data-[a-z0-9-]{1,40}", name)):
                 if name in {"href", "src"}:
                     value = _safe_url(value, image=name == "src")
                     if value is None:
@@ -370,7 +388,7 @@ class _Sanitizer(HTMLParser):
         if tag in _DROP_CONTENT:
             self.drop = max(0, self.drop - 1)
             return
-        if self.drop or tag not in _ALLOWED_TAGS or tag in _VOID_TAGS or tag not in self.stack:
+        if self.drop or tag not in self.tags or tag in _VOID_TAGS or tag not in self.stack:
             return
         while self.stack:
             top = self.stack.pop()
@@ -389,7 +407,7 @@ class _Sanitizer(HTMLParser):
         return "".join(self.out)
 
 
-def sanitize_steps_html(value: str) -> str:
-    parser = _Sanitizer()
+def sanitize_steps_html(value: str, *, keep_format: bool = False) -> str:
+    parser = _Sanitizer(keep_format)
     parser.feed(value or "")
     return parser.close().strip()

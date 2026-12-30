@@ -244,8 +244,8 @@ function deferClearOverallUnread(ms = 1200) {
 }
 
 // ── Bug 列表（2026-11-25 v2：卡片行 + 卡内展开详情，weave.css R19 .s5-*）──────────
-// 每行：左侧 编号/状态/来源/标题/关键信息；中间 我的验证（结论、闭环确认、保存）；右侧 预览/指派/重新激活/展开。
-// 编辑入口已移除（禅道标题以禅道为准）；删除挪进展开详情。勾选闭环确认时闭环说明默认填「当前小版本 已确认修复」。
+// 每行：左侧 编号/状态/来源/标题/关键信息；中间 我的验证（结论、闭环确认、保存）；右侧 预览/修改/指派/重新激活/展开。
+// 修改走 components/bug-edit-modal.js（与禅道编辑页字段一致）；删除挪进展开详情。勾选闭环确认时闭环说明默认填「当前小版本 已确认修复」。
 
 const s5Expanded = new Set();
 const S5_STATUS = {
@@ -256,6 +256,7 @@ const S5_STATUS = {
 };
 const S5_ICON = {
   eye: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   user: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>',
   rotate: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
   chevron: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
@@ -387,6 +388,9 @@ function buildS5RowHtml(b, allVersionsMode) {
   const actions = isZentaoBug
     ? [
       s5Btn('', 'eye', '预览', `openS5PreviewById(${b.id})`, { title: '预览禅道 Bug', extra: `data-preview-kind="bug" data-preview-id="${Number(b.zentao_bug_id)}"` }),
+      isZentaoDeleted
+        ? s5Btn('is-off', 'edit', '修改', '', { title: '禅道中已删除，不能修改', disabled: true })
+        : s5Btn('', 'edit', '修改', `OmniQABugEdit.open(${Number(b.zentao_bug_id)})`, { title: '修改禅道 Bug' }),
       isEffectivelyClosed || isZentaoDeleted
         ? s5Btn('is-off', 'user', '指派', `openS5AssignById(${b.id})`, { title: '已关闭的禅道 Bug 不能再指派，请先重新激活', disabled: true })
         : s5Btn('', 'user', '指派', `openS5AssignById(${b.id})`, { extra: `data-meta-prefetch="${Number(b.zentao_bug_id)}"` }),
@@ -1686,6 +1690,12 @@ function deferReloadOverallTest(ms = 600) {
     loadOverallTest({ syncBeforeLoad: false, showSuccess: false }).catch(() => {});
   }, ms);
 }
+
+// 在平台内修改 Bug 后刷新列表（自己的操作不会经 SSE 触发刷新）
+document.addEventListener('zentao-bug-updated', (e) => {
+  _forgetActionMeta(e.detail?.bugId);
+  if ((state.overallTestRows || []).some((b) => Number(b.zentao_bug_id) === Number(e.detail?.bugId))) deferReloadOverallTest(0);
+});
 
 function showS5BottomBanner() {
   if (!window.OmniQASSE?.showPositionBanner) return;

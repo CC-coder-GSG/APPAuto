@@ -1,12 +1,12 @@
-"""预览历史记录 / 概览里的所属模块显示名称而不是禅道内部编号。"""
+"""预览历史记录 / 概览里的模块、产品、项目、执行、计划、版本显示名称而不是禅道内部编号。"""
 import threading
 from types import SimpleNamespace
 
 import pytest
 
 from app.api.routes import zentao_bug_actions, zentao_hydrate
-from app.models import SoftwareProduct, Version, VersionType
-from app.services import zentao_module_names as svc
+from app.models import Requirement, SoftwareProduct, User, Version, VersionType
+from app.services import zentao_reference_names as svc
 from tests.test_zentao_comments import _action, _post, commenter  # noqa: F401
 
 BASE = "https://z.invalid/zentao"
@@ -22,11 +22,18 @@ class Client:
     base_url, account = BASE, "alice"
 
     def __init__(self, raw=None, **pages):
-        self.raw, self.pages, self.reads = raw, pages, []
+        self.raw, self.pages, self.reads, self.objects = raw, pages, [], {}
 
     def get_page(self, path):
         self.reads.append(path)
         return self.pages.get(path.removesuffix(".json").replace("-", "_"))
+
+    def get(self, path):
+        self.reads.append(path)
+        return self.objects.get(path)
+
+    def get_build(self, build_id):
+        return self.get(f"build/{build_id}")
 
     def get_bug_with_fallback(self, _):
         return self.raw
@@ -118,13 +125,86 @@ def test_history_returned_after_commenting_also_shows_names(commenter, monkeypat
     fake.actions["1"] = _moved("669", "670")["1"]
     monkeypatch.setattr(zentao_comment_service, "request_page_via_web", lambda login, path: MENU)
     seen = {}
-    original = zentao_comment_service.fill_module_names
+    original = zentao_comment_service.fill_reference_names
 
     def spy(detail, raw, kind, **kw):
         seen.update(raw)
         return original(detail, {**raw, "execution": 20}, kind, **kw)
 
-    monkeypatch.setattr(zentao_comment_service, "fill_module_names", spy)
+    monkeypatch.setattr(zentao_comment_service, "fill_reference_names", spy)
     r = _post(http, "备注")
     assert r.status_code == 200 and seen["id"] == 42
     assert _changes(r.json()) == [("项目", "设备")]
+
+
+FORM = {**MENU, "product": {"id": 15, "name": "Survey Master(测量大师) App"}, "products": {"455": "AG502"},
+        "projects": {"134": "Survey Master 5.0"}, "executions": {"2094": "Survey Master 5.0/s40510"},
+        "plans": {"631": "V4.0.4.0-定制 待定", "652": "V5.0.0.0(5000) /V4.0.5.10(40510) [2026-12-03 ~ 2027-05-01]"},
+        "builds": [{"value": "trunk", "text": "主干"}, {"value": 5434, "text": "4.0.5.0.26xxxx(4050xxxx)(64-bit)"}]}
+
+
+def _edited(**fields):
+    return {"1": _action(1, "edited", history=[{"field": k, "old": o, "new": n, "diff": ""} for k, (o, n) in fields.items()])}
+
+
+def _all(detail):
+    return {c["field"]: (c["old"], c["new"]) for a in detail["actions"] for c in a["changes"]}
+
+
+def test_every_reference_field_reads_from_one_form_page(db_session, monkeypatch):
+    client = Client({"id": 5, "product": 15, "project": 134, "execution": 2094, "module": 669, "actions": _edited(
+        product=("455", "15"), project=("0", "134"), execution=("0", "2094"), plan=("631", ",652,"),
+        openedBuild=("trunk", "trunk,5434"), resolvedBuild=("", "5434"), module=("0", "669"))}, bug_create_15_0=FORM)
+    data = _bug(db_session, monkeypatch, client)
+    build = "4.0.5.0.26xxxx(4050xxxx)"
+    assert _all(data) == {
+        "product": ("AG502", "Survey Master(测量大师) App"), "project": ("", "Survey Master 5.0"), "execution": ("", "s40510"),
+        "plan": ("V4.0.4.0-定制", "V5.0.0.0(5000) /V4.0.5.10(40510)"), "openedBuild": ("主干", f"主干、{build}"),
+        "resolvedBuild": ("", build), "module": ("未指定模块", "项目")}
+    assert (data["project"], data["execution"]) == ("Survey Master 5.0", "s40510")
+    assert client.reads == ["bug-create-15-0.json"]
+
+
+def test_local_names_need_no_zentao_read(db_session, monkeypatch):
+    user = User(username="u", password_hash="x")
+    soft = SoftwareProduct(name="测量大师", zentao_product_id=15)
+    db_session.add_all([user, soft])
+    db_session.flush()
+    major = Version(version_no="V1", version_type=VersionType.MAJOR, software_id=soft.id, zentao_execution_id=20,
+                    zentao_execution_name_cache="s4050")
+    db_session.add(major)
+    db_session.flush()
+    db_session.add_all([
+        Version(version_no="4.0.5.0.1", version_type=VersionType.MINOR, software_id=soft.id, parent_id=major.id, zentao_build_id=5329),
+        Requirement(zentao_req_id="r#1", title="t", major_version_id=major.id, zentao_plan_id=591, zentao_plan_title_cache="4.0.5.0 迭代")])
+    db_session.commit()
+    client = Client({"id": 5, "actions": _edited(product=("", "15"), execution=("", "20"), plan=("", "591"), openedBuild=("", "5329"))})
+    assert _all(_bug(db_session, monkeypatch, client)) == {
+        "product": ("", "测量大师"), "execution": ("", "s4050"), "plan": ("", "4.0.5.0 迭代"), "openedBuild": ("", "4.0.5.0.1")}
+    assert client.reads == []
+
+
+def test_closed_objects_missing_from_the_form_are_read_one_by_one(db_session, monkeypatch):
+    client = Client({"id": 5, "product": 15, "actions": _edited(execution=("1875", "2094"), plan=("1", "2"))}, bug_create_15_0=FORM)
+    client.objects = {"executions/1875": {"id": 1875, "name": "s4040"}, "executions/2094": {"execution": {"id": "2094", "name": "s40510"}},
+                      "productplans/1": {"plan": {"id": 1, "title": "旧计划"}}, "productplans/2": {"id": 99, "title": "串号"}}
+    for _ in range(2):
+        assert _all(_bug(db_session, monkeypatch, client)) == {
+            "execution": ("s4040", "s40510"), "plan": ("旧计划", "计划 #2（名称未获取到）")}
+    assert client.reads.count("executions/1875") == 1 and client.reads.count("bug-create-15-0.json") == 1
+
+
+def test_other_form_pages_are_not_loaded_for_names_readable_one_by_one(db_session, monkeypatch):
+    client = Client({"id": 5, "product": 15, "actions": _edited(module=("", "669"), product=("455", "15"), execution=("1875", "2094"))},
+                    bug_create_15_0=FORM)
+    client.objects = {"executions/1875": {"id": 1875, "name": "s4040"}}
+    assert _all(_bug(db_session, monkeypatch, client))["execution"] == ("s4040", "s40510")
+    assert client.reads == ["bug-create-15-0.json", "executions/1875"]
+
+
+def test_readable_values_and_unchanged_references(db_session, monkeypatch):
+    client = Client({"id": 5, "product": 15, "actions": _edited(
+        plan=("591", ",591,"), project=("", "0"), execution=("s4040", "s4050"), title=("12", "34"), storyVersion=("1", "2"))})
+    assert _all(_bug(db_session, monkeypatch, client)) == {
+        "execution": ("s4040", "s4050"), "title": ("12", "34"), "storyVersion": ("1", "2")}
+    assert client.reads == []

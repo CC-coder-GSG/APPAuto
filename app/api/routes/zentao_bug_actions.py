@@ -9,6 +9,8 @@ Routes
 ------
 GET  /zentao/bugs/{zt_id}/action-meta      – users + builds from page JSON
 PUT  /zentao/bugs/{zt_id}                  – edit bug (title)
+GET  /zentao/bugs/{zt_id}/edit-form        – every field of Zentao's own edit page
+POST /zentao/bugs/{zt_id}/edit             – save changed fields / comment / attachments
 POST /zentao/bugs/{zt_id}/close            – close bug, optionally with comment
 POST /zentao/bugs/{zt_id}/active           – reactivate closed bug
 POST /zentao/bugs/{zt_id}/assign           – reassign without changing status
@@ -33,9 +35,9 @@ from typing import Optional
 from urllib.parse import urljoin, urlsplit
 
 import httpx as _httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -43,13 +45,18 @@ from app.models.bug import BugTracking, BugSourceType
 from app.models.version import Version
 from app.models.enums import VersionType
 from app.models.user_zentao_binding import UserZentaoBinding
+from app.core.db_lifecycle import release_read_transaction
 from app.services.audit_service import audit
 from app.services.zentao_auth_service import get_valid_token, invalidate_token
 from app.services.zentao_build_names import clean_build_name, resolve_build_labels
 from app.services.zentao_bug_form import BugFormAccessError, read_bug_create_form, sanitize_steps_html
+from app.services.zentao_bug_edit import BugEditError, form_for_client, read_bug_edit_form, submit_bug_edit
 from app.services.zentao_client_service import ZentaoClient, ZentaoAPIError
-from app.services.zentao_module_names import fill_with_client
+from app.services.zentao_comment_service import MAX_COMMENT_CHARS, comment_html, prepare_files
+from app.services.zentao_reference_names import fill_with_client
 from app.services.zentao_normalizer import normalize_bug_detail, rewrite_file_urls
+from app.services.zentao_system_client import get_user_zentao_web_login
+from app.services.zentao_web_session import ZentaoWebSessionError
 from app.utils.time_utils import local_now
 
 logger = logging.getLogger(__name__)
@@ -78,6 +85,15 @@ class AssignPayload(BaseModel):
 
 class EditBugPayload(BaseModel):
     title: str
+
+
+class EditBugForm(BaseModel):
+    """「修改 Bug」弹窗提交的内容：只含用户改过的字段，字段名与禅道一致。"""
+    changes: dict[str, str | int | list[str] | None] = {}
+    tokens: dict[str, str] = {}
+    comment: str = ""
+    delete_files: list[int] = []
+    rename_files: dict[int, str] = {}
 
 
 class CreateBugPayload(BaseModel):
@@ -1487,6 +1503,123 @@ def edit_zentao_bug(
     audit(db, action="zentao_bug.edit", target_type="bug", actor_id=current_user.id,
           target_id=str(zt_id), detail=f"title={payload.title}")
     return {"message": "禅道 Bug 标题已更新"}
+
+
+def _edit_login(db: Session, user_id: int):
+    login = get_user_zentao_web_login(user_id, db)
+    if login is None:
+        raise HTTPException(400, "请先绑定本人禅道账号或重新保存禅道登录凭据")
+    release_read_transaction(db)  # 禅道读写可能要几十秒，期间不占数据库连接
+    return login
+
+
+def _bug_option(db: Session, zt_id: str) -> dict:
+    title = db.query(BugTracking.zentao_bug_title).filter(BugTracking.zentao_bug_id == zt_id).scalar()
+    return {"value": zt_id, "text": f"{zt_id}:{title}" if title else f"#{zt_id}"}
+
+
+@router.get("/bugs/{zt_id}/edit-form")
+def get_bug_edit_form(zt_id: int, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """禅道「编辑 Bug」页面的当前值、选项和必填项；每次打开都实时读取。"""
+    login = _edit_login(db, current_user.id)
+    try:
+        data = form_for_client(read_bug_edit_form(login, zt_id))
+    except BugEditError as exc:
+        # 403 会被前端统一换成「无权限执行此操作」，这里要让用户看到是禅道权限
+        raise HTTPException(422 if exc.status == 403 else exc.status, str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 — 只读，连不上时提示重试
+        logger.warning("bug edit form unavailable #%s: %s", zt_id, exc)
+        raise HTTPException(502, "读取禅道编辑页失败，请稍后重试") from exc
+    # 这两个字段的选项在禅道是远程搜索，先补上当前值的标题
+    values = data["values"]
+    if values.get("case") and "case" in data["fields"]:
+        found = search_bug_source_cases(int(values.get("product") or 0), values["case"], current_user, db)["items"]
+        data["fields"]["case"]["items"] = found or [{"value": values["case"], "text": f"#{values['case']}"}]
+    if values.get("duplicateBug") and "duplicateBug" in data["fields"]:
+        data["fields"]["duplicateBug"]["items"] = [_bug_option(db, values["duplicateBug"])]
+    return data
+
+
+@router.get("/bugs/search-options")
+def search_bug_options(product_id: int, q: str = "", exclude: int = 0,
+                       current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """「重复 Bug」选择器：在本地已同步的 Bug 里按编号或标题搜索。"""
+    query = db.query(BugTracking.zentao_bug_id, BugTracking.zentao_bug_title).filter(
+        BugTracking.zentao_product_id == str(product_id), BugTracking.zentao_bug_id.isnot(None),
+        BugTracking.zentao_bug_id != str(exclude), BugTracking.zentao_deleted.isnot(True))
+    keyword = q.strip().removeprefix("#")
+    if keyword.isdigit():
+        query = query.filter(BugTracking.zentao_bug_id.like(f"{keyword}%"))
+    elif keyword:
+        query = query.filter(BugTracking.zentao_bug_title.ilike(f"%{keyword}%"))
+    rows = query.order_by(BugTracking.id.desc()).limit(50).all()
+    return {"items": [{"value": r[0], "text": f"{r[0]}:{r[1] or ''}"} for r in rows]}
+
+
+@router.post("/bugs/{zt_id}/edit")
+def save_bug_edit(
+    zt_id: int,
+    payload: str = Form(...),
+    files: list[UploadFile] = File(default=[]),
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """保存「修改 Bug」：以本人禅道账号提交，保存后回读禅道并更新本地记录。"""
+    try:
+        form = EditBugForm.model_validate_json(payload)
+    except ValidationError as exc:
+        raise HTTPException(422, "提交的内容格式不正确，请刷新页面后重试") from exc
+    comment = form.comment.strip()
+    if len(comment) > MAX_COMMENT_CHARS:
+        raise HTTPException(400, f"备注最多 {MAX_COMMENT_CHARS} 字")
+    renames = {i: Path(name.strip()).name[:200] for i, name in form.rename_files.items()}
+    if not all(renames.values()):
+        raise HTTPException(422, "附件名称不能为空")
+    uploads = prepare_files(files)
+    login = _edit_login(db, current_user.id)
+    try:
+        result = submit_bug_edit(login, zt_id, changes=form.changes, tokens=form.tokens,
+                                 comment=comment_html(comment) if comment else "", files=uploads,
+                                 delete_files=form.delete_files, rename_files=renames)
+    except BugEditError as exc:
+        raise HTTPException(422 if exc.status == 403 else exc.status, str(exc)) from exc
+    except ZentaoWebSessionError as exc:
+        if exc.outcome_unknown:
+            raise HTTPException(502, "没有收到禅道的保存结果，请先刷新预览核对，不要直接重复提交",
+                                headers={"X-Operation-Outcome": "unknown"}) from exc
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 — 登录 / 提交前读取失败：修改尚未发出
+        logger.warning("bug edit not started #%s: %s", zt_id, exc)
+        raise HTTPException(502, "连接禅道失败，修改未提交，请稍后重试",
+                            headers={"X-Operation-Outcome": "not-started"}) from exc
+
+    _forget_bug_meta(zt_id)
+    status = _sync_edited_bug(db, zt_id, result["bug"], login.base_url, current_user) if result["bug"] else ""
+    audit(db, action="zentao_bug.edit", target_type="bug", actor_id=current_user.id, target_id=str(zt_id),
+          detail=f"fields={'、'.join(result['changed']) or '-'}, files={len(uploads)}, comment={len(comment)}")
+    if not result["changed"] and not comment:
+        return {"message": "禅道上已经是这些内容，没有需要保存的修改", "warning": False, "status": status}
+    message = f"Bug #{zt_id} 已保存到禅道"
+    if result["mismatched"]:
+        message += f"，但禅道实际保存的{'、'.join(result['mismatched'])}与填写的不同，请核对"
+    return {"message": message, "warning": bool(result["mismatched"]), "status": status, "changed": result["changed"]}
+
+
+def _sync_edited_bug(db: Session, zt_id: int, raw_bug: dict, base_url: str, current_user) -> str:
+    """修改成功后更新本地记录；改动「解决 / 关闭」信息会让禅道切换状态，本地闭环标记跟着走。"""
+    from app.services.overall_test_service import OverallTestService
+
+    status = str(raw_bug.get("status") or "")
+    try:
+        moved = OverallTestService(db).apply_edited_bug(raw_bug, base_url, current_user)
+    except Exception as exc:  # noqa: BLE001 — 禅道已保存，本地失败时等下次同步补上
+        logger.warning("sync edited bug failed #%s: %s", zt_id, exc)
+        db.rollback()
+        return status
+    if moved and moved[0] == "closed" and moved[1] != "closed":
+        _reset_local_closed(db, str(zt_id))
+    _notify_bug_status(db, zt_id, status, current_user)
+    return status
 
 
 @router.post("/bugs/{zt_id}/close")

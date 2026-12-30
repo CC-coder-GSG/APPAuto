@@ -51,7 +51,7 @@ from app.models.zentao_task_mirror import ZentaoTaskMirror
 from app.services.zentao_auth_service import get_valid_token, invalidate_token
 from app.services.zentao_client_service import ZentaoClient, ZentaoAPIError
 from app.services.zentao_build_names import local_build_names
-from app.services.zentao_module_names import fill_with_client
+from app.services.zentao_reference_names import fill_with_client
 from app.services.zentao_normalizer import (
     normalize_actions,
     normalize_bug,

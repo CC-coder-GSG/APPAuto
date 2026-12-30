@@ -6575,7 +6575,7 @@ section.card .brc-more button { height: 32px; min-height: 0 !important; padding:
 #tab-overall-test .s5-panel { margin-top: 4px; }
 .s5-head, .s5-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 372px 236px;
+  grid-template-columns: minmax(0, 1fr) 372px 296px;
   column-gap: 20px;
   padding: 0 18px 0 20px;
 }
@@ -11020,3 +11020,33 @@ section.card button.gs-act { height: 28px !important; min-height: 0 !important; 
   .gs-acts { justify-content: flex-start; flex-wrap: wrap; padding: 2px 8px 4px; }
 }
 @media (prefers-reduced-motion: reduce) { .vp-root, section.card .gs:focus-within { animation: none; } }
+
+/* ============================================================
+   R38 修改禅道 Bug 弹窗（2026-12-29）：结构 js/components/bug-edit-modal.js，版式沿用 R29 .zb-*
+   层级：高于预览弹窗（12000），低于选择器弹层（12050）与对话框（13000）
+   ============================================================ */
+#zentaoBugEditModal.zb-modal { position: fixed; inset: 0; z-index: 12020; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(28, 25, 23, 0.42); backdrop-filter: blur(2px); overscroll-behavior: contain; }
+#zentaoBugEditModal.zb-modal[hidden] { display: none; }
+.ze-modal .zb-panel:focus { outline: none; }
+.ze-modal .zb-head-ic { background: rgba(var(--w-accent-rgb), 0.1); color: var(--w-accent-ink); }
+.ze-modal .zb-body[hidden], .ze-modal .ze-state[hidden] { display: none; }
+.ze-modal .zb-label label { margin: 0 !important; font-size: inherit !important; font-weight: inherit !important; color: inherit !important; }
+.ze-modal .ze-state { display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 12px; padding: 40px 20px; font-size: 13.5px; color: var(--w-ink-soft); }
+.ze-modal .ze-state-err { color: #b91c1c; }
+.ze-modal #zeTitle { flex: 1 1 auto; height: 42px; min-width: 0; box-sizing: border-box; margin: 0; padding: 0 12px; font-size: 15px; font-weight: 600; }
+.ze-modal .ze-comment { width: 100%; min-height: 72px; box-sizing: border-box; margin: 0; padding: 9px 12px; font-size: 13.5px; line-height: 1.6; resize: vertical; }
+.ze-modal .ze-note { margin: 0 0 12px; font-size: 12px; line-height: 1.55; color: var(--w-ink-soft); }
+.ze-modal .ze-note[hidden] { display: none; }
+.ze-modal button.zb-mini[hidden] { display: none !important; }
+.ze-modal .zb-files button { width: auto; padding: 0 7px !important; font-size: 12px !important; }
+.ze-modal .ze-files { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.ze-modal .ze-files button[data-file-act="rename"]:hover, .ze-modal .ze-files button[data-file-act="undo"]:hover { background: rgba(var(--w-accent-rgb), 0.1) !important; color: var(--w-accent-ink) !important; }
+.ze-modal .zb-files li.is-removed { border-style: dashed; background: transparent; }
+.ze-modal .zb-files li.is-removed .zb-file-name { color: var(--w-ink-faint); text-decoration: line-through; }
+.ze-modal .zb-files li.is-renamed, .ze-modal .zb-files li.is-new { border-color: rgba(var(--w-accent-rgb), 0.4); }
+.ze-modal .rte-area video { display: block; width: 260px; height: 60px; border-radius: 8px; opacity: .55; pointer-events: none; }
+.ze-modal .rte-area img.ze-img-fail { min-width: 90px; min-height: 60px; background: #e7e5e4; }
+.ze-modal.is-saving .zb-body { opacity: .6; pointer-events: none; }
+@media (max-width: 640px) {
+  #zentaoBugEditModal.zb-modal { align-items: flex-end; padding: 0; }
+}

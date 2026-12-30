@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.db_lifecycle import release_read_transaction
 from app.services.audit_service import audit
 from app.services.zentao_bug_form import DEFAULT_DANGER_TYPES
-from app.services.zentao_module_names import fill_module_names
+from app.services.zentao_reference_names import fill_reference_names
 from app.services.zentao_normalizer import normalize_actions
 from app.services.zentao_system_client import get_user_zentao_web_login
 from app.services.zentao_web_session import ZentaoWebSessionError, add_comment_via_web, request_page_via_web
@@ -30,7 +30,7 @@ def comment_html(text: str) -> str:
     return "".join(f"<p>{html.escape(line) or '<br>'}</p>" for line in text.splitlines())
 
 
-def _prepare_files(files: list[UploadFile]) -> list[tuple]:
+def prepare_files(files: list[UploadFile]) -> list[tuple]:
     if len(files) > MAX_FILES:
         raise HTTPException(400, f"一次最多添加 {MAX_FILES} 个附件")
     prepared, total = [], 0
@@ -55,7 +55,7 @@ def add_comment(db: Session, user_id: int, object_type: str, object_id: int, tex
     text = (text or "").strip()
     if len(text) > MAX_COMMENT_CHARS:
         raise HTTPException(400, f"备注最多 {MAX_COMMENT_CHARS} 字")
-    files = _prepare_files(uploads)
+    files = prepare_files(uploads)
     if not text and not files:
         raise HTTPException(400, "请填写备注内容或添加附件")
     login = get_user_zentao_web_login(user_id, db)
@@ -75,9 +75,9 @@ def add_comment(db: Session, user_id: int, object_type: str, object_id: int, tex
         raise HTTPException(502, "连接禅道失败，备注未提交，请稍后重试",
                             headers={"X-Operation-Outcome": "not-started"}) from exc
     actions = normalize_actions(page.get("actions"), page.get("users"), object_type) if page else None
-    if actions:  # 返回的历史记录会整段替换预览里的，模块同样要显示名称
+    if actions:  # 返回的历史记录会整段替换预览里的，编号同样要换成名称
         raw = page.get(object_type) if isinstance(page.get(object_type), dict) else {}
-        fill_module_names({"actions": actions}, {**raw, "modulePath": page.get("modulePath")}, object_type, db=db,
+        fill_reference_names({"actions": actions}, {**raw, "modulePath": page.get("modulePath")}, object_type, db=db,
                           get_page=lambda path: request_page_via_web(login, path),
                           scope=(login.base_url.rstrip("/"), login.account.lower()))
     action_id = action.get("id") if action else None
