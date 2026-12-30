@@ -64,8 +64,8 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle("最近更新") { if model.contents.count > 5 { Button("全部") { model.tab = .learn } } }
             if model.contents.isEmpty {
-                ContentUnavailableView("还没有学习内容", systemImage: "book", description: Text("有人在网页端发布课程或资料后，会显示在这里")).card()
-            } else { RowList(data: Array(model.contents.prefix(5))) { ContentRow(content: $0) } }
+                ContentUnavailableView("还没有学习内容", systemImage: "book", description: Text("有人发布课程或资料后，会显示在这里")).card()
+            } else { RowList(data: Array(model.contents.filter(\.published).prefix(5))) { ContentRow(content: $0) } }
         }
     }
 }
@@ -148,6 +148,7 @@ struct MeView: View {
                         } message: { Text("没有交卷的答案会保留在这台手机上。") }
                 }
             }
+            .paper()
             .navigationTitle("我的").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成", systemImage: "checkmark") { dismiss() } } }
             .sheet(isPresented: $editingServer) { ServerSheet() }

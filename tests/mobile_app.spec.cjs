@@ -189,7 +189,7 @@ const item = (over = {}) => ({
       await page.waitForSelector('.row .go'); assert.equal(await page.locator('a[href="#/health"]').count(), 0, '首页先出来');
       release(); await page.waitForSelector('a[href="#/health"]'); assert.match(await page.textContent('a[href="#/health"]'), /共 2 项运行异常/);
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/m-home.png` });
-      await page.click('a[href="#/health"]'); await page.waitForSelector('.row .lead.bad'); assert.equal(await page.locator('.row').count(), 2); assert.match(await page.textContent('#app'), /请看 Mac mini/);
+      await page.click('a[href="#/health"]'); await page.waitForURL(/#\/health$/); await page.waitForFunction(() => !document.querySelector('a[href="#/health"]')); await page.waitForSelector('.row .lead.bad'); assert.equal(await page.locator('.row').count(), 2); assert.match(await page.textContent('#app'), /请看 Mac mini/);
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/m-health.png` });
       await clean(page);
       const u = await open('user', {}, { hash: '#/health' }); await u.page.waitForURL(/#\/home$/); assert.ok(!u.calls.some((c) => c.key.includes('/health')));
@@ -301,11 +301,11 @@ const item = (over = {}) => ({
       items = [card(9, '2026-12-30'), ...items]; pending = 3; await wake();
       await page.waitForSelector('.hero-card[href="#/daily/9"]');
       await page.waitForSelector('#toast.on:has-text("今日文章到了")');
-      assert.equal(await page.textContent('#tabbar a:has-text("复核") b'), '3');
-      await page.click('#tabbar a:has-text("复核")'); await page.waitForFunction(() => document.querySelectorAll('.row').length === 3);
-      pending = 4; await wake(); await page.waitForFunction(() => document.querySelectorAll('.row').length === 4);
+      assert.equal(await page.textContent('#tabbar a:has-text("管理") b'), '3');
+      await page.click('#tabbar a:has-text("管理")'); await page.waitForFunction(() => document.querySelectorAll('a[href^="#/review/"]').length === 3);
+      pending = 4; await wake(); await page.waitForFunction(() => document.querySelectorAll('a[href^="#/review/"]').length === 4);
       down = true; await wake(); await page.waitForTimeout(300);
-      assert.equal(await page.locator('.row').count(), 4, '服务断开时保留现有内容'); down = false;
+      assert.equal(await page.locator('a[href^="#/review/"]').count(), 4, '服务断开时保留现有内容'); down = false;
       await page.click('#tabbar a:has-text("学习")'); await page.waitForSelector('#q'); await page.waitForTimeout(200); await page.fill('#q', '课');
       items = [card(10, '2026-12-30'), ...items]; await wake(); await page.waitForFunction(() => document.querySelector('#tabbar a:nth-child(2) b')?.textContent === '2');
       assert.equal(await page.inputValue('#q'), '课'); assert.equal(await page.evaluate(() => document.activeElement.id), 'q');
@@ -337,6 +337,74 @@ const item = (over = {}) => ({
         await page.waitForSelector('.hero-card');
         assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#veil')).height), want);
       }
+    },
+    async '卡片样式：同主题连续 14 篇画面都不同，没有新文章时每天换一篇往期推荐'() {
+      const { page } = await open('user', { 'GET /daily-articles': list(Array.from({ length: 6 }, (_, i) => card(20 + i, '2026-12-2' + (9 - i)))) });
+      await page.waitForSelector('.hero-card');
+      const got = await page.evaluate(() => ({ known: [[0, 1], [1, 435], [3, 8], [6, 10], [9, -3]].map(([t, id]) => { const l = TopicArt.look(t, id); return [l.scene, l.ink, l.layout]; }), scenes: new Set(Array.from({ length: 14 }, (_, i) => TopicArt.look(1, 100 + i).scene)).size }));
+      assert.deepEqual(got, { known: [[8, 1, 1], [8, 4, 0], [1, 10, 2], [11, 19, 1], [4, 1, 0]], scenes: 14 });
+      const seen = new Set();
+      for (let d = 0; d < 3; d++) { seen.add(await page.evaluate((n) => { const real = Date.now; Date.now = () => real() + n * 864e5; dispatchEvent(new HashChangeEvent('hashchange')); return new Promise((r) => setTimeout(() => { Date.now = real; r(document.querySelector('.hero-card').getAttribute('href')); }, 250)); }, d)); }
+      assert.equal(seen.size, 3, '三天推荐三篇不同的');
+    },
+    async '学习安排：组员进不去，管理员能排序、改篇数，忙时不重复提交'() {
+      const u = await open('user', {}, { hash: '#/steer' }); await u.page.waitForURL(/#\/home$/); assert.ok(!u.calls.some((c) => c.key.includes('steer')));
+      let queue = [1, 2, 3], per = 1, release; const names = { 1: '甲' + EVIL, 2: '乙', 3: '丙' };
+      const steer = () => ({ configured: true, supported: true, enabled: false, publish_at: '09:00', per_day: per, version: 'v1', auto: { score: null, marks: 0, set_by: null, unseen: 0, pending: [] }, days: null, grading: { graded: 5, waiting: 0, enabled: true, paused: null },
+        queue: queue.map((id) => ({ id, article_id: id * 10, topic_id: 1, direction_id: 5, title: names[id], level: 2, minutes: 6, source: 'S' + EVIL, stage: 'ready', auto: false, picked_by: null })),
+        topics: [{ id: 1, name: '测试设计' + EVIL, active: true, total: 3, fit: 3, next_level: 2, level_min: 1, level_max: 5, allow_code: true, directions: [], version: 't1', steered_by: null, levels: [1, 2, 3, 4, 5].map((level) => ({ level, left: 1, published: 0 })), options: [{ id: 5, name: '用例设计' + EVIL, hint: '', left: 3 }], recommended: [] }] });
+      const { page, calls } = await open('admin', { 'GET /learning-steer': steer,
+        'PUT /learning-steer/queue': () => new Promise((r) => { release = () => { queue = [2, 1, 3]; r({}); }; }),
+        'PUT /learning-steer/pace': () => ({ http: 409, detail: '别人刚改过每天的篇数' }) }, { hash: '#/steer' });
+      await page.waitForSelector('#pace'); await clean(page);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const order = () => page.locator('.row.two .h').allTextContents();
+      await page.locator('[data-act=queue]').nth(1).click(); await page.click('#sheet [data-pick=up]');
+      await page.locator('[data-act=queue]').nth(0).click({ force: true }).catch(() => {});
+      await page.waitForTimeout(150); if (await page.locator('#sheet [data-pick=down]').count()) await page.click('#sheet [data-pick=down]');
+      await page.waitForTimeout(150); assert.equal(calls.filter((c) => c.key === 'PUT /learning-steer/queue').length, 1, '上一步没完成时不再发');
+      release(); await page.waitForSelector('#toast.on:has-text("顺序已更新")');
+      assert.deepEqual(JSON.parse(calls.find((c) => c.key === 'PUT /learning-steer/queue').body), { ids: [2, 1, 3], base: [1, 2, 3] });
+      assert.match((await order())[0], /乙/);
+      await page.selectOption('#pace', '3'); await page.waitForSelector('#toast.on:has-text("别人刚改过")');
+      await page.waitForFunction(() => document.querySelector('#pace').value === '1');
+      assert.deepEqual(JSON.parse(calls.find((c) => c.key === 'PUT /learning-steer/pace').body), { per_day: 3, base: 1 });
+      await clean(page);
+    },
+    async '自动通过：关闭时明确提交空分数，别人改过时不覆盖'() {
+      let version = 'v1';
+      const { page, calls } = await open('admin', { 'GET /learning-steer': () => ({ configured: true, supported: true, enabled: false, per_day: 1, version, queue: [], topics: [], auto: { score: 85, marks: 1, set_by: '王敏' + EVIL, unseen: 0, pending: [{ title: '够分' + EVIL, score: 90, marks: 0, why: null, document_id: 1 }, { title: '自编', score: 99, marks: 0, why: 'lesson', document_id: 2 }] } }),
+        'PUT /learning-steer/auto': () => ({}) }, { hash: '#/steer/auto' });
+      await page.waitForSelector('#score'); await clean(page);
+      assert.match(await page.textContent('#app'), /待复核的有 1 篇会直接通过/); assert.match(await page.textContent('#app'), /另有 1 篇始终要你复核/);
+      await page.click('[data-act=flip]');
+      await page.click('[data-act=save]'); await page.waitForSelector('#toast.on:has-text("已关闭自动通过")');
+      const sent = JSON.parse(calls.find((c) => c.key === 'PUT /learning-steer/auto').body); assert.equal(sent.score, null); assert.equal(sent.version, 'v1');
+    },
+    async '出题：缺内容时说明，草稿留在本机，保存的格式与网页端一致'() {
+      const { page, calls } = await open('user', { 'POST /learning/quizzes': () => ({ id: 30 }), 'GET /learning/quizzes/30': quiz({ id: 30, is_creator: true, status: 'draft' }) }, { hash: '#/quiz/new/edit' });
+      await page.waitForSelector('#t'); await page.fill('#t', '新答题');
+      const add = async (k) => { await page.click('[data-act=add]'); await page.click(`#sheet [data-pick=${k}]`); await page.waitForSelector('#prompt'); };
+      await add('single_choice'); await page.click('[data-act=done]'); assert.match(await page.textContent('.err'), /请填写题干/);
+      await page.fill('#prompt', '题' + EVIL); await page.fill('[data-o="0"]', '甲'); await page.fill('[data-o="1"]', '乙' + EVIL); await page.locator('[data-act=right]').nth(1).click();
+      await page.reload(); await page.waitForSelector('#prompt'); assert.equal(await page.inputValue('#prompt'), '题' + EVIL, '刷新后草稿还在'); await page.click('[data-act=done]'); await page.waitForSelector('#t'); assert.equal(await page.inputValue('#t'), '新答题');
+      await add('fill_blank'); await page.fill('#prompt', '空 ______'); await page.fill('[data-r="0"]', '401'); await page.selectOption('#fill', 'contains'); await page.click('[data-act=done]'); await page.waitForSelector('#t');
+      await clean(page); await page.click('[data-act=save]'); await page.waitForURL(/#\/stats\/30$/);
+      const sent = JSON.parse(calls.find((c) => c.key === 'POST /learning/quizzes').body);
+      assert.equal(sent.title, '新答题'); assert.deepEqual(sent.questions.map((q) => [q.question_type, q.options, q.correct_answers]), [['single_choice', ['甲', '乙' + EVIL], ['乙' + EVIL]], ['fill_blank', [], ['401']]]);
+      assert.equal(sent.questions[1].fill_grading_mode, 'contains');
+      assert.equal(await page.evaluate(() => Object.keys(localStorage).filter((k) => localStorage.getItem(k)?.includes('新答题')).length), 0, '保存后清掉草稿');
+      await clean(page);
+    },
+    async '批阅：没给分不能保存，超出满分被拦下'() {
+      const sheet = { id: 5, username: '小王' + EVIL, status: 'submitted', submitted_at: '2026-12-29T00:00:00', total_score: null, is_preview: false, answers: [{ question_id: 72, position: 1, question_type: 'short_answer', prompt: '说明' + EVIL, max_score: 3, options: [], answer: '我的' + EVIL, awarded_score: null, reviewer_comment: null, is_correct: null }] };
+      const { page, calls } = await open('user', { 'GET /learning/quizzes/7': quiz({ is_creator: true, status: 'closed' }), 'GET /learning/quizzes/7/submissions': [sheet], 'GET /learning/quizzes/7/stats': { submitted_count: 1, expected_count: 1, graded_count: 0, questions: [] }, 'PUT /learning/quizzes/7/submissions/5/grade': {} }, { hash: '#/stats/7/sub/5' });
+      await page.waitForSelector('#sum'); await clean(page);
+      await page.locator('[data-act=save]').last().click(); assert.match(await page.textContent('.err'), /还没有给分/);
+      await page.fill('.mark-row input', '4'); await page.locator('[data-act=save]').last().click(); assert.match(await page.textContent('.err'), /0 到 3/);
+      assert.ok(!calls.some((c) => c.key.startsWith('PUT')));
+      await page.fill('.mark-row input', '2.5'); await page.locator('[data-act=save]').last().click(); await page.waitForSelector('#toast.on:has-text("批阅已保存")');
+      const g = JSON.parse(calls.find((c) => c.key.startsWith('PUT')).body).grades[0]; assert.equal(g.question_id, 72); assert.equal(g.awarded_score, 2.5);
     },
     async '登录过期回到登录页'() {
       const { page } = await open('user', { 'GET /auth/me': { http: 401, detail: 'x' } });

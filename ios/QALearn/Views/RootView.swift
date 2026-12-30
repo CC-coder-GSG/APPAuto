@@ -44,7 +44,7 @@ struct MainTabs: View {
             Tab("考试", systemImage: "checklist", value: AppTab.exam) { stack(.exam) { ExamView() } }
                 .badge(model.todo.count)
             if model.user?.isAdmin == true {
-                Tab("复核", systemImage: "text.badge.checkmark", value: AppTab.review) { stack(.review) { ReviewListView() } }
+                Tab("管理", systemImage: "text.badge.checkmark", value: AppTab.review) { stack(.review) { ReviewListView() } }
                     .badge(model.pendingReviews)
             }
             Tab(value: AppTab.search, role: .search) { stack(.search) { SearchView() } }
@@ -69,7 +69,16 @@ struct MainTabs: View {
                 case .content(let id): expanding(route) { ContentDetailView(id: id) }
                 case .health: HealthView()
                 case .result(let id): ResultView(id: id)
-                case .stats(let id): StatsView(id: id)
+                case .stats(let id): QuizAdminView(id: id)
+                case .sheet(let quiz, let id): GradeView(quiz: quiz, id: id)
+                case .steer: SteerView()
+                case .steerTopic(let id): SteerTopicView(id: id)
+                case .steerRead(let id): SteerReadView(id: id)
+                case .plan: PlanView()
+                case .oldTopics: OldTopicsView()
+                case .oldTopic(let id): OldTopicView(id: id)
+                case .oldGrade(let id): OldGradeView(id: id)
+                case .oldRank(let id): OldRankView(id: id)
                 case .review(let id): ReviewDetailView(id: id)
                 }
             }
@@ -97,7 +106,7 @@ struct LoginView: View {
 
     var body: some View {
         ZStack {
-            ArtView(topic: 1).overlay(Color(red: 0.2, green: 0.05, blue: 0.02).opacity(0.28)).ignoresSafeArea()
+            ArtView(topic: 1, id: 36).overlay(Color(red: 0.2, green: 0.05, blue: 0.02).opacity(0.28)).ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Image(.brand).resizable().scaledToFit().frame(width: 76).foregroundStyle(.white).accessibilityHidden(true)
@@ -168,6 +177,7 @@ struct ServerSheet: View {
                 }
                 Button("恢复默认地址") { text = AppModel.defaultServer.absoluteString }
             }
+            .paper()
             .navigationTitle("服务器地址").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消", systemImage: "xmark") { dismiss() } }

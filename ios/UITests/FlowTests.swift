@@ -15,6 +15,9 @@ import XCTest
         app.launch()
     }
 
+    /// 失败时留一张当时的画面。
+    override func tearDown() async throws { if (testRun?.failureCount ?? 0) > 0, app != nil { shot("失败-\(invocation.map { NSStringFromSelector($0.selector) } ?? "")") } }
+
     private func shot(_ name: String) {
         Thread.sleep(forTimeInterval: 0.7)
         guard let dir = env["SHOTS"] else { return }
@@ -98,7 +101,8 @@ import XCTest
         find(button("测试基础培训.pptx"))
         shot("32-files")
         button("测试基础培训.pptx").tap()
-        find(app.navigationBars.containing(NSPredicate(format: "identifier CONTAINS 'pptx'")).firstMatch, 60)
+        try await Task.sleep(for: .seconds(6)); shot("33-ppt-open")
+        find(app.navigationBars.containing(NSPredicate(format: "identifier CONTAINS '测试基础培训'")).firstMatch, 60)
         shot("33-ppt")
 
         guard let push = env["PUSH"], let url = URL(string: push) else { return }
@@ -169,7 +173,7 @@ import XCTest
 
     func testAdminReview() {
         login("admin", "admin")
-        find(app.tabBars.buttons["复核"], 15).tap()
+        find(app.tabBars.buttons["管理"], 15).tap()
         find(button("大规模测试的稳定性")).tap()
         find(app.buttons["通过"])
         shot("21-review")
@@ -193,5 +197,205 @@ import XCTest
         find(text("已通过，"))
         XCTAssertFalse(app.buttons["退回"].exists, "处理过的不能再处理")
         shot("24-passed")
+    }
+
+    // MARK: 手机上管理
+
+    private func toast(_ part: String, file: StaticString = #filePath, line: UInt = #line) { _ = find(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch, 8, file: file, line: line) }
+    private func type(_ field: String, _ value: String) {
+        let e = app.textFields[field].exists ? app.textFields[field] : app.textViews[field]
+        find(e).tap(); e.typeText(value)
+    }
+    /// 滚到能点的位置再点。
+    private func reach(_ e: XCUIElement, _ times: Int = 12, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<times where !(e.exists && e.isHittable && e.frame.midY < app.frame.height * 0.86) { app.swipeUp(velocity: .slow) }
+        Thread.sleep(forTimeInterval: 0.6) // 等惯性滚动停下，否则这一下只会让它停住
+        XCTAssertTrue(e.exists && e.isHittable, "点不到：\(e)", file: file, line: line)
+        e.tap()
+    }
+
+    /// 改篇数 → 调顺序 → 设门槛 → 选文章 → 改方向 → 阅读页翻篇
+    func testSteering() {
+        login("admin", "admin")
+        find(app.tabBars.buttons["管理"], 15).tap()
+        find(button("学习安排"))
+        shot("40-manage")
+        button("学习安排").tap()
+        find(text("接下来推送"))
+        shot("41-steer")
+        button("每天推几篇").tap()
+        find(app.buttons["3 篇"].firstMatch).tap()
+        toast("已改为每天 3 篇")
+        let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '调整：'"))
+        let second = find(more.element(boundBy: 1)).label
+        reach(more.element(boundBy: 1))
+        shot("42-steer-menu")
+        find(app.buttons["上移"]).tap()
+        toast("顺序已更新")
+        XCTAssertEqual(more.element(boundBy: 0).label, second)
+        app.swipeDown(); app.swipeDown()
+
+        find(button("自动通过")).tap()
+        find(app.navigationBars["自动通过"])
+        shot("43-auto")
+        app.buttons["保存"].tap()
+        toast("门槛已保存")
+
+        reach(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '测试设计与方法'")).firstMatch)
+        find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '推这篇'")).firstMatch)
+        shot("44-topic")
+        find(button("调整方向")).tap()
+        find(app.navigationBars.buttons["保存"])
+        shot("45-way")
+        app.buttons["保存"].tap()
+        toast("方向已保存")
+        Thread.sleep(forTimeInterval: 2.5) // 等列表按新方向重新取完
+        let pin = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '推这篇'")).firstMatch
+        reach(pin)
+        toast("已排入")
+        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS '分钟'")).firstMatch
+        find(first).tap()
+        find(text("讲什么"))
+        shot("46-read")
+        find(app.buttons["下一篇"]).tap()
+        find(app.navigationBars.containing(NSPredicate(format: "identifier BEGINSWITH '2 /'")).firstMatch)
+        app.navigationBars.buttons.firstMatch.tap()
+        find(button("调整方向"))
+        app.navigationBars.buttons.firstMatch.tap()
+        find(text("学习安排"))
+        app.navigationBars.buttons.firstMatch.tap()
+        find(button("来源与备稿")).tap()
+        find(text("来源"))
+        shot("47-plan")
+        app.navigationBars.buttons.firstMatch.tap()
+        find(app.segmentedControls.buttons.matching(NSPredicate(format: "label BEGINSWITH '自动通过'")).firstMatch).tap()
+        find(button("变异测试")).tap()
+        find(text("已自动通过，"))
+        shot("48-auto-item")
+        XCTAssertTrue(app.buttons["退回"].exists && app.buttons["通过"].exists, "自动通过的可以确认，也可以撤下")
+    }
+
+    /// 建课程 → 发布 → 出题 → 中途退出能恢复 → 开始答题
+    func testAuthoring() {
+        login("wangmin", "pass1234")
+        find(app.tabBars.buttons["学习"], 15).tap()
+        find(app.buttons["新建"]).tap()
+        find(app.buttons["资料"].firstMatch)
+        let tabs = app.segmentedControls.firstMatch.frame
+        app.buttons.matching(identifier: "课程").allElementsBoundByIndex.first { !$0.frame.intersects(tabs) }!.tap()
+        find(app.navigationBars["新建内容"])
+        app.buttons["保存"].tap()
+        find(text("请输入标题"))
+        type("标题", "接口断言进阶")
+        shot("50-content-form")
+        app.buttons["保存"].tap()
+        find(text("附件与链接"))
+        shot("51-content-owner")
+        reach(button("发布给团队"))
+        toast("已发布")
+        reach(button("出一份随课答题"))
+        type("标题", "断言小测")
+        app.buttons["添加题目"].tap()
+        find(app.buttons["单选题"]).tap()
+        type("题干", "断言应先验证什么？")
+        type("选项 A", "业务结果"); type("选项 B", "状态码")
+        find(app.buttons["A 设为正确答案"]).tap()
+        shot("52-question")
+        app.buttons["完成"].firstMatch.tap()
+        find(text("1 题，共 2 分"))
+        app.buttons["关闭"].firstMatch.tap()
+        reach(button("出一份随课答题"))
+        find(text("已恢复上次没保存的内容"))
+        app.buttons["添加题目"].tap()
+        find(app.buttons["简答题"]).tap()
+        type("题干", "举一个断言失效的例子")
+        app.buttons["完成"].firstMatch.tap()
+        find(text("2 题，共 7 分"))
+        shot("53-questions")
+        app.buttons["保存"].tap()
+        find(app.buttons["开始答题"])
+        shot("54-draft")
+        app.buttons["更多操作"].tap()
+        find(app.buttons["预览答题"]).tap()
+        find(button("业务结果")).tap()
+        app.buttons["下一题"].tap()
+        find(app.buttons["交卷"]).tap()
+        app.alerts.buttons["交卷"].tap()
+        find(app.buttons["开始答题"]).tap()
+        find(app.buttons["开始"]).tap()
+        find(app.buttons["结束答题"])
+        shot("55-open")
+        app.segmentedControls.buttons.element(boundBy: 1).tap()
+        find(button("我的预览")).tap()
+        find(app.textFields["第 1 题得分"])
+        shot("56-grade")
+        app.buttons["保存批阅"].tap()
+        find(text("第 2 题还没有给分"))
+        reach(app.buttons["给 5 分"])
+        app.buttons["保存批阅"].tap()
+        toast("批阅已保存")
+        find(button("我的预览"))
+    }
+
+    /// 历史主题：建主题 → 出题 → 发布 → 公示
+    func testOldTopics() {
+        login("lijun", "pass1234")
+        find(app.tabBars.buttons["学习"], 15).tap()
+        reach(button("历史主题与考核"))
+        find(app.buttons["新建主题"]).tap()
+        type("标题", "旧版主题联调")
+        app.buttons["创建"].tap()
+        find(button("我来出题，开始新一轮")).tap()
+        find(app.buttons["添加题目"])
+        Thread.sleep(forTimeInterval: 1)
+        app.buttons["添加题目"].tap()
+        find(app.buttons["判断题"]).tap()
+        type("题干", "地球是平的")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)))
+        Thread.sleep(forTimeInterval: 0.8)
+        app.segmentedControls.buttons["错"].tap()
+        shot("60-judge")
+        app.buttons["完成"].firstMatch.tap()
+        find(app.buttons["发布答题"]).tap()
+        app.alerts.buttons["发布"].tap()
+        find(app.buttons["批改"]).tap()
+        find(text("没有需要批改的简答题"))
+        app.buttons["完成批改并公示成绩"].tap()
+        app.alerts.buttons["公示"].tap()
+        find(text("没有参加："))
+        shot("61-rank")
+        app.navigationBars.buttons.firstMatch.tap()
+        find(app.buttons["看成绩"])
+        shot("62-topic")
+        app.buttons["更多操作"].tap()
+        find(app.buttons["删除主题"]).tap()
+        find(app.buttons["删除"]).tap()
+        toast("主题已删除")
+    }
+
+    /// 从照片上传附件 → 删除（打开附件见 testArticleExtras）
+    func testUpload() {
+        login("wangmin", "pass1234")
+        find(app.tabBars.buttons["学习"], 15).tap()
+        find(button("不稳定测试排查清单")).tap()
+        reach(app.buttons["添加附件"].firstMatch)
+        find(app.buttons["从照片选择"]).tap()
+        let photo = app.scrollViews.images.matching(NSPredicate(format: "label CONTAINS '照片' OR identifier BEGINSWITH 'PXG'")).element(boundBy: 5)
+        find(photo, 20)
+        Thread.sleep(forTimeInterval: 1.5)
+        photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() // 选择器在另一个进程里，只能按坐标点
+        Thread.sleep(forTimeInterval: 1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.904, dy: 0.165)).tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '照片' AND label CONTAINS 'B'")).firstMatch
+        find(row, 60)
+        let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '更多操作：照片'")).firstMatch
+        reach(more)
+        find(app.buttons["生成分享码"])
+        shot("71-file-menu")
+        app.buttons["删除附件"].tap()
+        find(text("删除后无法恢复"))
+        app.buttons.matching(identifier: "删除").allElementsBoundByIndex.first { $0.isHittable }!.tap() // 页面下方还有一个“删除”，被对话框挡着
+        toast("附件已删除")
+        XCTAssertFalse(row.exists)
     }
 }

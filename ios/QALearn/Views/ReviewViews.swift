@@ -3,21 +3,32 @@ import SwiftUI
 /// 译文复核，只对管理员显示；真正的权限判断在服务端。
 struct ReviewListView: View {
     @Environment(AppModel.self) private var model
-    @State private var tab = "pending"
     @State private var list: ReviewList?
+    @State private var autoCount: Int?
     @State private var error: String?
 
     var body: some View {
+        @Bindable var model = model
+        let tab = model.reviewTab
         Page(spacing: 18) {
-            Picker("状态", selection: $tab) { Text("待复核").tag("pending"); Text("已处理").tag("done") }.pickerStyle(.segmented)
+            Rows {
+                NavigationLink(value: Route.steer) { HStack(spacing: 14) { Lead(icon: "calendar.badge.clock"); RowText(title: "学习安排", note: "每天推几篇、推哪些、每个板块往哪个方向"); Chevron() } }.buttonStyle(.plain)
+                NavigationLink(value: Route.plan) { HStack(spacing: 14) { Lead(icon: "tray.full", tint: .inkSoft); RowText(title: "来源与备稿", note: "各网站的采集情况，准备中的文章"); Chevron() } }.buttonStyle(.plain)
+            }
+            SectionTitle("内容复核").padding(.top, 8)
+            Picker("状态", selection: $model.reviewTab) {
+                Text("待复核").tag("pending")
+                if autoCount != nil { Text((autoCount ?? 0) > 0 ? "自动通过 \(autoCount!)" : "自动通过").tag("auto") }
+                Text("已处理").tag("done"); Text("全部").tag("all")
+            }.pickerStyle(.segmented)
             if let list {
                 if !list.configured { ContentUnavailableView("内容复核还没有配置", systemImage: "gearshape", description: Text("需要系统管理员在服务器上设置")) }
-                else if list.items.isEmpty { ContentUnavailableView(tab == "done" ? "还没有处理过的内容" : "都复核完了", systemImage: "checkmark.seal", description: Text(tab == "done" ? "" : "有新的译文需要确认时会显示在这里")) }
+                else if list.items.isEmpty { ContentUnavailableView(["done": "还没有处理过的内容", "auto": "没有自动通过的文章", "all": "还没有内容"][tab] ?? "都复核完了", systemImage: "checkmark.seal", description: Text(["pending": "有新的译文需要确认时会显示在这里", "auto": "在学习安排里设定门槛后，达到的译文会出现在这里"][tab] ?? "")) }
                 else { RowList(data: list.items) { row($0) } }
             } else if let error { ContentUnavailableView("没有打开", systemImage: "exclamationmark.triangle", description: Text(error)) }
             else { ProgressView().frame(maxWidth: .infinity, minHeight: 240) }
         }
-        .navigationTitle("复核")
+        .navigationTitle("管理")
         .onChange(of: tab) { list = nil }
         .task(id: tab) { await load() }
         .onAppear { if list != nil { Task { await load() } } }
@@ -26,9 +37,10 @@ struct ReviewListView: View {
     }
 
     private func load() async {
+        let tab = model.reviewTab
         do {
             let r: ReviewList = try await model.api.get("/content-review/items", query: ["status": tab])
-            if !Task.isCancelled { list = r; error = nil; model.pendingReviews = r.pendingCount }
+            if !Task.isCancelled, tab == model.reviewTab { list = r; autoCount = r.autoCount; error = nil; model.pendingReviews = r.pendingCount }
         } catch { self.error = model.handle(error, quiet: list == nil) }
     }
 
@@ -36,11 +48,11 @@ struct ReviewListView: View {
         NavigationLink(value: Route.review(x.documentId)) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
-                    RowText(title: x.title, detail: x.sourceTitle)
-                    HStack(spacing: 6) {
-                        if x.gateStatus != "review" { Tag(Gate.label(x.gateStatus), x.gateStatus == "ready" ? .good : ["blocked", "rejected"].contains(x.gateStatus) ? .bad : .inkSoft) }
+                    RowText(title: x.title, detail: x.kind == .lesson ? "团队自编课程" : x.kind == .original ? "中文原文" : x.sourceTitle)
+                    FlowTags {
+                        if x.status != "review" { Tag(Gate.label(x.status), x.gateStatus == "ready" ? .good : ["blocked", "rejected"].contains(x.gateStatus) ? .bad : .inkSoft) }
                         if x.flagCount > 0 { Tag("\(x.flagCount) 处要核对", .accentColor) }
-                        Tag("译文 \(x.translationVersion)")
+                        Tag("版本 \(x.translationVersion)")
                     }
                     if let r = x.review { Text("\(r.reviewer)，\(When.text(r.reviewedAt))").font(.footnote).foregroundStyle(Color.inkSoft) }
                 }
@@ -104,7 +116,7 @@ struct ReviewDetailView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     header(x)
-                    Picker("显示", selection: $mode) { Text("对照").tag("pair"); Text("译文").tag("zh"); Text("原文").tag("en") }.pickerStyle(.segmented)
+                    if x.kind == .translation { Picker("显示", selection: $mode) { Text("对照").tag("pair"); Text("译文").tag("zh"); Text("原文").tag("en") }.pickerStyle(.segmented) }
                     ForEach(x.sections) { s in section(x, s).id(s.no) }
                     notes(x)
                 }
@@ -124,36 +136,41 @@ struct ReviewDetailView: View {
 
     @ViewBuilder private func header(_ x: ReviewItem) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Tag(Gate.label(x.gateStatus), x.gateStatus == "ready" ? .good : ["blocked", "rejected"].contains(x.gateStatus) ? .bad : .accentColor)
+            Tag(Gate.label(x.status), x.gateStatus == "ready" ? .good : ["blocked", "rejected"].contains(x.gateStatus) ? .bad : .accentColor)
             Text(draft.sections[0] ?? x.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
             if x.isEditable { Button("修改标题", systemImage: "pencil") { editing = .title }.font(.subheadline) }
-            Text(x.sourceTitle).font(.subheadline).foregroundStyle(Color.inkSoft)
-            Text([x.sourceAuthor?.nilIfBlank, "译文 \(x.translationVersion)", x.revisedBy.map { "\($0) 修改" }].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Color.inkSoft)
+            Text(x.kind == .lesson ? "团队自编课程" : x.kind == .original ? "中文原文，未翻译" : x.sourceTitle).font(.subheadline).foregroundStyle(Color.inkSoft)
+            Text([x.kind == .lesson ? nil : x.sourceAuthor?.nilIfBlank, "版本 \(x.translationVersion)", x.revisedBy.map { "\($0) 修改" }].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Color.inkSoft)
             if let u = x.sourceUrl?.webURL { Link(destination: u) { Label("查看原文", systemImage: "safari") }.font(.subheadline) }
         }
         if let r = x.review { Notice(icon: r.allowed ? "checkmark.circle.fill" : "xmark.circle.fill", text: "\(r.reviewer) \(r.allowed ? "已通过" : "已退回")，\(When.text(r.reviewedAt))\n\(r.reason)", tint: r.allowed ? .good : .bad) }
-        if !x.errors.isEmpty { Notice(icon: "xmark.octagon", text: "自动检查发现错误，不能直接通过。请修改标出的段落，或在网页端处理。", tint: .bad) }
+        if !x.errors.isEmpty { Notice(icon: "xmark.octagon", text: "自动检查发现错误，不能直接通过。请修改标出的段落，或退回重新翻译。", tint: .bad) }
         if x.gateStatus == "audit_required" { Notice(icon: "hourglass", text: "正在自动检查，约一分钟后可以复核，页面会自动更新。") }
-        if x.gateStatus == "stale_source" { Notice(icon: "arrow.triangle.2.circlepath", text: "原文已经更新，这份译文不再需要复核。") }
+        if x.gateStatus == "stale_source" { Notice(icon: "arrow.triangle.2.circlepath", text: x.isStale ? "原文已经更新，这份自动通过的旧译文仍可能在读者那里。需要的话可以退回，会马上撤下。" : "原文已经更新，这份译文不再需要复核。") }
+        if x.isPassed, let a = x.autoPass { Notice(icon: "checkmark.circle", text: "已自动通过，\(When.text(a.passedAt))\n评分 \((a.score ?? 0).points)（门槛 \((a.minScore ?? 0).points)），自动检查标出 \(a.marks ?? 0) 处。还没有人看过；发现问题可以修改，或直接退回，已经推送的会马上撤下。", tint: .good) }
+        ForEach(x.siblings ?? [], id: \.documentId) { s in
+            NavigationLink(value: Route.review(s.documentId)) { Notice(icon: "doc.on.doc", text: "同一篇文章还有译文 \(s.translationVersion)（\(Gate.label(s.gateStatus))），两份分别复核，点按查看", tint: .inkSoft) }.buttonStyle(.plain)
+        }
         if let next = x.supersededBy { NavigationLink(value: Route.review(next)) { Notice(icon: "arrow.right.circle", text: "这一版已被修改，点按查看最新版") }.buttonStyle(.plain) }
-        ForEach((x.errors + x.flags).filter { $0.section == nil }, id: \.self) { Notice(icon: "flag", text: "\($0.label)：\($0.hint)") }
+        ForEach((x.errors + x.flags).filter { $0.section == nil && !(x.kind != .translation && $0.code == "HUMAN_REVIEW") }, id: \.self) { Notice(icon: "flag", text: "\($0.label)：\($0.hint)") }
     }
 
     private func terms(_ x: ReviewItem) -> [TermNote] { x.termNotes.enumerated().map { draft.notes[$0] ?? $1 } }
 
     private func section(_ x: ReviewItem, _ s: ReviewItem.Section) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let solo = x.kind != .translation // 只有一份中文正文
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text("\(s.no)").monospacedDigit()
-                if s.isSame { Text("与原文一致") }
+                if s.isSame, x.kind == .translation { Text("与原文一致") }
                 if draft.sections[s.no] != nil { Tag("已修改", .good) }
                 ForEach(Array(Set(s.flags.map(\.label))).sorted(), id: \.self) { Tag($0, .accentColor) }
             }
             .font(.footnote).foregroundStyle(Color.inkSoft)
-            if mode != "en" || s.isSame { MarkdownView(draft.sections[s.no] ?? s.target, notes: terms(x)) }
-            if mode != "zh", !s.isSame { if mode == "pair" { Divider() }; MarkdownView(s.source, soft: mode == "pair", notes: terms(x), english: true) }
+            if solo || mode != "en" || s.isSame { MarkdownView(draft.sections[s.no] ?? s.target, notes: terms(x)) }
+            if !solo, mode != "zh", !s.isSame { if mode == "pair" { Divider() }; MarkdownView(s.source, soft: mode == "pair", notes: terms(x), english: true) }
             ForEach(s.flags, id: \.self) { Text($0.hint).font(.footnote).foregroundStyle(Color.accentColor) }
-            if x.isEditable, mode != "en", !(s.isSame && s.isCode) { Button("修改这一段", systemImage: "pencil") { editing = .section(s.no) }.font(.subheadline) }
+            if x.isEditable, solo || mode != "en", x.kind == .lesson || !(s.isSame && s.isCode) { Button("修改这一段", systemImage: "pencil") { editing = .section(s.no) }.font(.subheadline) }
         }
         .card(padding: 18)
         .overlay { if !s.flags.isEmpty { RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.accentColor, lineWidth: 1.5) } }
@@ -181,7 +198,7 @@ struct ReviewDetailView: View {
     }
 
     @ViewBuilder private func bar(_ x: ReviewItem) -> some View {
-        if draft.count > 0 || x.isPending {
+        if draft.count > 0 || x.canReject {
             GlassEffectContainer(spacing: 12) {
                 HStack(spacing: 12) {
                     if draft.count > 0 {
@@ -190,7 +207,7 @@ struct ReviewDetailView: View {
                         Button { Task { await save(x) } } label: { Group { if saving { ProgressView() } else { Text("保存 \(draft.count) 处修改") } }.frame(maxWidth: .infinity, minHeight: 30) }.buttonStyle(.glassProminent).disabled(saving)
                     } else {
                         Button { deciding = "reject" } label: { Text("退回").foregroundStyle(Color.bad).frame(maxWidth: .infinity, minHeight: 30) }.buttonStyle(.glass)
-                        Button { deciding = "allow" } label: { Text("通过").frame(maxWidth: .infinity, minHeight: 30) }.buttonStyle(.glassProminent)
+                        if x.isPending { Button { deciding = "allow" } label: { Text("通过").frame(maxWidth: .infinity, minHeight: 30) }.buttonStyle(.glassProminent) }
                     }
                 }
                 .font(.headline).controlSize(.large)
@@ -237,11 +254,12 @@ private struct EditSheet: View {
                     Section(note.en) { TextField("译法", text: $term); TextField("注释", text: $text, axis: .vertical).lineLimit(4...10) }
                     Section {} footer: { Text("改译法不会自动替换正文，正文里的词要逐段修改。") }
                 } else {
-                    Section("原文") { MarkdownView(section?.source ?? item.sourceTitle, soft: true).font(.subheadline) }
-                    Section { TextField("译文", text: $text, axis: .vertical).lineLimit(4...30) } header: { Text("译文") } footer: { if section != nil { Text("星号、反引号和方括号是排版标记，请保留原有的数量和链接地址。") } }
+                    if item.kind == .translation { Section("原文") { MarkdownView(section?.source ?? item.sourceTitle, soft: true).font(.subheadline) } }
+                    Section { TextField("译文", text: $text, axis: .vertical).lineLimit(4...30) } header: { Text(item.kind == .translation ? "译文" : "正文") } footer: { if section != nil { Text("星号、反引号和方括号是排版标记，请保留原有的数量和链接地址。") } }
                 }
                 if let error { Text(error).foregroundStyle(Color.bad) }
             }
+            .paper()
             .navigationTitle(note != nil ? "修改术语注释" : section.map { "修改第 \($0.no) 段" } ?? "修改标题").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消", systemImage: "xmark") { dismiss() } }
@@ -288,7 +306,11 @@ private struct DecisionSheet: View {
     @State private var reason = ""
     @State private var error: String?
     @State private var sending = false
-    private var common: [String] { allow ? ["已对照原文，译文准确", "标记处与原文意思一致", "用词与团队习惯一致"] : ["有漏译", "意思与原文不符", "术语不正确", "语句不通顺", "语气比原文绝对"] }
+    private var common: [String] {
+        if item.kind == .lesson { return allow ? ["内容准确，适合当前基础", "例子贴近我们的工作"] : ["难度不合适", "例子需要修改", "有内容写错"] }
+        if item.kind == .original { return allow ? ["内容准确，适合推送", "适合当前基础"] : ["难度不合适", "内容过时", "有内容写错"] }
+        return allow ? ["已对照原文，译文准确", "标记处与原文意思一致", "用词与团队习惯一致"] : ["有漏译", "意思与原文不符", "术语不正确", "语句不通顺", "语气比原文绝对"]
+    }
 
     var body: some View {
         NavigationStack {
@@ -303,7 +325,7 @@ private struct DecisionSheet: View {
                     }
                     TextField("也可以自己写", text: $reason, axis: .vertical).lineLimit(2...6)
                 } header: { Text(allow ? "通过的依据（必填）" : "退回的原因（必填）") } footer: {
-                    Text((allow ? "通过后进入每日文章的排期，到时会发布给团队。" : "退回后这份译文不会被使用。") + "结论保存后不能修改。")
+                    Text((allow ? "通过后进入每日文章的排期，到时会发布给团队。" : "退回后\(item.kind.thing)不会被使用\(item.autoPass == nil ? "" : "，已经推送的会马上撤下")。") + "结论保存后不能修改。")
                 }
                 if let error { Text(error).foregroundStyle(Color.bad) }
                 Section {
@@ -311,7 +333,8 @@ private struct DecisionSheet: View {
                         .disabled(sending || reason.trimmed.count < 2)
                 }
             }
-            .navigationTitle(allow ? "通过这份译文" : "退回这份译文").navigationBarTitleDisplayMode(.inline)
+            .paper()
+            .navigationTitle((allow ? "通过" : "退回") + item.kind.thing).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消", systemImage: "xmark") { dismiss() } } }
         }
         .interactiveDismissDisabled(sending)

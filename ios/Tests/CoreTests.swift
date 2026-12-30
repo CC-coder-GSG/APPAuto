@@ -47,12 +47,11 @@ import XCTest
     func testFeaturePick() {
         func card(_ id: Int, _ day: String, _ read: Bool) -> DailyCard { DailyCard(id: id, day: day, topicId: 9, topic: "t", title: "a", source: "s", minutes: 1, difficulty: 1, reason: nil, read: read) }
         func list(_ x: [DailyCard]) -> DailyList { DailyList(configured: true, stale: nil, today: "2026-12-30", state: "published", publishAt: nil, topics: nil, items: x, more: nil) }
-        let c = LearnContent(id: 4, kind: "course", title: "课", description: nil, body: nil, resourceUrl: nil, published: true, creatorName: "a", createdAt: nil, files: [])
+        let c = LearnContent(id: 4, kind: "course", title: "课", description: nil, body: nil, resourceUrl: nil, published: true, creatorId: 1, creatorName: "a", createdAt: nil, files: [])
         XCTAssertEqual(Feature.pick(list([card(9, "2026-12-30", true), card(8, "2026-12-30", false)]), [c]).map(\.route), [.daily(8), .daily(9)])
         XCTAssertEqual(Feature.pick(list([card(7, "2026-12-29", true), card(6, "2026-12-28", false)]), [c]).map(\.route), [.daily(6)])
         XCTAssertEqual(Feature.pick(list([card(7, "2026-12-29", true)]), [c]).map(\.route), [.content(4)])
         XCTAssertEqual(Feature.pick(.empty, []), [])
-        XCTAssertEqual([nil, 0, 1, 6, 7].map(ArtView.scene), [0, 0, 1, 6, 0])
     }
 
     func testServerAddress() {
@@ -100,5 +99,66 @@ import XCTest
         XCTAssertEqual(API.message(409, Data(#"{"detail":"已被处理"}"#.utf8)), "已被处理")
         XCTAssertEqual(API.message(422, Data(#"{"detail":[{"msg":"Value error, 请填写复核理由"}]}"#.utf8)), "请填写复核理由")
         XCTAssertEqual(API.message(502, Data("<html>".utf8)), "操作失败（502）")
+    }
+
+    /// 画面、配色、版式的算法要与手机网页一致，同一篇文章两端看到同一张图。
+    func testArtLook() {
+        let got = [(0, 1), (1, 435), (3, 8), (6, 10), (9, -3)].map { t, id in let l = ArtLook(topic: t, id: id); return [l.scene, l.ink, l.layout] }
+        XCTAssertEqual(got, [[8, 1, 1], [8, 4, 0], [1, 10, 2], [11, 19, 1], [4, 1, 0]])
+        for t in 1...6 { XCTAssertEqual(Set((100..<114).map { ArtLook(topic: t, id: $0).scene }).count, 14, "连续 14 篇画面不能重复") }
+    }
+
+    func testQuestionForm() throws {
+        var q = QuestionForm(.singleChoice)
+        XCTAssertEqual(q.lack(), "请填写题干"); q.prompt = "题"
+        XCTAssertEqual(q.lack(), "至少要有两个选项")
+        q.options[0].text = "甲"; q.options[1].text = " 甲 "
+        XCTAssertEqual(q.lack(), "选项内容不能重复"); q.options[1].text = "乙"
+        XCTAssertEqual(q.lack(), "请选择正确答案")
+        q.setRight(q.options[2].id); XCTAssertEqual(q.lack(), "正确答案的内容还没有填写")
+        q.setRight(q.options[1].id); XCTAssertNil(q.lack())
+        XCTAssertEqual(q.options.filter(\.right).count, 1, "单选只能有一个正确答案")
+        XCTAssertEqual(q.body.options, ["甲", "乙"]); XCTAssertEqual(q.body.correctAnswers, ["乙"])
+        q.score = "1.5"; XCTAssertNil(q.lack()); XCTAssertEqual(q.lack(old: true), "分值要填整数")
+        q.score = "0"; XCTAssertEqual(q.lack(), "分值必须大于 0 且不超过 10000"); q.score = "2"
+        q.change(to: .multipleChoice); q.setRight(q.options[0].id); XCTAssertEqual(q.body.correctAnswers, ["甲", "乙"])
+        q.change(to: .singleChoice); XCTAssertEqual(q.body.correctAnswers, ["甲"])
+        var f = QuestionForm(.fillBlank); f.prompt = "______"
+        XCTAssertEqual(f.lack(), "请填写参考答案")
+        f.refs = [.init(text: "a"), .init(text: "b")]; f.mode = "match_count"; f.count = "3"
+        XCTAssertEqual(f.lack(), "匹配数量必须是正整数，且不能超过参考答案数量"); f.count = "2"; XCTAssertNil(f.lack())
+        XCTAssertEqual(f.body.matchCount, 2); XCTAssertEqual(f.body.fillGradingMode, "match_count")
+    }
+
+    func testOldQuestions() throws {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+        let qs = try d.decode([OldQuestion].self, from: Data(#"[{"id":1,"type":"single","prompt":"p","score":5,"options":[{"key":"A","text":"同"},{"key":"B","text":"同"},{"key":"C","text":"异"}],"answer":"B"},{"id":2,"type":"judge","prompt":"p","score":5,"options":null,"answer":true},{"id":3,"type":"multi","prompt":"p","score":5,"options":[{"key":"A","text":"x"},{"key":"B","text":"y"}],"answer":["A","B"]}]"#.utf8))
+        XCTAssertEqual(qs[0].paper.options, ["同（A）", "同（B）", "异"])
+        XCTAssertEqual(qs[0].reply(.text("同（B）")), .text("B")); XCTAssertEqual(qs[0].display(.text("C")), "C. 异")
+        XCTAssertEqual(qs[1].paper.options, ["对", "错"]); XCTAssertEqual(qs[1].reply(.text("错")), .text("false")); XCTAssertEqual(qs[1].display(qs[1].answer), "对")
+        XCTAssertEqual(qs[2].reply(.list(["y"])), .list(["B"]))
+        XCTAssertEqual(qs[2].display(nil), "未作答")
+        for q in qs.dropFirst() { let b = QuestionForm(q).oldBody; XCTAssertEqual(b.type, q.type); XCTAssertEqual(b.answer?.picks, q.answer?.picks) }
+    }
+
+    func testFileRules() {
+        XCTAssertNil(FileRules.problem("课件.PPTX", limited: true)); XCTAssertNil(FileRules.problem("路线.dxf", limited: false))
+        XCTAssertEqual(FileRules.problem("路线.dxf", limited: true), "这里不支持 .dxf 文件"); XCTAssertEqual(FileRules.problem("无后缀", limited: true), "文件名缺少后缀")
+        XCTAssertNotNil(FileRules.problem("a/b.pdf", limited: false)); XCTAssertNotNil(FileRules.problem("  ", limited: false))
+        XCTAssertEqual(FileRules.code(" 05 51 "), "0551"); XCTAssertEqual(FileRules.code("https://a.com/x?type=1&code=AB12"), "AB12")
+        XCTAssertNil(FileRules.code("12")); XCTAssertNil(FileRules.code("../1234"))
+    }
+
+    func testSteerBatches() throws {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+        func steer(_ days: String) throws -> Steer { try d.decode(Steer.self, from: Data(#"{"configured":true,"supported":true,"per_day":2,"days":\#(days),"queue":[\#((1...5).map { #"{"id":\#($0),"article_id":\#($0),"title":"t","minutes":4}"# }.joined(separator: ","))]}"#.utf8)) }
+        let plain = try steer("null").batches
+        XCTAssertEqual(plain.map(\.items.count), [2, 2, 1]); XCTAssertEqual(plain.map(\.name), ["第 1 天", "第 2 天", "第 3 天"]); XCTAssertEqual(plain.map(\.isThin), [true, true, false])
+        let dated = try steer(#"[{"day":"2026-12-31","room":1},{"day":"2027-01-04","room":2}]"#).batches
+        XCTAssertEqual(dated.map(\.items.count), [1, 2, 2]); XCTAssertEqual(dated.map(\.name), ["12月31日 周四", "1月4日 周一", "第 3 天"])
+    }
+
+    func testNullIsKept() throws {
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(["a": OrNull<Int>(nil)]), as: UTF8.self), #"{"a":null}"#)
     }
 }

@@ -71,7 +71,7 @@ struct RowText: View {
             if let detail = detail?.nilIfBlank { Text(detail).font(.subheadline).foregroundStyle(Color.inkSoft).lineLimit(2) }
             if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(Color.inkSoft) }
         }
-        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) // 空白处也能点
     }
 }
 
@@ -181,4 +181,9 @@ struct Loader<Value, Content: View>: View {
             do { value = try await load() } catch { self.error = model.handle(error, quiet: true) }
         }
     }
+}
+
+extension View {
+    /// 填写页的底色与其他页面一致。加在 Form、List 上。
+    func paper() -> some View { scrollContentBackground(.hidden).background(Color.canvas) }
 }

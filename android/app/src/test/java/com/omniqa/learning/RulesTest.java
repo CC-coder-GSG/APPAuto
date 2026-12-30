@@ -1,7 +1,9 @@
 package com.omniqa.learning;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import java.time.OffsetDateTime;
 import org.junit.Test;
@@ -28,5 +30,14 @@ public class RulesTest {
         next("2026-12-30T19:30:00+08:00", "2026-12-31T09:05:00+08:00");
         next("2026-12-30T23:30:00+08:00", "2026-12-31T09:05:00+08:00");
         next("2026-12-31T22:00:00+08:00", "2027-01-01T09:05:00+08:00");
+    }
+
+    @Test
+    public void fileAddress() {
+        for (String ok : new String[] {"/learning/content-files/5/download", "/learning/materials/12/download"}) assertTrue(ok, Rules.isFilePath(ok));
+        for (String bad : new String[] {null, "", "/learning/content-files/0/download", "/learning/content-files/-1/download", "/learning/content-files/5/preview", "@evil.com/learning/content-files/5/download", "/learning/content-files/5/download?x=1", "/learning/materials/../users/1/download", "https://evil.com/learning/materials/1/download"}) assertFalse(String.valueOf(bad), Rules.isFilePath(bad));
+        assertEquals("a_b_.pdf", Rules.fileName(" a/b?.pdf "));
+        assertEquals("附件.md", Rules.fileName(".md"));
+        assertEquals("附件", Rules.fileName(null));
     }
 }

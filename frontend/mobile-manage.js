@@ -1,0 +1,752 @@
+/**
+ * 学习 App 的管理功能：学习安排、课程与资料、出题与批阅、分享码、历史主题与考核。
+ *
+ * - 规则和文案与网页端学习中心一致，权限由服务端判断，这里只决定显示什么。
+ * - 写操作同一时间只发一个；带版本号的设置被别人先改过时不覆盖，先载入最新。
+ * - 填到一半的题目和课程存在本机，保存成功或放弃后清除。
+ */
+window.MobileManage = function (M) {
+  "use strict";
+  const { S, $, $$, app, shell, store, esc, ic, num, when, size, ansText, api, getJson, send, post, toast, ask, menu, go, back, route, navbar, segs, empty, skeleton, link, plus, TYPE, DIFF, LETTER, answered, page } = M;
+  const uid = () => S.user.id;
+  const opts = (items, cur) => items.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? "selected" : ""}>${esc(t)}</option>`).join("");
+  const pickRow = (id, label, items, cur, off, hint = "") => `<label class="row pick"><span class="m"><span class="h">${label}</span>${hint ? `<span class="s">${hint}</span>` : ""}</span><select id="${id}" ${off ? "disabled" : ""}>${opts(items, cur)}</select></label>`;
+  const flip = (key, on, label, hint = "") => `<button type="button" class="row" role="switch" aria-checked="${!!on}" data-act="flip" data-k="${key}"><span class="m"><span class="h">${label}</span>${hint ? `<span class="s">${hint}</span>` : ""}</span><span class="switch" aria-hidden="true"></span></button>`;
+  const tagOf = ([t, c]) => `<span class="tag ${c}">${esc(t)}</span>`;
+  /** 提交期间按钮变灰，返回结果；失败时说明原因并恢复按钮。 */
+  let busy = false;
+  async function run(b, job) {
+    if (busy) { toast("上一步还没有完成，请稍等"); return undefined; }
+    busy = true; if (b) b.disabled = true;
+    try { return await job(); } catch (e) { if (!e.auth) toast(e.message); return undefined; } finally { busy = false; if (b?.isConnected) b.disabled = false; }
+  }
+
+  /* ═══ 学习安排 ═══ */
+  const LV = (n) => DIFF[n] || "未分级", ALL = [1, 2, 3, 4, 5], THIN = 10; // 一天少于 THIN 分钟算偏少
+  const STAGE = { ready: ["可发布", "ok"], review: ["待复核", "hot"], checking: ["自动检查中", ""], translating: ["翻译中", ""], queued: ["待翻译", ""], new: ["未翻译", ""], blocked: ["检查未通过", "bad"], original: ["中文原文", ""] };
+  const st = { d: null, topic: 0, f: null, ids: [], way: null, auto: null };
+  const topicOf = (id) => st.d?.topics.find((t) => t.id === id);
+  const dirOf = (tid, id) => topicOf(tid)?.options.find((o) => o.id === id)?.name;
+  const label = (x) => x.title_zh || x.title;
+  const dots = (n) => `<span class="lv" aria-hidden="true">${ALL.map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</span>`;
+  const facts = (x, more = []) => [LV(x.level), ...more, dirOf(x.topic_id, x.direction_id), x.source, x.minutes ? `约 ${Number(x.minutes)} 分钟` : ""].filter(Boolean).map(esc).join(" · ");
+  const loadSteer = async () => (st.d = await getJson("/learning-steer"));
+  /** 学习安排各页的开头：取数据；不支持或没配置时说明原因并返回 false。 */
+  async function need(ctx, title, parent) {
+    if (!st.d) { ctx.draw(navbar(title, parent) + skeleton); await loadSteer(); }
+    if (!ctx.live()) return false;
+    if (st.d.supported) return true;
+    ctx.draw(navbar(title, parent) + empty(st.d.configured ? "QA Learn 还没有升级到支持学习安排的版本" : "还没有配置 QA Learn"));
+    st.d = null;
+    return false;
+  }
+  /** 写操作后一律以服务端为准重新取排期。 */
+  async function steerWrite(b, job, said) {
+    let ok = false;
+    await run(b, async () => { try { const r = await (await job()).json(); ok = said(r); } finally { await loadSteer().catch(() => {}); } });
+    if (ok) toast(ok);
+    return !!ok;
+  }
+  /** 按现在的顺序估算每天推哪几篇。开启后用服务端给的日期（已扣掉今天推过的、周末和节假日）。 */
+  function byDay(d) {
+    const out = [];
+    for (let i = 0, k = 0; i < d.queue.length; k++) {
+      const day = d.days?.[k], room = day?.room || d.per_day || 1, xs = d.queue.slice(i, i + room), [, m, n] = String(day?.day || "").split("-").map(Number);
+      out.push({ at: i, xs, sum: xs.reduce((s, x) => s + (Number(x.minutes) || 0), 0), last: i + room >= d.queue.length, name: m ? `${m}月${n}日 周${"日一二三四五六"[new Date(`${day.day}T00:00:00Z`).getUTCDay()]}` : `第 ${k + 1} 天` });
+      i += room;
+    }
+    return out;
+  }
+  const queueRow = (x, i) => `<div class="row two"><a href="#/steer/read/${x.article_id}"><span class="lead mute n">${i + 1}</span><span class="m"><span class="h">${esc(label(x))}</span><span class="s">${facts(x, [topicOf(x.topic_id)?.name])}</span><span class="tags">${tagOf(x.stage === "ready" && x.auto ? ["自动通过", "ok"] : STAGE[x.stage] || [x.stage, ""])}<span class="tag">${x.picked_by ? `${esc(x.picked_by)} 指定` : "系统自动选"}</span></span></span></a><button class="more" data-act="queue" data-i="${i}" aria-label="调整：${esc(label(x))}">${ic("more")}</button></div>`;
+  const autoNow = (a) => (a.score === null ? "未开启，每篇都等你复核" : `评分 ${num(a.score)} 以上，自动检查${a.marks ? `最多标出 ${num(a.marks)} 处` : "一处都没有标出"}`);
+  function wayText(t) {
+    if (!t.active) return "已暂停，系统不会自动选这个板块";
+    const only = t.directions.map((i) => dirOf(t.id, i)).filter(Boolean);
+    return [t.level_min === 1 && t.level_max === 5 ? "难度不限" : t.level_min === t.level_max ? `只推${LV(t.level_min)}` : `${LV(t.level_min)}到${LV(t.level_max)}`, only.length ? `只推${only.join("、")}` : "方向不限", t.allow_code ? "" : "不要需要懂代码的"].filter(Boolean).join("，");
+  }
+  async function steer(ctx) {
+    if (st.d) paint();
+    else if (!(await need(ctx, "学习安排", "/review"))) return;
+    function paint() {
+      const d = st.d, g = d.grading, n = (...k) => d.queue.filter((x) => k.includes(x.stage)).length, wait = n("review", "blocked"), work = n("checking", "translating", "queued");
+      const days = d.auto ? byDay(d) : d.queue.length ? [{ at: 0, xs: d.queue }] : [];
+      ctx.draw(`${navbar("学习安排", "/review")}
+        <div class="figures"><div><b>${d.enabled ? esc(d.publish_at) : "未开启"}</b><span>${d.enabled ? "工作日推送" : "每日推送"}</span></div><div><b>${n("ready")}</b><span>篇可发布</span></div>${wait ? `<a href="#/review"><b>${wait}</b><span>篇等你复核</span></a>` : `<div><b>${work}</b><span>篇在翻译</span></div>`}</div>
+        ${d.enabled ? "" : `<p class="hint" style="margin:0 0 14px">每日推送还没有开启，可以先排好顺序，系统会照常翻译。</p>`}
+        <div class="list">${d.auto ? pickRow("pace", "每天推几篇", ALL.map((i) => [i, `${i} 篇`]), d.per_day) + `<a class="row" href="#/steer/auto"><span class="m"><span class="h">自动通过</span><span class="s">${esc(autoNow(d.auto))}</span></span>${ic("next")}</a>` : ""}
+          ${d.auto?.unseen ? `<button class="row" data-act="unseen"><span class="m"><span class="h">${Number(d.auto.unseen)} 篇自动通过的还没人看过</span></span>${ic("next")}</button>` : ""}
+          <div class="row"><span class="m"><span class="h">AI 分级</span><span class="s">${g.paused ? `已暂停：${esc(g.paused)}` : !g.waiting ? "全部完成" : g.enabled ? `还有 ${Number(g.waiting)} 篇在排队` : `还有 ${Number(g.waiting)} 篇，AI 分级未开启`}</span></span><span class="val">${Number(g.graded)} / ${g.graded + g.waiting}</span></div></div>
+        <div class="sec"><h2>接下来推送</h2><span>${d.queue.length} 篇</span></div>
+        ${d.queue.length ? days.map((y) => `${y.name ? `<div class="day"><b>${y.name}</b><span>${y.xs.length} 篇，约 ${y.sum} 分钟</span>${y.sum < THIN && !y.last ? '<span class="tag hot">内容偏少</span>' : ""}</div>` : ""}<div class="list">${y.xs.map((x, i) => queueRow(x, y.at + i)).join("")}</div>`).join("") : empty("还没有排任何文章", "从下面的板块里选一篇")}
+        <div class="sec"><h2>挑选文章</h2></div>
+        <div class="list">${d.topics.map((t) => `<a class="row" href="#/steer/topic/${t.id}"><span class="m"><span class="h">${esc(t.name)}</span><span class="s">${esc(wayText(t))}</span></span><span class="val">${!t.active ? "已暂停" : t.total ? `${t.fit} 篇` : "暂无"}</span>${ic("next")}</a>`).join("")}</div>`);
+    }
+    const again = async () => { await loadSteer(); if (ctx.live()) paint(); };
+    page({
+      sync: again,
+      on: {
+        unseen: () => { S.reviewTab = "auto"; go("/review"); },
+        queue: async (b) => {
+          const q = st.d.queue, i = Number(b.dataset.i), x = q[i], ids = q.map((y) => y.id);
+          const k = await menu(label(x), [i > 0 && ["up", "上移"], i > 0 && ["top", "移到最前面"], i < q.length - 1 && ["down", "下移"], i < q.length - 1 && ["end", "移到最后面"], ["read", "先看全文"], ["drop", "移出", "系统不会再自动选它，需要时可以重新指定", "bad"]]);
+          if (!k || !ctx.live()) return;
+          if (k === "read") return go(`/steer/read/${x.article_id}`);
+          if (k === "drop") await steerWrite(null, () => send("DELETE", `/learning-steer/queue/${x.id}`), () => "已移出，需要时可以重新指定");
+          else {
+            const next = [...ids]; next.splice(i, 1); next.splice(k === "up" ? i - 1 : k === "down" ? i + 1 : k === "top" ? 0 : next.length, 0, x.id);
+            await steerWrite(null, () => send("PUT", "/learning-steer/queue", { ids: next, base: ids }), () => "顺序已更新");
+          }
+          if (ctx.live()) paint();
+        },
+      },
+      change: async (e) => {
+        if (e.target.id !== "pace") return;
+        const n = Number(e.target.value), base = st.d.per_day;
+        await steerWrite(e.target, () => send("PUT", "/learning-steer/pace", { per_day: n, base }), () => `已改为每天 ${n} 篇${n > base ? "，翻译和复核也会相应增加" : ""}`);
+        if (ctx.live()) paint();
+      },
+    });
+    st.ids = [];
+    if (st.d) paint();
+    await again();
+  }
+  const autoDraft = () => { const a = st.d.auto; return { on: a.score !== null, score: a.score ?? 85, marks: a.marks, ver: String(st.d.version) }; };
+  async function steerAuto(ctx) {
+    st.d = null;
+    if (!(await need(ctx, "自动通过", "/steer"))) return;
+    if (!st.d.auto) return go("/steer", true);
+    let e = autoDraft();
+    const list = (base, v) => [...new Set([...base, v])].sort((a, b) => a - b), line = (x) => `<div class="row"><span class="m"><span class="h">${esc(x.title)}</span><span class="s">评分 ${num(x.score)}，标出 ${num(x.marks)} 处</span></span></div>`;
+    function paint() {
+      const a = st.d.auto, moved = String(st.d.version) !== e.ver, can = a.pending.filter((x) => !x.why), hit = can.filter((x) => x.score >= e.score && x.marks <= e.marks), miss = can.filter((x) => !hit.includes(x)), rest = a.pending.length - can.length;
+      app.className = "no-tabs has-actions";
+      ctx.draw(`${navbar("自动通过", "/steer")}<p class="hint" style="margin:6px 0 16px">达到门槛的译文不用你复核，直接可以推送。</p>
+        ${moved ? '<div class="notice" role="alert"><div>你填写期间，别人改过门槛。请载入最新设置后再改。</div><button class="btn quiet" data-act="latest">载入</button></div>' : ""}
+        <div class="list">${flip("on", e.on, "达到门槛自动通过", "关掉后，还没推送的会回到待复核")}
+        ${pickRow("score", "文章评分", list([70, 75, 80, 85, 90, 95], e.score).map((n) => [n, `${n} 分以上`]), e.score, !e.on)}${pickRow("marks", "自动检查", list([0, 1, 2, 3, 5, 10], e.marks).map((n) => [n, n ? `最多标出 ${n} 处` : "一处都没有标出"]), e.marks, !e.on)}</div>
+        ${a.set_by ? `<p class="hint">现在的门槛由 ${esc(a.set_by)} 设定</p>` : ""}
+        <div class="sec"><h2>${!e.on ? "关闭后每篇都等你复核" : hit.length ? `待复核的有 ${hit.length} 篇会直接通过` : "待复核的没有一篇达到"}</h2></div>
+        ${e.on && hit.length ? `<div class="list">${hit.map(line).join("")}</div>` : ""}${e.on && miss.length ? `<details class="fold"><summary>没达到的 ${miss.length} 篇</summary><div class="list">${miss.map(line).join("")}</div></details>` : ""}
+        ${rest ? `<p class="hint">另有 ${rest} 篇始终要你复核：自编课程、人工改过的和旧版本的译文。</p>` : ""}${a.unseen && e.on ? '<p class="hint">已经自动通过、还没推送的，保存后按新门槛重新判断。</p>' : ""}
+        <p class="hint">评分评的是文章值不值得读，不代表译得准。自动检查能发现数字、代码、否定词这类差错，发现不了意思译错。自动通过的文章会向读者注明没有人工复核，你随时可以在内容复核里撤下。</p>
+        <div class="actions"><div><button class="btn" data-act="save" ${moved ? "disabled" : ""}>保存门槛</button></div></div>`);
+    }
+    page({
+      on: {
+        flip: () => { e.on = !e.on; paint(); }, latest: () => { e = autoDraft(); paint(); },
+        save: async (b) => { if (await steerWrite(b, () => send("PUT", "/learning-steer/auto", { score: e.on ? e.score : null, marks: e.marks, version: e.ver }), () => (e.on ? "门槛已保存，达到的译文会自动通过" : "已关闭自动通过，每篇都等你复核"))) { S.review = null; if (ctx.live()) back("/steer"); } else if (ctx.live()) paint(); },
+      },
+      change: (x) => { if (["score", "marks"].includes(x.target.id)) { e[x.target.id] = Number(x.target.value); paint(); } },
+    });
+    paint();
+  }
+  const blank = () => ({ level: "", direction: "", q: "", fits: false, items: null, total: 0 });
+  async function steerTopic(ctx) {
+    const id = Number(ctx.args[0]);
+    if (!(await need(ctx, "", "/steer"))) return;
+    if (!topicOf(id)) return go("/steer", true);
+    if (st.topic !== id) { st.topic = id; st.f = blank(); }
+    const f = st.f; let seq = 0, timer = 0;
+    const row = (x, best) => `<div class="row two"><a href="#/steer/read/${x.article_id}"><span class="m"><span class="h">${esc(label(x))}</span><span class="s">${dots(x.level)}${facts(x)}</span>${x.summary ? `<span class="d">${esc(x.summary)}</span>` : ""}<span class="tags">${best ? '<span class="tag hot">推荐</span>' : ""}${x.removed ? '<span class="tag bad">你移出过</span>' : ""}${x.fits ? "" : '<span class="tag">不符合当前方向</span>'}${(x.reasons || []).slice(0, 3).map((r) => `<span class="tag">${esc(r)}</span>`).join("")}</span></span></a><button class="go ${best ? "" : "quiet"}" data-act="pin" data-id="${x.article_id}" aria-label="推这篇：${esc(label(x))}">推这篇</button></div>`;
+    const listHtml = () => {
+      if (f.error) return `<div class="empty"><strong>没有加载成功</strong><p>${esc(f.error)}</p></div>`;
+      if (!f.items) return skeleton;
+      const top = new Set((topicOf(id).recommended || []).map((x) => x.article_id));
+      return f.items.length ? `<p class="hint" style="margin:0 0 10px">共 ${f.total} 篇，按推荐程度排列</p><div class="list">${f.items.map((x) => row(x, top.has(x.article_id))).join("")}</div>${f.items.length < f.total ? '<button class="btn quiet wide" data-act="more" style="margin-top:14px">加载更多</button>' : ""}` : empty("没有符合条件的文章");
+    };
+    const showList = () => { const el = $("#found"); if (ctx.live() && el) el.innerHTML = listHtml(); };
+    async function find(more) {
+      if (!topicOf(id).total) return;
+      const my = ++seq, q = new URLSearchParams({ topic: id, ...(f.level ? { level: f.level } : {}), ...(f.direction ? { direction: f.direction } : {}), ...(f.q ? { q: f.q } : {}), ...(f.fits ? { fits: "true" } : {}), ...(more ? { offset: f.items.length } : {}) });
+      try { const d = await getJson(`/learning-steer/candidates?${q}`); if (my !== seq) return; f.items = more ? f.items.concat(d.items) : d.items; f.total = d.total; f.error = ""; } catch (e) { if (my !== seq || e.auth) return; if (more) toast(e.message); else f.error = e.message; }
+      showList();
+    }
+    function paint() {
+      const t = topicOf(id);
+      ctx.draw(`${navbar(t.name, "/steer")}<div class="list"><a class="row" href="#/steer/topic/${id}/way"><span class="lead">${ic("steer")}</span><span class="m"><span class="h">调整方向</span><span class="s">${esc(wayText(t))}${t.steered_by ? `，${esc(t.steered_by)} 设定` : ""}</span></span>${ic("next")}</a></div>
+        ${t.total ? `<div class="levels" role="group" aria-label="按难度筛选">${t.levels.map((l) => `<button data-act="level" data-v="${l.level}" aria-pressed="${String(l.level) === f.level}" ${l.left || String(l.level) === f.level ? "" : "disabled"}><span>${LV(l.level)}</span><b>${l.left}</b><small>${l.published ? `已推 ${l.published}` : l.level === t.next_level ? "接下来" : ""}</small></button>`).join("")}</div>
+        <label class="search">${ic("search")}<input id="sq" type="search" maxlength="100" placeholder="搜索标题或简介" aria-label="搜索标题或简介" value="${esc(f.q)}"></label>
+        <div class="list" style="margin-bottom:16px">${pickRow("dir", "方向", [["", "全部"], ...t.options.map((o) => [o.id, `${o.name}（${o.left}）`])], f.direction)}${flip("fits", f.fits, "只看符合方向的")}</div><div id="found" aria-live="polite">${listHtml()}</div>` : `<div style="height:14px"></div>${empty("这个板块还没有通过评估的文章", "方向可以先定好，采集到合适的文章后会出现在这里")}`}`);
+    }
+    page({
+      sync: async () => { await loadSteer(); if (ctx.live()) { paint(); await find(); } }, leave: () => { seq++; clearTimeout(timer); st.ids = (f.items || []).map((x) => x.article_id); },
+      on: {
+        level: (b) => { f.level = f.level === b.dataset.v ? "" : b.dataset.v; $$("[data-act=level]").forEach((x) => x.setAttribute("aria-pressed", x.dataset.v === f.level)); find(); },
+        flip: (b) => { f.fits = !f.fits; b.setAttribute("aria-checked", f.fits); find(); },
+        more: (b) => { b.disabled = true; find(true).finally(() => { if (b.isConnected) b.disabled = false; }); },
+        pin: async (b) => { const a = Number(b.dataset.id); if (await steerWrite(b, () => post("/learning-steer/queue", { article_id: a }), () => "已排入。英文的会先翻译，通过后推送")) { f.items = f.items.filter((x) => x.article_id !== a); f.total--; } showList(); },
+      },
+      input: (e) => { if (e.target.id !== "sq") return; f.q = e.target.value.trim(); clearTimeout(timer); timer = setTimeout(() => find(), 300); },
+      change: (e) => { if (e.target.id === "dir") { f.direction = e.target.value; find(); } },
+    });
+    paint();
+    if (!f.items) await find(); // 读完返回时保留原来翻到的位置
+  }
+  async function steerWay(ctx) {
+    const id = Number(ctx.args[0]), parent = `/steer/topic/${id}`;
+    st.d = null;
+    if (!(await need(ctx, "调整方向", parent))) return;
+    if (!topicOf(id)) return go("/steer", true);
+    const draft = () => { const t = topicOf(id); return { active: t.active, allow_code: t.allow_code, level_min: t.level_min, level_max: t.level_max, directions: [...t.directions], version: String(t.version) }; };
+    let e = draft();
+    function paint() {
+      const t = topicOf(id), moved = String(t.version) !== e.version;
+      app.className = "no-tabs has-actions";
+      ctx.draw(`${navbar(`${t.name}的方向`, parent)}${moved ? `<div class="notice" role="alert"><div>你填写期间，这个板块的方向已被改为“${esc(wayText(t))}”。请载入最新设置后再改。</div><button class="btn quiet" data-act="latest">载入</button></div>` : ""}
+        <div class="list">${flip("active", e.active, "推送这个板块", "关掉后系统不再自动选")}${flip("allow_code", e.allow_code, "可以推需要懂代码的", "关掉后只推不用写代码的")}${pickRow("level_min", "最低难度", ALL.map((i) => [i, LV(i)]), e.level_min)}${pickRow("level_max", "最高难度", ALL.map((i) => [i, LV(i)]), e.level_max)}</div>
+        ${t.options.length ? `<div class="sec"><h2>只推这些方向</h2><span>都不选表示不限</span></div><div class="list">${t.options.map((o) => `<button class="row" role="checkbox" aria-checked="${e.directions.includes(o.id)}" data-act="dir" data-id="${o.id}"><span class="box" aria-hidden="true">${ic("check")}</span><span class="m"><span class="h">${esc(o.name)}</span><span class="s">${esc(o.hint)}</span></span><span class="val">${Number(o.left)} 篇</span></button>`).join("")}</div>` : ""}
+        <p class="hint">系统自动选的会按新方向调整，你指定的不受影响。</p><div class="actions"><div><button class="btn" data-act="save" ${moved ? "disabled" : ""}>保存方向</button></div></div>`);
+    }
+    page({
+      on: {
+        flip: (b) => { e[b.dataset.k] = !e[b.dataset.k]; paint(); }, latest: () => { e = draft(); paint(); },
+        dir: (b) => { const i = Number(b.dataset.id); e.directions = e.directions.includes(i) ? e.directions.filter((x) => x !== i) : [...e.directions, i]; paint(); },
+        save: async (b) => {
+          if (e.level_min > e.level_max) return toast("最低难度不能高于最高难度");
+          if (await steerWrite(b, () => send("PUT", `/learning-steer/topics/${id}`, e), (r) => `方向已保存${r.dropped ? `，撤下 ${r.dropped} 篇不符合的` : ""}`)) { if (st.f) st.f.items = null; if (ctx.live()) back(parent); } else if (ctx.live()) paint();
+        },
+      },
+      change: (x) => { if (x.target.id.startsWith("level_")) e[x.target.id] = Number(x.target.value); },
+    });
+    paint();
+  }
+  /** 排期前先读：译文、对照或原文，读完直接决定推不推。 */
+  async function steerRead(ctx) {
+    const id = Number(ctx.args[0]), from = st.topic && st.ids.includes(id) ? `/steer/topic/${st.topic}` : "/steer", ids = st.ids.includes(id) ? st.ids : st.d?.queue.map((x) => x.article_id) || [];
+    ctx.draw(navbar("", from) + skeleton);
+    const [x0] = await Promise.all([getJson(`/learning-steer/articles/${id}`), st.d ? null : loadSteer()]);
+    if (!ctx.live()) return;
+    let x = x0; const at = ids.indexOf(id);
+    S.steerMode ||= "zh";
+    function paint() {
+      const m = !x.original && x.sections.length, mode = x.original ? "zh" : S.steerMode, pos = st.d.queue.findIndex((q) => q.article_id === id), planned = x.issue?.status === "planned", same = (s) => s.en.trim() === s.zh.trim();
+      const state = x.issue?.status === "published" ? "已经推送过" : planned ? `${pos < 0 ? "已排入" : `已排在第 ${pos + 1} 篇`}${x.issue.picked_by ? `，${esc(x.issue.picked_by)} 指定` : "，系统自动选"}` : !x.sections.length ? (x.original ? "中文文章，不用翻译。排入后复核通过就会推送" : `还没有翻译。排入后先翻译，${st.d.auto?.score ? "复核通过或达到自动通过门槛" : "你复核通过"}才会推送`) : x.gate === "ready" ? (x.auto ? "已自动通过，还没有人看过，排入后可直接推送" : "已通过复核，排入后可直接推送") : x.original ? "中文原文，复核通过才会推送" : "已译好，复核通过才会推送";
+      const body = !x.sections.length ? `<div class="md" ${x.original ? "" : 'lang="en"'}>${MdLite.render(String(x.body || ""))}</div>${x.truncated ? '<p class="hint">文章很长，这里只显示前面一部分，其余请打开网页看</p>' : ""}` : x.sections.map((s) => (mode === "pair" && !same(s) ? `<div class="md">${MdLite.render(s.zh)}</div><div class="src"><div class="md" lang="en">${MdLite.render(s.en)}</div></div>` : `<div class="md" ${mode === "en" ? 'lang="en"' : ""}>${MdLite.render(mode === "en" ? s.en : s.zh)}</div>`)).join("");
+      const check = ["review", "blocked"].includes(x.gate) || (x.gate === "ready" && x.auto), pin = !x.issue || (planned && !x.issue.picked_by);
+      app.className = "no-tabs has-actions";
+      ctx.draw(`${navbar(ids.length > 1 && at >= 0 ? `${at + 1} / ${ids.length}` : "", from, ids.length > 1 && at >= 0 ? `<button data-act="step" data-d="-1" aria-label="上一篇" ${at > 0 ? "" : "disabled"}>${ic("up")}</button><button data-act="step" data-d="1" aria-label="下一篇" ${at < ids.length - 1 ? "" : "disabled"}>${ic("down")}</button>` : "")}
+        <article class="art"><p class="by">${dots(x.level)}${facts(x, [topicOf(x.topic_id)?.name])}</p><h1>${esc(label(x))}</h1>${x.title_zh && x.title_zh !== x.title ? `<p class="by" lang="en">${esc(x.title)}</p>` : ""}<p class="by">${[x.author ? `作者 ${esc(x.author)}` : "", /^https:/i.test(x.url || "") ? link(x.url, "打开网页") : ""].filter(Boolean).join(" · ")}</p></article>
+        <dl class="brief">${x.summary ? `<dt>讲什么</dt><dd>${esc(x.summary)}</dd>` : ""}<dt>难度</dt><dd>${x.level_reason ? esc(x.level_reason) : "AI 还没有分级，这是评估时的难度"}${x.needs_code ? "。需要懂代码" : ""}</dd>${x.prerequisites?.length ? `<dt>先要知道</dt><dd>${x.prerequisites.map(esc).join("、")}</dd>` : ""}</dl>
+        <div class="list" style="margin:0 0 16px">${pickRow("level", "更正难度", ALL.map((n) => [n, LV(n)]), x.level, false, "改过之后 AI 不会再动")}${check ? `<a class="row" href="#/review/${Number(x.document_id)}"><span class="m"><span class="h">去复核</span></span>${ic("next")}</a>` : ""}</div>
+        ${m ? segs("steerMode", [["zh", "译文"], ["pair", "对照"], ["en", "原文"]]) : ""}<div class="read">${body}</div>
+        <div class="actions"><div><p class="state">${state}</p>${planned ? '<button class="btn line fit" data-act="drop">移出</button>' : ""}${pin ? `<button class="btn fit" data-act="pin">${planned ? "改为指定" : "推这篇"}</button>` : ""}</div></div>`);
+    }
+    const again = async () => { try { x = await getJson(`/learning-steer/articles/${id}`); } catch { /* 保留已打开的正文 */ } if (ctx.live()) paint(); };
+    page({
+      on: {
+        seg: (b) => { S.steerMode = b.dataset.v; paint(); }, step: (b) => { const n = ids[at + Number(b.dataset.d)]; if (n) go(`/steer/read/${n}`, true); },
+        pin: async (b) => { if (await steerWrite(b, () => post("/learning-steer/queue", { article_id: id }), () => "已排入。英文的会先翻译，通过后推送") && st.f?.items) st.f.items = null; await again(); },
+        drop: async (b) => { await steerWrite(b, () => send("DELETE", `/learning-steer/queue/${x.issue.id}`), () => "已移出，需要时可以重新指定"); await again(); },
+      },
+      change: async (e) => { if (e.target.id === "level") { await steerWrite(e.target, () => send("PUT", `/learning-steer/articles/${id}/level`, { level: Number(e.target.value) }), () => "难度已更正，AI 不会再改"); await again(); } },
+    });
+    paint();
+  }
+  async function steerPlan(ctx) {
+    ctx.draw(navbar("来源与备稿", "/review") + skeleton);
+    const show = async () => {
+      const [d, h] = await Promise.all([getJson("/daily-articles/plan"), M.loadHealth().catch(() => null)]);
+      if (!d.configured) return ctx.draw(navbar("来源与备稿", "/review") + empty("还没有配置 QA Learn"));
+      const ev = d.evaluation || {}, ready = d.items.filter((x) => x.stage === "ready").length;
+      ctx.draw(`${navbar("来源与备稿", "/review")}
+        ${h?.alerts?.length ? `<a class="notice" href="#/health" style="text-decoration:none">${ic("flag")}<div><strong>${esc(h.alerts[0].title)}</strong><br>${h.alerts.length > 1 ? `共 ${h.alerts.length} 项运行异常，` : ""}点按查看</div></a>` : ""}
+        ${d.enabled && ready < d.per_day ? `<div class="notice">${ic("flag")}<div>可发布的不够下一次发布，请先复核。</div></div>` : ""}
+        <div class="sec" style="margin-top:12px"><h2>备稿</h2><span>${d.enabled ? `每天 ${Number(d.per_day)} 篇` : "每日发布未开启"}</span></div>
+        ${d.items.length ? `<div class="list">${d.items.map((x) => `<div class="row"><span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc(x.topic)} · ${esc(x.source)}</span></span>${tagOf(STAGE[x.stage] || [x.stage, ""])}</div>`).join("")}</div>` : empty("没有备稿")}
+        <div class="sec"><h2>来源</h2><span>${d.sources.length} 个</span></div>
+        <div class="list">${d.sources.map((s) => `<div class="row"><span class="m"><span class="h">${esc(s.name)}</span><span class="s">${s.error ? `<b class="bad">同步失败：${esc(s.error)}</b>` : `最近同步 ${esc(when(s.synced_at) || "还没有")}`}${s.gap_at ? "，中间可能有遗漏" : ""}</span></span><span class="val">${s.total ?? "—"} 篇${s.remaining ? `<small>还有 ${Number(s.remaining)} 篇没拉</small>` : ""}</span></div>`).join("")}</div>
+        <p class="hint">今天 AI 评估 ${ev.used ?? 0} / ${ev.daily_calls ?? 0} 次${ev.enabled ? "" : "（未开启）"}${ev.paused ? "，已暂停，需要处理" : ""}</p>`);
+    };
+    page({ sync: () => (ctx.live() ? show() : null) });
+    await show();
+  }
+
+  /* ═══ 课程与资料 ═══ */
+  const EXTS = "csv doc docx gif jpeg jpg markdown md pdf png ppt pptx txt webp xls xlsx".split(" "), MAX = 100 * 1024 * 1024;
+  const oldShell = () => !!window.AndroidApp && !shell.canUpload; // 1.3.0 以前的外壳打不开文件选择
+  const cKey = (id) => `cdraft:${uid()}:${id}`;
+  const cFields = (c) => ({ kind: c?.kind || "course", title: c?.title || "", description: c?.description || "", body: c?.body || "", resource_url: c?.resource_url || "", published: !!c?.published });
+  async function contentForm(ctx) {
+    const id = Number(ctx.args[0]) || 0, parent = id ? `/learn/${id}` : "/learn";
+    if (!S.contents) { ctx.draw(navbar("", parent) + skeleton); await M.loadAll(); }
+    const c = id ? S.contents.find((x) => x.id === id) : { kind: ctx.args[0] === "material" ? "material" : "course" };
+    if (!ctx.live()) return;
+    if (!c || (id && c.creator_id !== uid())) return ctx.draw(navbar("", "/learn") + empty("内容不存在", "可能已被删除，或者不是你创建的"));
+    const key = cKey(id), from = cFields(c), kept = store.get(key);
+    let e = { ...from, ...kept };
+    const dirty = () => JSON.stringify(e) !== JSON.stringify(from);
+    function paint() {
+      app.className = "no-tabs has-actions";
+      ctx.draw(`${navbar(id ? "编辑内容" : "新建内容", parent)}${kept && dirty() ? `<div class="notice"><div>已恢复上次没保存的内容</div><button class="btn quiet" data-act="drop">放弃</button></div>` : ""}
+        <div class="seg" role="group">${[["course", "课程"], ["material", "资料"]].map(([k, t]) => `<button data-act="kind" data-v="${k}" aria-pressed="${e.kind === k}">${t}</button>`).join("")}</div>
+        <label class="field">标题<input id="f-title" maxlength="200" value="${esc(e.title)}"></label><label class="field">简介<textarea class="inp" id="f-description" rows="2" placeholder="一两句话说明讲什么，会显示在卡片上">${esc(e.description)}</textarea></label>
+        <label class="field">正文<textarea class="inp" id="f-body" rows="12" placeholder="支持 Markdown，也可以不写正文只放附件">${esc(e.body)}</textarea></label>
+        <label class="field">外部链接<input id="f-resource_url" type="url" inputmode="url" maxlength="1000" placeholder="https://" value="${esc(e.resource_url)}"></label>
+        <div class="list">${flip("published", e.published, "发布给团队", "关掉时是草稿，只有你能看到")}</div>
+        <p class="hint">附件和随课答题在保存后添加。</p><p class="err" role="alert"></p><div class="actions"><div><button class="btn" data-act="save">保存</button></div></div>`);
+    }
+    page({
+      input: (x) => { const k = x.target.id.slice(2); if (k in e) { e[k] = x.target.value; store.set(key, e); } },
+      on: {
+        kind: (b) => { e.kind = b.dataset.v; store.set(key, e); $$("[data-act=kind]").forEach((x) => x.setAttribute("aria-pressed", x === b)); },
+        flip: (b) => { e.published = !e.published; store.set(key, e); b.setAttribute("aria-checked", e.published); },
+        drop: () => { store.del(key); e = { ...from }; route(); },
+        save: async (b) => {
+          const t = (v) => v.trim() || null, body = { kind: e.kind, title: e.title.trim(), description: t(e.description), body: t(e.body), resource_url: t(e.resource_url), published: e.published }, err = $(".err");
+          err.textContent = !body.title ? "请输入标题" : body.resource_url && !/^https?:\/\//i.test(body.resource_url) ? "外部链接要以 http:// 或 https:// 开头" : "";
+          if (err.textContent) return;
+          await run(b, async () => {
+            const r = await (await send(id ? "PUT" : "POST", id ? `/learning/contents/${id}` : "/learning/contents", body)).json();
+            store.del(key); await M.loadAll().catch(() => { S.contents = null; });
+            toast(body.published ? "已保存，团队可以看到" : "草稿已保存");
+            if (ctx.live()) { if (id) back(parent); else go(`/learn/${r.id}`, true); }
+          });
+        },
+      },
+    });
+    paint();
+  }
+  const fileMenuItems = (name, own) => [["open", shell.openAttachment ? "用其他应用打开" : "下载"], ["share", "生成分享码", "手机测量大师“码上来”输入即可导入"], own && ["del", "删除附件", "", "bad"]];
+  const contentFiles = (c) => `<div class="btns"><button class="btn quiet" data-act="upload">${ic("plus")}添加附件</button><button class="btn quiet" data-act="fromCode">用分享码获取</button></div><input type="file" id="files" multiple hidden accept="${EXTS.map((x) => "." + x).join(",")}"><div id="ups" aria-live="polite"></div>`;
+  const contentOwner = (c) => `<div class="sec"><h2>管理</h2></div><div class="list"><a class="row" href="#/learn/${c.id}/edit"><span class="lead mute">${ic("review")}</span><span class="m"><span class="h">编辑内容</span></span>${ic("next")}</a><button class="row" data-act="publish"><span class="lead mute">${ic(c.published ? "x" : "check")}</span><span class="m"><span class="h">${c.published ? "取消发布" : "发布给团队"}</span><span class="s">${c.published ? "变回草稿，只有你能看到" : "现在是草稿，只有你能看到"}</span></span></button><a class="row" href="#/quiz/new/edit/for/${c.id}"><span class="lead mute">${ic("exam")}</span><span class="m"><span class="h">出一份随课答题</span></span>${ic("next")}</a><button class="row" data-act="linkQuiz"><span class="lead mute">${ic("link")}</span><span class="m"><span class="h">关联已有的答题</span></span>${ic("next")}</button><button class="row bad" data-act="remove"><span class="lead bad">${ic("x")}</span><span class="m"><span class="h">删除</span></span></button></div>`;
+  /** 带进度的上传。 */
+  function upload(url, file, name, progress) {
+    return new Promise((done, fail) => {
+      const x = new XMLHttpRequest(), form = new FormData();
+      form.append("file", file, name); x.open("POST", url); x.setRequestHeader("Authorization", "Bearer " + S.token);
+      x.upload.onprogress = (e) => { if (e.lengthComputable) progress(Math.round((e.loaded / e.total) * 100)); };
+      x.onload = async () => { if (x.status >= 200 && x.status < 300) return done(JSON.parse(x.responseText || "{}")); fail(new Error(await M.failText({ status: x.status, json: async () => JSON.parse(x.responseText) }))); };
+      x.onerror = () => fail(new Error("网络连接失败，请重试")); x.send(form);
+    });
+  }
+  /** 逐个上传，失败的留着可以重试；allow 为空表示不限类型。 */
+  async function uploadAll(url, files, allow, done) {
+    const box = $("#ups"); let ok = 0;
+    for (const file of files) {
+      const ext = file.name.split(".").pop().toLowerCase(), el = document.createElement("div");
+      el.className = "up"; el.innerHTML = `<span>${esc(file.name)}</span><i></i><b role="status">等待上传</b>`; box?.append(el);
+      const say = $("b", el), bar = $("i", el);
+      const once = async () => {
+        if (allow && !allow.includes(ext)) { say.textContent = "不支持这种文件"; el.classList.add("bad"); return; }
+        if (allow && file.size > MAX) { say.textContent = "超过 100 MB"; el.classList.add("bad"); return; }
+        el.classList.remove("bad"); say.textContent = "上传中";
+        try { await upload(url, file, file.name, (p) => { bar.style.setProperty("--p", p / 100); say.textContent = p < 100 ? `${p}%` : "正在保存"; }); ok++; el.remove(); }
+        catch (e) { el.classList.add("bad"); say.innerHTML = `${esc(e.message)} <button>重试</button>`; $("button", say).onclick = async () => { const n = ok; await once(); if (ok > n) done(); }; }
+      };
+      await once();
+    }
+    if (ok) { toast(ok > 1 ? `${ok} 个附件已上传` : "附件已上传"); done(); }
+  }
+  /** 附件区的共用操作：选文件上传、用分享码取文件。 */
+  const uploads = (url, allow, done) => ({
+    upload: () => (oldShell() ? toast("请先把 App 更新到 1.3.0，才能从手机选文件") : $("#files").click()),
+    fromCode: async () => { const f = await fetchByCode(allow); if (f) await uploadAll(url, [f], allow, done); },
+  });
+  const pickFiles = (url, allow, done) => async (e) => { if (e.target.id !== "files") return; const list = [...e.target.files]; e.target.value = ""; if (list.length) await uploadAll(url, list, allow, done); };
+  function bindContent(ctx, c) {
+    const me = c.creator_id === uid(), redraw = async () => { await M.loadAll(); if (ctx.live()) route(); }, url = `/learning/contents/${c.id}/files`;
+    if (!me) return page({});
+    page({
+      change: pickFiles(url, EXTS, redraw),
+      on: {
+        ...uploads(url, EXTS, redraw),
+        publish: (b) => run(b, async () => { await send("PUT", `/learning/contents/${c.id}`, { ...cFields(c), description: c.description, body: c.body, resource_url: c.resource_url, published: !c.published }); toast(c.published ? "已取消发布" : "已发布，团队可以看到"); await redraw(); }),
+        linkQuiz: async () => {
+          const xs = (S.quizzes || []).filter((q) => q.is_creator), k = xs.length ? await menu("关联答题", xs.map((q) => [q.id, q.title, q.content_id === c.id ? "已关联，点按解除" : q.content_id ? `现在关联“${q.content?.title || "其他内容"}”` : "独立答题"])) : toast("你还没有出过题");
+          if (!k) return;
+          const q = xs.find((x) => String(x.id) === k), off = q.content_id === c.id;
+          await run(null, async () => { await send("PUT", `/learning/quizzes/${q.id}/content`, { content_id: off ? null : c.id }); toast(off ? "已解除关联" : "已关联"); await redraw(); });
+        },
+        remove: async () => { if (await ask({ title: "删除这份内容？", text: "附件会一起删除，关联的答题会变成独立答题。删除后无法恢复。", ok: "删除", danger: true })) await run(null, async () => { await send("DELETE", `/learning/contents/${c.id}`); store.del(cKey(c.id)); await M.loadAll(); toast("已删除"); if (ctx.live()) back("/learn"); }); },
+      },
+    });
+  }
+
+  /* ═══ 分享码 ═══ */
+  const NAME_BAD = /[\\/:*?"<>|\u0000-\u001f]/;
+  const nameHtml = (v, hint) => `<label class="field" style="margin-top:14px">文件名<input id="n" maxlength="180" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(v)}"></label><p class="hint" style="margin-top:-8px">${hint}</p><p class="err" role="alert"></p>`;
+  const readName = (allow) => (box) => { const v = $("#n", box).value.trim(), ext = v.includes(".") ? v.split(".").pop().toLowerCase() : "", bad = !v ? "请填写文件名" : NAME_BAD.test(v) ? '文件名不能包含 \\ / : * ? " < > |' : allow && !allow.includes(ext) ? (ext ? `这里不支持 .${ext} 文件` : "文件名缺少后缀") : ""; $(".err", box).textContent = bad; return bad ? null : v; };
+  const loadQr = () => (window.qrcode ? Promise.resolve() : new Promise((ok, no) => { const s = Object.assign(document.createElement("script"), { src: "/static/vendor/qrcode.js?v=2.0.4", onload: ok, onerror: no }); document.head.append(s); }));
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { const t = Object.assign(document.createElement("textarea"), { value: text }); t.style.cssText = "position:fixed;opacity:0"; document.body.append(t); t.select(); const ok = document.execCommand("copy"); t.remove(); return ok; }
+  }
+  async function shareFile(url, name) {
+    const as = await ask({ title: "生成分享码", html: nameHtml(name, "手机按后缀识别文件类型，后缀不对会导致无法导入。改名不转换内容。"), ok: "生成", read: readName() });
+    if (!as) return;
+    toast("正在生成分享码");
+    await run(null, async () => {
+      const blob = await (await api(url)).blob(), form = new FormData();
+      if (blob.size > 200e6) throw new Error("文件超过 200 MB，码上分享不支持");
+      form.append("file", blob, as);
+      const r = await (await api("/api/share-code/shares", { method: "POST", body: form })).json();
+      let svg = ""; try { await loadQr(); const q = window.qrcode(0, "M"); q.addData(r.qr_text); q.make(); svg = q.createSvgTag({ cellSize: 4, margin: 8, scalable: true }); } catch { /* 没有二维码时仍可输入分享码 */ }
+      if (await ask({ title: "分享码", html: `<div class="share"><b>${esc(r.code)}</b>${svg ? `<div class="qr" role="img" aria-label="分享二维码">${svg}</div>` : ""}</div><p>${esc(r.filename)}，${when(r.expires_at, true)} 前有效。手机打开测量大师“码上来”，输入分享码或扫码即可导入。拿到码的人都能下载，请勿外传。</p>`, ok: "复制分享码", cancel: "关闭" })) toast((await copy(r.code)) ? "已复制" : "复制失败，请手动输入");
+    });
+  }
+  /** 输入分享码取回一个文件；取消或失败返回 undefined。 */
+  async function fetchByCode(allow) {
+    const code = await ask({ title: "用分享码获取文件", html: '<label class="field" style="margin-top:14px">分享码<input id="n" maxlength="300" autocapitalize="none" autocorrect="off" placeholder="例如 0551"></label><p class="hint" style="margin-top:-8px">来自手机测量大师“码上分享”，也可以粘贴二维码里的链接。</p><p class="err" role="alert"></p>', ok: "查找文件", read: (box) => { const raw = $("#n", box).value.trim(), m = /[?&]code=([0-9A-Za-z]+)/.exec(raw), v = m ? m[1] : raw.replace(/\s+/g, ""); if (/^[0-9A-Za-z]{4,12}$/.test(v)) return v; $(".err", box).textContent = "分享码应为 4 位以上的数字或字母"; return null; } });
+    if (!code) return undefined;
+    const info = await run(null, () => getJson(`/api/share-code/shares/${encodeURIComponent(code)}`));
+    if (!info) return undefined;
+    const as = await ask({ title: "找到文件", html: nameHtml(info.filename, `${size(info.size)}${info.expires_at ? `，${when(info.expires_at, true)} 前有效` : ""}`), ok: "获取并添加", read: readName(allow) });
+    if (!as) return undefined;
+    toast("正在获取");
+    return run(null, async () => { const blob = await (await api(`/api/share-code/shares/${encodeURIComponent(info.code)}/download`)).blob(); if (info.size && blob.size !== info.size) throw new Error("文件没有下载完整，请重试"); return new File([blob], as); });
+  }
+
+  /* ═══ 出题 ═══ */
+  // 出题页内部的题目：t 题型，options 选项（x 内容、ok 是否正确），refs 参考答案，mode 与 n 是填空批改方式
+  const MODES = [["exact", "必须一字不差", "与任一参考答案完全一致才得分"], ["contains", "包含答案即可", "连续包含任一参考答案即得分，不区分英文大小写"], ["normalized", "忽略标点和空格", "去掉空白、标点并统一全半角和大小写后，与任一参考答案一致即得分"], ["match_any", "写出任意一个", "可以写多个，用换行、逗号或分号隔开，命中任一参考答案即得分"], ["match_count", "写出指定个数", "可以写多个，用换行、逗号或分号隔开，命中指定数量的不同参考答案才得分"]];
+  const KIND = { ...TYPE, judge: "判断题" }, isPick = (q) => q.t === "single_choice" || q.t === "multiple_choice";
+  const newQ = (t) => ({ t, prompt: "", score: t === "short_answer" ? 5 : 2, options: [{ x: "", ok: false }, { x: "", ok: false }, { x: "", ok: false }, { x: "", ok: false }], refs: [""], mode: "exact", n: 1, yes: true });
+  const fromQuiz = (q) => ({ ...newQ(q.question_type), prompt: q.prompt, score: q.score, ...(q.options?.length ? { options: q.options.map((x) => ({ x, ok: (q.correct_answers || []).includes(x) })) } : {}), refs: q.question_type === "fill_blank" && q.correct_answers?.length ? [...q.correct_answers] : [""], mode: q.fill_grading_mode || "exact", n: q.match_count || 1 });
+  const trimmed = (xs) => xs.map((x) => x.trim()).filter(Boolean);
+  const toQuiz = (q) => ({ question_type: q.t, prompt: q.prompt.trim(), score: Number(q.score), options: isPick(q) ? trimmed(q.options.map((o) => o.x)) : [], correct_answers: isPick(q) ? trimmed(q.options.filter((o) => o.ok).map((o) => o.x)) : q.t === "fill_blank" ? trimmed(q.refs) : [], fill_grading_mode: q.t === "fill_blank" ? q.mode : null, match_count: q.t === "fill_blank" && q.mode === "match_count" ? Number(q.n) : 1 });
+  // 历史考核的题目用字母作选项编号，多一种判断题
+  const OLD = { single: "single_choice", multi: "multiple_choice", judge: "judge", blank: "fill_blank", short: "short_answer" }, NEW = Object.fromEntries(Object.entries(OLD).map(([a, b]) => [b, a]));
+  const fromOld = (q) => ({ ...newQ(OLD[q.type]), prompt: q.prompt, score: q.score, ...(q.options?.length ? { options: q.options.map((o) => ({ x: o.text, ok: [].concat(q.answer ?? []).includes(o.key) })) } : {}), refs: q.type === "blank" && q.answer?.length ? [...q.answer] : [q.type === "short" ? q.answer || "" : ""], yes: String(q.answer) !== "false" });
+  const toOld = (q) => { const o = q.options.filter((x) => x.x.trim()).map((x, i) => ({ key: LETTER[i], text: x.x.trim(), ok: x.ok })), ok = o.filter((x) => x.ok).map((x) => x.key); return { type: NEW[q.t], prompt: q.prompt.trim(), score: Number(q.score), ...(isPick(q) ? { options: o.map(({ key, text }) => ({ key, text })) } : {}), answer: q.t === "single_choice" ? ok[0] : q.t === "multiple_choice" ? ok : q.t === "judge" ? String(q.yes) : q.t === "fill_blank" ? trimmed(q.refs) : q.refs[0].trim() }; };
+  /** 一道题还差什么，填完整返回空。 */
+  function lack(q, old) {
+    const s = Number(q.score), xs = trimmed(q.options.map((o) => o.x)), refs = trimmed(q.refs);
+    if (!q.prompt.trim()) return "请填写题干";
+    if (!(s > 0 && s <= 10000)) return "分值必须大于 0 且不超过 10000";
+    if (old && !Number.isInteger(s)) return "分值要填整数";
+    if (isPick(q)) {
+      if (xs.length < 2) return "至少要有两个选项";
+      if (new Set(xs).size !== xs.length) return "选项内容不能重复";
+      const ok = q.options.filter((o) => o.ok), full = ok.filter((o) => o.x.trim());
+      if (ok.length !== full.length) return "正确答案的内容还没有填写";
+      if (!ok.length) return "请选择正确答案";
+      if (q.t === "single_choice" && ok.length > 1) return "单选题只能有一个正确答案";
+    }
+    if (q.t === "fill_blank") {
+      if (!refs.length) return "请填写参考答案";
+      if (new Set(refs).size !== refs.length) return "参考答案不能重复";
+      if (q.mode === "match_count" && !(Number.isInteger(Number(q.n)) && q.n >= 1 && q.n <= refs.length)) return "匹配数量必须是正整数，且不能超过参考答案数量";
+    }
+    return "";
+  }
+  /**
+   * 出题。kind 为 quiz（答题活动）或 assess（历史考核）；id 为 0 时新建，content 是要关联的课程。
+   * 题目列表和单题是两页，填的内容随写随存在本机。
+   */
+  let ed = null;
+  async function openDraft(kind, id, content) {
+    const key = `qdraft:${uid()}:${kind}:${id}`, kept = store.get(key), old = kind === "assess";
+    if (ed?.key === key) return ed;
+    const src = id ? await getJson(old ? `/learning/assessments/${id}/edit` : `/learning/quizzes/${id}`) : { title: "", description: "", content_id: content || null, questions: [] };
+    const base = JSON.stringify([src.title, src.description, src.content_id, src.questions]);
+    const clean = { title: src.title || "", description: src.description || "", content_id: src.content_id ?? null, questions: (src.questions || []).map(old ? fromOld : fromQuiz), base };
+    return (ed = { key, old, id, src, clean, moved: !!kept && kept.base !== base, v: kept || JSON.parse(JSON.stringify(clean)), kept: !!kept });
+  }
+  const keep = () => store.set(ed.key, ed.v);
+  const forget = () => { store.del(ed.key); ed = null; };
+  const editPath = (kind, id) => (kind === "assess" ? `/assess/${id}/edit` : `/quiz/${id || "new"}/edit`);
+  async function editList(ctx, kind, id, content) {
+    const old = kind === "assess"; let up = old ? "/topics" : id ? `/stats/${id}` : content ? `/learn/${content}` : "/exam"; const here = editPath(kind, id);
+    ctx.draw(navbar(old ? "出题" : "答题活动", up) + skeleton);
+    // 每次都以服务端的为准核对一遍；从单题页回来不算“恢复”
+    const on = ed?.key === `qdraft:${uid()}:${kind}:${id}`; ed = null;
+    const e = await openDraft(kind, id, content);
+    if (!ctx.live()) return;
+    if (on) e.kept = false;
+    if (old) up = `/topics/${e.src.topic_id}`;
+    if (content && !id) { e.v.content_id = content; }
+    if (!old && id && (e.src.status !== "draft" || !e.src.is_creator)) { forget(); return go(`/stats/${id}`, true); }
+    if (old && e.src.status && e.src.status !== "drafting") { forget(); return go("/topics", true); }
+    if (!old && !S.contents) await M.loadAll();
+    const v = () => e.v, mine = (S.contents || []).filter((c) => c.published || c.creator_id === uid());
+    function paint() {
+      const qs = v().questions, sum = qs.reduce((s, q) => s + (Number(q.score) || 0), 0);
+      app.className = "no-tabs has-actions";
+      ctx.draw(`${navbar(old ? `出题（第 ${Number(e.src.round_no) || 1} 轮）` : id ? "编辑答题" : "新建答题", up)}
+        ${e.moved ? '<div class="notice" role="alert"><div>这份题目在别处改过，下面是你本机没保存的内容。继续保存会覆盖那边的修改。</div><button class="btn quiet" data-act="drop">用最新的</button></div>' : e.kept ? '<div class="notice"><div>已恢复上次没保存的内容</div><button class="btn quiet" data-act="drop">放弃</button></div>' : ""}
+        ${old ? "" : `<label class="field">标题<input id="t" maxlength="200" value="${esc(v().title)}"></label><label class="field">说明<textarea class="inp" id="d" rows="2" placeholder="答题前显示给大家看，可以不填">${esc(v().description)}</textarea></label><div class="list">${pickRow("content", "关联课程", [["", "不关联"], ...mine.map((c) => [c.id, c.title])], v().content_id ?? "")}</div>`}
+        <div class="sec"><h2>题目</h2><span>${qs.length} 题，共 ${num(sum)} 分</span></div>
+        ${qs.length ? `<div class="list">${qs.map((q, i) => { const bad = lack(q, old); return `<div class="row two"><a href="#${here}/${i + 1}"><span class="lead mute n">${i + 1}</span><span class="m"><span class="h clamp">${esc(q.prompt.trim() || "还没有填写题干")}</span><span class="s">${KIND[q.t]}，${num(q.score)} 分${bad ? `<b class="bad">，${bad}</b>` : ""}</span></span></a><button class="more" data-act="qmenu" data-i="${i}" aria-label="调整第 ${i + 1} 题">${ic("more")}</button></div>`; }).join("")}</div>` : empty("还没有题目", "点下面的按钮添加第一题")}
+        <div class="btns"><button class="btn quiet wide" data-act="add">${ic("plus")}添加题目</button></div>
+        <div class="actions"><div>${old ? '<button class="btn quiet" data-act="save">保存草稿</button><button class="btn" data-act="release">发布答题</button>' : '<button class="btn" data-act="save">保存草稿</button>'}</div></div>`);
+    }
+    async function save(b) {
+      const qs = v().questions;
+      if (!old && !v().title.trim()) { $("#t").focus(); toast("请填写标题"); return null; }
+      if (!qs.length) { toast("请至少添加一道题目"); return null; }
+      const i = qs.findIndex((q) => lack(q, old));
+      if (i >= 0) { toast(`第 ${i + 1} 题：${lack(qs[i], old)}`); go(`${here}/${i + 1}`); return null; }
+      return run(b, async () => {
+        if (old) { await send("PUT", `/learning/assessments/${id}/questions`, { questions: qs.map(toOld) }); forget(); return { id }; }
+        const r = await (await send(id ? "PUT" : "POST", id ? `/learning/quizzes/${id}` : "/learning/quizzes", { title: v().title.trim(), description: v().description.trim() || null, content_id: v().content_id, questions: qs.map(toQuiz) })).json();
+        forget(); S.quizzes = null;
+        return r;
+      });
+    }
+    page({
+      input: (x) => { if (x.target.id === "t") v().title = x.target.value; else if (x.target.id === "d") v().description = x.target.value; else return; keep(); },
+      change: (x) => { if (x.target.id === "content") { v().content_id = Number(x.target.value) || null; keep(); } },
+      on: {
+        drop: async () => { if (await ask({ title: "放弃本机的修改？", text: "没保存的题目会被清除。", ok: "放弃", danger: true })) { forget(); route(); } },
+        add: async () => { const t = await menu("添加题目", Object.entries(KIND).filter(([k]) => old || k !== "judge").map(([k, n]) => [k, n])); if (!t || !ctx.live()) return; v().questions.push(newQ(t)); keep(); go(`${here}/${v().questions.length}`); },
+        qmenu: async (b) => {
+          const qs = v().questions, i = Number(b.dataset.i), k = await menu(`第 ${i + 1} 题`, [i > 0 && ["up", "上移"], i < qs.length - 1 && ["down", "下移"], ["copy", "复制一份"], ["del", "删除", "", "bad"]]);
+          if (!k || !ctx.live()) return;
+          const [q] = k === "copy" ? [JSON.parse(JSON.stringify(qs[i]))] : qs.splice(i, 1);
+          if (k !== "del") qs.splice(k === "up" ? i - 1 : i + 1, 0, q);
+          keep(); paint();
+        },
+        save: async (b) => { const r = await save(b); if (!r) return; toast("题目已保存，开始前其他人看不到"); if (ctx.live()) { if (id) back(up); else go(`/stats/${r.id}`, true); } },
+        release: async (b) => { if (v().questions.some((q) => lack(q, true)) || !v().questions.length) return void save(b); if (!(await ask({ title: "发布答题？", text: "发布后题目不能再改，其余成员会收到答题通知。", ok: "发布" }))) return; if (!(await save(b))) return; if (await run(null, async () => { await post(`/learning/assessments/${id}/publish`, {}); return true; })) toast("已发布，成员可以开始答题"); if (ctx.live()) back(up); },
+      },
+    });
+    paint();
+  }
+  async function editQuestion(ctx, kind, id, no) {
+    const old = kind === "assess", parent = editPath(kind, id);
+    ctx.draw(navbar("", parent) + skeleton);
+    const e = await openDraft(kind, id), q = e.v.questions[no - 1];
+    if (!ctx.live()) return;
+    if (!q) return go(parent, true);
+    function paint(focus) {
+      const one = q.t === "single_choice";
+      app.className = "no-tabs has-actions";
+      ctx.draw(`${navbar(`第 ${no} 题`, parent, `<span class="n">共 ${e.v.questions.length} 题</span>`)}
+        <div class="list" style="margin-bottom:16px">${pickRow("type", "题型", Object.entries(KIND).filter(([k]) => old || k !== "judge"), q.t)}<label class="row pick"><span class="m"><span class="h">分值</span></span><input id="score" type="number" inputmode="decimal" min="0.5" step="${old ? 1 : 0.5}" value="${esc(q.score)}"></label></div>
+        <label class="field">题干<textarea class="inp" id="prompt" rows="4">${esc(q.prompt)}</textarea></label>
+        ${isPick(q) ? `<div class="sec" style="margin-top:8px"><h2>选项</h2><span>${one ? "点圆圈设为正确答案" : "勾选所有正确答案"}</span></div>${q.options.map((o, i) => `<div class="optline"><button class="mark ${one ? "" : "multi"}" role="${one ? "radio" : "checkbox"}" aria-checked="${o.ok}" data-act="right" data-i="${i}" aria-label="${LETTER[i] || i + 1} 设为正确答案">${o.ok ? ic("check") : LETTER[i] || i + 1}</button><textarea class="inp" rows="1" data-o="${i}" placeholder="选项 ${LETTER[i] || i + 1}" aria-label="选项 ${LETTER[i] || i + 1}">${esc(o.x)}</textarea><button class="more" data-act="delo" data-i="${i}" aria-label="删除选项 ${LETTER[i] || i + 1}" ${q.options.length > 2 ? "" : "disabled"}>${ic("x")}</button></div>`).join("")}<button class="btn quiet wide" data-act="addo">${ic("plus")}添加选项</button>` : ""}
+        ${q.t === "judge" ? `<div class="sec" style="margin-top:8px"><h2>正确答案</h2></div><div class="seg">${[[true, "对"], [false, "错"]].map(([v, t]) => `<button data-act="yes" data-v="${v}" aria-pressed="${q.yes === v}">${t}</button>`).join("")}</div>` : ""}
+        ${q.t === "fill_blank" ? `<button class="btn quiet" data-act="blank">在题干里插入填空位</button><div class="sec"><h2>参考答案</h2><span>${old ? "写出任意一个即得分" : "每格填一个"}</span></div>${q.refs.map((r, i) => `<div class="optline"><textarea class="inp" rows="1" data-r="${i}" placeholder="参考答案 ${i + 1}" aria-label="参考答案 ${i + 1}">${esc(r)}</textarea><button class="more" data-act="delr" data-i="${i}" aria-label="删除参考答案 ${i + 1}" ${q.refs.length > 1 ? "" : "disabled"}>${ic("x")}</button></div>`).join("")}<button class="btn quiet wide" data-act="addr">${ic("plus")}添加参考答案</button>
+          ${old ? "" : `<div class="list" style="margin-top:16px">${pickRow("fill", "批改方式", MODES, q.mode)}${q.mode === "match_count" ? `<label class="row pick"><span class="m"><span class="h">至少写出几个</span></span><input id="n" type="number" inputmode="numeric" min="1" value="${esc(q.n)}"></label>` : ""}</div><p class="hint">${MODES.find((m) => m[0] === q.mode)[2]}。多个空位写在同一个答案框里，不逐个计分。</p>`}` : ""}
+        ${q.t === "short_answer" ? (old ? `<label class="field">参考答案<textarea class="inp" id="ref" rows="3" placeholder="只给你批改时看，可以不填">${esc(q.refs[0])}</textarea></label>` : '<p class="hint">简答题交卷后由你批阅。</p>') : ""}
+        <p class="err" role="alert"></p><div class="actions"><div>${no < e.v.questions.length ? `<button class="btn quiet" data-act="next">下一题</button>` : `<button class="btn quiet" data-act="again">再加一题</button>`}<button class="btn" data-act="done">完成</button></div></div>`);
+      $$("textarea").forEach(grow);
+      if (focus) $(focus)?.focus();
+    }
+    const grow = (t) => { t.style.height = "auto"; t.style.height = Math.min(320, t.scrollHeight + 2) + "px"; };
+    const ready = () => { const bad = lack(q, old); $(".err").textContent = bad; return !bad; };
+    page({
+      input: (x) => { const t = x.target, d = t.dataset; if (d.o) q.options[d.o].x = t.value; else if (d.r) q.refs[d.r] = t.value; else if (t.id === "prompt") q.prompt = t.value; else if (t.id === "score") q.score = t.value; else if (t.id === "n") q.n = t.value; else if (t.id === "ref") q.refs[0] = t.value; else return; if (t.tagName === "TEXTAREA") grow(t); keep(); $(".err").textContent = ""; },
+      change: (x) => { if (x.target.id === "type") { q.t = x.target.value; if (q.t === "single_choice") { let seen = false; for (const o of q.options) { if (o.ok && seen) o.ok = false; seen ||= o.ok; } } } else if (x.target.id === "fill") q.mode = x.target.value; else return; keep(); paint(); },
+      on: {
+        right: (b) => { const i = Number(b.dataset.i); if (q.t === "single_choice") q.options.forEach((o, k) => { o.ok = k === i; }); else q.options[i].ok = !q.options[i].ok; keep(); paint(); },
+        delo: (b) => { q.options.splice(b.dataset.i, 1); keep(); paint(); }, addo: () => { q.options.push({ x: "", ok: false }); keep(); paint(`[data-o="${q.options.length - 1}"]`); },
+        delr: (b) => { q.refs.splice(b.dataset.i, 1); keep(); paint(); }, addr: () => { q.refs.push(""); keep(); paint(`[data-r="${q.refs.length - 1}"]`); },
+        yes: (b) => { q.yes = b.dataset.v === "true"; keep(); paint(); },
+        blank: () => { const t = $("#prompt"); t.setRangeText(" ______ ", t.selectionStart, t.selectionEnd, "end"); q.prompt = t.value; keep(); t.focus(); },
+        next: () => ready() && go(`${parent}/${no + 1}`, true), done: () => ready() && back(parent),
+        again: () => { if (!ready()) return; e.v.questions.push(newQ(q.t)); keep(); go(`${parent}/${no + 1}`, true); },
+      },
+    });
+    paint(q.prompt ? "" : "#prompt");
+  }
+  async function preview(ctx) {
+    const id = Number(ctx.args[0]), parent = `/stats/${id}`, url = `/learning/quizzes/${id}`;
+    ctx.draw(navbar("预览答题", parent) + skeleton);
+    const quiz = await getJson(`${url}?preview=true`);
+    if (quiz.preview_submission_id) await send("DELETE", `${url}/preview`);
+    if (!ctx.live()) return;
+    if (!quiz.questions.length) return ctx.draw(navbar("预览答题", parent) + empty("还没有题目"));
+    const key = `preview:${uid()}:${id}`; store.del(key);
+    M.paper(ctx, { title: `预览：${quiz.title}`, intro: quiz.description, parent, qs: quiz.questions, key, confirm: "这是预览，只用来检查题目和判分，不计入统计。", send: async (ans) => {
+      await post(`${url}/submissions`, { answers: quiz.questions.map((q) => ({ question_id: q.id, answer: ans[q.id] })), is_preview: true });
+      const mine = (await getJson(`${url}/submissions`)).find((s) => s.is_preview);
+      store.del(key); toast("预览答卷已提交"); go(mine ? `/stats/${id}/sub/${mine.id}` : parent, true);
+    } });
+  }
+
+  /* ═══ 答题管理：进度、统计、批阅、发布 ═══ */
+  S.statTab = "stat";
+  const subName = (s) => (s.is_preview ? "我的预览" : s.username);
+  async function quizAdmin(ctx) {
+    const id = Number(ctx.args[0]), url = `/learning/quizzes/${id}`;
+    ctx.draw(navbar("", "/exam") + skeleton);
+    let quiz, s, subs;
+    async function load() {
+      quiz = await getJson(url);
+      if (!quiz.is_creator) return;
+      const draft = quiz.status === "draft", list = !draft && S.statTab === "subs";
+      [s, subs] = await Promise.all([draft ? null : getJson(`${url}/stats`), list ? getJson(`${url}/submissions`) : null]);
+    }
+    const TAG = { draft: ["草稿", ""], open: ["答题中", "hot"], closed: ["已结束", ""] };
+    const choice = (q, stat) => (q.options?.length ? q.options.map((o, k) => { const n = stat ? q.answers.filter((a) => [].concat(a.answer ?? []).includes(o)).length : 0; return `<div class="opt ${q.question_type === "multiple_choice" ? "multi" : ""} ${q.correct_answers?.includes(o) ? "good" : ""}"><span class="c">${LETTER[k] || k + 1}</span><span class="x">${esc(o)}</span>${stat && q.answers.length ? `<span class="cnt">${n} 人</span>` : ""}</div>`; }).join("") : q.correct_answers?.length ? `<dl class="kv"><dt>参考答案</dt><dd>${esc(q.correct_answers.join("；"))}</dd></dl>` : "");
+    const card = (q, stat) => `<article class="ans"><div class="hd"><span>第 ${q.position} 题，${TYPE[q.question_type] || ""}</span><span>${!stat ? `${num(q.score)} 分` : q.correct_rate === null ? (q.answered_count ? "待批阅" : "无人作答") : `正确率 ${num(q.correct_rate)}%`}</span></div><div class="p">${esc(q.prompt)}</div>${choice(q, stat)}
+      ${stat && q.answers.length ? `<details><summary>${q.answers.length} 人的答案</summary>${q.answers.map((a) => `<div class="who"><b>${esc(a.username)}</b><span>${esc(ansText(a.answer))}</span>${a.is_correct === null ? '<span class="tag" style="flex:none">待批</span>' : a.is_correct ? '<span class="tag ok" style="flex:none">对</span>' : '<span class="tag bad" style="flex:none">错</span>'}</div>`).join("")}</details>` : ""}</article>`;
+    function paint() {
+      if (!quiz.is_creator) return ctx.draw(navbar("", "/exam") + empty("只有出题人能查看"));
+      const draft = quiz.status === "draft", closed = quiz.status === "closed", wait = s ? s.submitted_count - s.graded_count : 0;
+      const real = subs?.filter((x) => !x.is_preview) || [];
+      app.className = "no-tabs has-actions";
+      ctx.draw(`${navbar("", "/exam", `<button data-act="quizMenu" aria-label="更多操作">${ic("more")}</button>`)}<article class="art">${tagOf(quiz.results_released ? ["成绩已发布", "ok"] : TAG[quiz.status])}<h1>${esc(quiz.title)}</h1><p class="by">${quiz.question_count} 题，满分 ${num(quiz.total_points)}${quiz.content ? ` · 随课答题：<a href="#/learn/${quiz.content.id}">${esc(quiz.content.title)}</a>` : ""}</p>${quiz.description ? `<p class="lede">${esc(quiz.description)}</p>` : ""}</article>
+        ${draft ? quiz.questions.map((q) => card(q)).join("") : `<div class="score"><div class="big">${s.submitted_count}<small> / ${s.expected_count} 人已交卷</small></div><div class="r">已批阅 ${s.graded_count} 份${wait ? `<br>还有 ${wait} 份待批` : ""}</div></div><div class="prog" style="margin-bottom:18px"><i style="width:${s.expected_count ? Math.min(100, (s.submitted_count / s.expected_count) * 100) : 0}%"></i></div>
+        ${segs("statTab", [["stat", "题目统计"], ["subs", "答卷", s.submitted_count]])}
+        ${S.statTab === "subs" ? (subs?.length ? `<div class="list">${subs.map((x) => `<a class="row" href="#/stats/${id}/sub/${x.id}"><span class="m"><span class="h">${esc(subName(x))}</span><span class="s">${when(x.submitted_at)} 交卷${x.is_preview ? "，不计入统计" : ""}</span></span>${x.status === "graded" ? `<span class="val">${num(x.total_score)} 分</span>` : '<span class="go">批阅</span>'}</a>`).join("")}</div>` : empty("还没有人交卷")) : s.questions.map((q) => card(q, true)).join("")}`}
+        <div class="actions"><div>${draft ? `<a class="btn quiet" href="#/quiz/${id}/edit">编辑题目</a><button class="btn" data-act="start">开始答题</button>` : quiz.status === "open" ? '<button class="btn line" data-act="close">结束答题</button>' : quiz.results_released ? '<button class="btn quiet" data-act="release">重新设置成绩公布方式</button>' : wait ? `<button class="btn" data-act="grade">批阅（还有 ${wait} 份）</button>` : '<button class="btn" data-act="release">发布成绩</button>'}</div></div>`);
+    }
+    const again = async () => { await load(); if (ctx.live()) paint(); };
+    const act = (job, said) => run(null, async () => { await job(); toast(said); S.quizzes = null; await again(); M.loadAll().catch(() => {}); return true; });
+    const start = async () => { const hidden = quiz.content && !quiz.content.published ? `关联的“${quiz.content.title}”还没有发布：成员能答题，但看不到课程内容。` : ""; if (await ask({ title: "开始答题？", text: `开始后大家都能看到题目，题目不能再改。${hidden}`, ok: "开始" })) act(() => post(`${url}/start`), "答题已开始"); };
+    page({
+      sync: again,
+      on: {
+        start, seg: (b) => { S.statTab = b.dataset.v; run(null, again); },
+        close: async () => { if (await ask({ title: "结束答题？", text: "结束后没有交卷的人不能再提交。", ok: "结束", danger: true })) act(() => post(`${url}/close`), "答题已结束"); },
+        release: async () => { const k = await menu("发布成绩", [["show", "发布成绩并公开参考答案", "每个人能看到自己的得分和正确答案"], ["hide", "只发布成绩", "每个人只能看到自己的得分"]]); if (k) act(() => post(`${url}/release`, { show_answers: k === "show" }), "成绩已发布"); },
+        grade: () => run(null, async () => { const x = (await getJson(`${url}/submissions`)).find((y) => !y.is_preview && y.status !== "graded"); if (x) { S.statTab = "subs"; go(`/stats/${id}/sub/${x.id}`); } }),
+        quizMenu: async () => {
+          const draft = quiz.status === "draft", k = await menu(quiz.title, [quiz.status !== "closed" && ["preview", "预览答题", "试答一遍，检查题目和判分"], ["link", quiz.content_id ? "更换或解除关联的课程" : "关联到课程"], draft && ["del", "删除草稿", "", "bad"]]);
+          if (k === "preview") go(`/quiz/${id}/preview`);
+          else if (k === "del") { if (await ask({ title: "删除这份草稿？", text: "删除后无法恢复。", ok: "删除", danger: true })) await run(null, async () => { await send("DELETE", url); store.del(`qdraft:${uid()}:quiz:${id}`); S.quizzes = null; toast("已删除"); back("/exam"); }); }
+          else if (k === "link") {
+            if (!S.contents) await M.loadAll();
+            const to = await menu("关联到课程", [quiz.content_id && ["0", "解除关联", "变成独立答题"], ...S.contents.filter((c) => (c.published || c.creator_id === uid()) && c.id !== quiz.content_id).map((c) => [c.id, c.title, c.kind === "course" ? "课程" : "资料"])]);
+            if (to) act(() => send("PUT", `${url}/content`, { content_id: Number(to) || null }), to === "0" ? "已解除关联" : "已关联");
+          }
+        },
+      },
+    });
+    await load();
+    if (ctx.live()) paint();
+  }
+  /** 批阅一份答卷。客观题已自动判分，可以改；每题都要有分才能保存。 */
+  async function gradeSub(ctx) {
+    const id = Number(ctx.args[0]), sid = Number(ctx.args[1]), parent = `/stats/${id}`, url = `/learning/quizzes/${id}/submissions`;
+    ctx.draw(navbar("", parent) + skeleton);
+    const subs = await getJson(url), x = subs.find((s) => s.id === sid);
+    if (!ctx.live()) return;
+    if (!x) return ctx.draw(navbar("", parent) + empty("答卷不存在"));
+    const todo = subs.filter((s) => s.id !== sid && !s.is_preview && s.status !== "graded"), key = `grade:${uid()}:${sid}`, kept = store.get(key, {});
+    const g = Object.fromEntries(x.answers.map((a) => [a.question_id, { s: a.awarded_score ?? "", c: a.reviewer_comment || "", ...kept[a.question_id] }])), sum = () => x.answers.reduce((n, a) => n + (Number(g[a.question_id].s) || 0), 0), total = x.answers.reduce((n, a) => n + a.max_score, 0);
+    app.className = "no-tabs has-actions";
+    ctx.draw(`${navbar("", parent)}<article class="art"><h1>${esc(subName(x))}</h1><p class="by">${when(x.submitted_at)} 交卷${x.is_preview ? "，预览答卷不计入统计" : ""}</p></article>
+      <div class="score"><div class="big"><span id="sum">${num(sum())}</span><small> / ${num(total)} 分</small></div><div class="r">${x.status === "graded" ? "已批阅" : "待批阅"}</div></div>
+      ${x.answers.map((a, i) => `<div class="graded">${M.answerCard({ ...a, reviewer_comment: null }, i, { released: false, show_answers: true, peer: true })}<div class="mark-row"><label>得分<input type="number" inputmode="decimal" min="0" max="${a.max_score}" step="0.5" data-q="${a.question_id}" data-max="${a.max_score}" value="${esc(g[a.question_id].s)}" ${a.question_type === "short_answer" && a.awarded_score === null ? 'class="want"' : ""}></label>${[0, a.max_score / 2, a.max_score].filter((v, k, l) => l.indexOf(v) === k).map((v) => `<button data-act="give" data-q="${a.question_id}" data-v="${v}">${num(v)}</button>`).join("")}</div><input class="inp1" data-c="${a.question_id}" placeholder="批语，可以不填" aria-label="第 ${a.position} 题批语" value="${esc(g[a.question_id].c)}"></div>`).join("")}
+      <p class="err" role="alert"></p><div class="actions"><div><button class="btn ${todo.length ? "quiet" : ""}" data-act="save">保存批阅</button>${todo.length ? `<button class="btn" data-act="save" data-next="1">保存并批下一份</button>` : ""}</div></div>`);
+    const put = (q, k, v) => { g[q][k] = v; store.set(key, g); $("#sum").textContent = num(sum()); };
+    page({
+      input: (e) => { const d = e.target.dataset; if (d.q) put(d.q, "s", e.target.value); else if (d.c) put(d.c, "c", e.target.value); $(".err").textContent = ""; },
+      on: {
+        give: (b) => { const q = b.dataset.q; put(q, "s", b.dataset.v); $(`input[data-q="${q}"]`).value = b.dataset.v; },
+        save: async (b) => {
+          const bad = x.answers.find((a) => { const v = g[a.question_id].s; return v === "" || !(Number(v) >= 0 && Number(v) <= a.max_score); });
+          if (bad) { const v = g[bad.question_id].s; $(".err").textContent = `第 ${bad.position} 题${v === "" ? "还没有给分" : `的得分要在 0 到 ${num(bad.max_score)} 之间`}`; $(`input[data-q="${bad.question_id}"]`).scrollIntoView({ block: "center" }); toast($(".err").textContent); return; }
+          await run(b, async () => {
+            await send("PUT", `${url}/${sid}/grade`, { grades: x.answers.map((a) => ({ question_id: a.question_id, awarded_score: Number(g[a.question_id].s), reviewer_comment: g[a.question_id].c.trim() || null })) });
+            store.del(key); toast("批阅已保存");
+            if (ctx.live()) { if (b.dataset.next) go(`/stats/${id}/sub/${todo[0].id}`, true); else back(parent); }
+          });
+        },
+      },
+    });
+  }
+
+  /* ═══ 历史主题与考核（旧版学习中心） ═══ */
+  const OLD_STATE = { drafting: ["出题中", ""], answering: ["答题中", "hot"], grading: ["批改中", "hot"], published: ["已公示", "ok"] };
+  const mayEdit = (by) => by === uid() || M.isAdmin();
+  async function topics(ctx) {
+    ctx.draw(navbar("历史主题与考核", "/learn", "") + skeleton);
+    let xs;
+    const show = async () => { xs = await getJson("/learning/topics"); ctx.draw(`${navbar("历史主题与考核", "/learn", `<button data-act="newTopic" aria-label="新建主题">${ic("plus")}</button>`)}${xs.length ? `<div class="list">${xs.map((t) => `<a class="row" href="#/topics/${t.id}"><span class="m"><span class="h">${esc(t.title)}</span>${t.description ? `<span class="d">${esc(t.description)}</span>` : ""}<span class="s">${esc(t.created_by_name || "")}，${Number(t.material_count)} 份资料</span></span>${t.latest_assessment ? tagOf(OLD_STATE[t.latest_assessment.status] || [t.latest_assessment.status, ""]) : ""}${ic("next")}</a>`).join("")}</div>` : empty("还没有学习主题")}`); };
+    page({ sync: () => (ctx.live() ? show() : null), on: { newTopic: async () => { const v = await ask({ title: "新建学习主题", html: '<label class="field" style="margin-top:14px">标题<input id="n" maxlength="200"></label><label class="field">简介<textarea class="inp" id="m" rows="3"></textarea></label><p class="err" role="alert"></p>', ok: "创建", read: (box) => { const title = $("#n", box).value.trim(); if (title) return { title, description: $("#m", box).value.trim() }; $(".err", box).textContent = "请填写标题"; return null; } }); if (v) await run(null, async () => { const r = await (await post("/learning/topics", v)).json(); toast("主题已创建"); if (r.id) go(`/topics/${r.id}`); else await show(); }); } } });
+    await show();
+  }
+  let mats = [];
+  async function topicPage(ctx) {
+    const id = Number(ctx.args[0]), url = `/learning/topics/${id}`;
+    ctx.draw(navbar("", "/topics") + skeleton);
+    let t;
+    const aRow = (a) => {
+      const me = mayEdit(a.author_id), [href, go_] = a.status === "drafting" ? (me ? [`/assess/${a.id}/edit`, "出题"] : []) : a.status === "published" ? [`/assess/${a.id}/rank`, "看成绩"] : me ? [`/assess/${a.id}/grade`, "批改"] : a.status === "answering" ? [`/assess/${a.id}/paper`, "答题"] : [];
+      return `<${href ? `a href="#${href}"` : "div"} class="row"><span class="m"><span class="h">第 ${Number(a.round_no)} 轮</span><span class="s">${esc(a.author_name || "")} 出题，${Number(a.question_count)} 题，${num(a.total_score)} 分</span></span>${go_ ? `<span class="go ${go_ === "看成绩" ? "quiet" : ""}">${go_}</span>` : tagOf(OLD_STATE[a.status] || [a.status, ""])}</${href ? "a" : "div"}>`;
+    };
+    const show = async () => {
+      t = await getJson(url); mats = t.materials || [];
+      ctx.draw(`${navbar("", "/topics", `<button data-act="topicMenu" aria-label="更多操作">${ic("more")}</button>`)}<article class="art"><h1>${esc(t.title)}</h1><p class="by">${esc(t.created_by_name || "")} · ${when(new Date(t.created_at).toISOString())}</p>${t.description ? `<p class="lede">${esc(t.description)}</p>` : ""}</article>
+        <div class="sec"><h2>资料</h2></div>${mats.length ? `<div class="list">${mats.map((m) => `<div class="row two"><a href="#/mat/${m.id}"><span class="lead mute">${ic("file")}</span><span class="m"><span class="h">${esc(m.original_name)}</span><span class="s">${size(m.file_size)}</span></span></a><button class="more" data-act="matMenu" data-id="${m.id}" aria-label="更多操作：${esc(m.original_name)}">${ic("more")}</button></div>`).join("")}</div>` : empty("还没有资料")}
+        <div class="btns"><button class="btn quiet" data-act="upload">${ic("plus")}添加资料</button><button class="btn quiet" data-act="fromCode">用分享码获取</button></div><input type="file" id="files" multiple hidden><div id="ups" aria-live="polite"></div>
+        <div class="sec"><h2>考核</h2></div>${t.assessments?.length ? `<div class="list">${t.assessments.map(aRow).join("")}</div>` : empty("还没有考核")}
+        ${(t.assessments || []).some((a) => a.status !== "published") ? '<p class="hint">有进行中的考核，公示后才能开始新一轮。</p>' : '<div class="btns"><button class="btn quiet wide" data-act="newRound">我来出题，开始新一轮</button></div>'}`);
+    };
+    const again = async () => { if (ctx.live()) await show(); };
+    page({
+      sync: again, change: pickFiles(`${url}/materials`, null, again),
+      on: {
+        ...uploads(`${url}/materials`, null, again),
+        newRound: (b) => run(b, async () => { const r = await (await post(`${url}/assessments`, {})).json(); go(`/assess/${r.id}/edit`); }),
+        topicMenu: async () => { const k = await menu(t.title, [["del", "删除主题", "全部资料、题目、作答和成绩会一起删除，无法恢复", "bad"]]); if (k && (await ask({ title: "删除这个主题？", text: "该主题下的全部资料文件、考核题目与成绩记录会一并删除，且无法恢复。", ok: "删除", danger: true }))) await run(null, async () => { await send("DELETE", url); toast("主题已删除"); if (ctx.live()) back("/topics"); }); },
+        matMenu: async (b) => {
+          const m = mats.find((x) => x.id === Number(b.dataset.id)), at = `/learning/materials/${m.id}/download`, k = await menu(m.original_name, fileMenuItems(m.original_name, true));
+          if (k === "open") M.download(at, m.original_name).catch((e) => !e.auth && toast(e.message)); else if (k === "share") shareFile(at, m.original_name);
+          else if (k === "del" && (await ask({ title: "删除这份资料？", text: "删除后无法恢复。", ok: "删除", danger: true }))) await run(null, async () => { await send("DELETE", `/learning/materials/${m.id}`); toast("已删除"); await again(); });
+        },
+      },
+    });
+    await show();
+  }
+  async function material(ctx) {
+    const id = Number(ctx.args[0]), m = mats.find((x) => x.id === id);
+    if (!m) return go("/topics", true);
+    page({});
+    return M.showFile(ctx, /\.(md|markdown)$/i.test(m.original_name) ? { ...m, preview_kind: "markdown" } : m, `/learning/materials/${id}`, "/topics");
+  }
+  async function oldPaper(ctx) {
+    const id = Number(ctx.args[0]);
+    ctx.draw(navbar("", "/topics") + skeleton);
+    const p = await getJson(`/learning/assessments/${id}/paper`), parent = `/topics/${p.topic_id}`;
+    if (!ctx.live()) return;
+    if (p.already_submitted || p.status !== "answering") return ctx.draw(navbar("", parent) + empty(p.already_submitted ? "你已经交过卷" : "这次考核现在不能作答", "成绩公示后可以查看排行和解析"));
+    // 旧题目换成通用的作答形式，交卷时再换回选项编号
+    const text = (q, o) => (q.options.filter((x) => x.text === o.text).length > 1 ? `${o.text}（${o.key}）` : o.text), key = `old:${uid()}:${id}`;
+    const qs = p.questions.map((q) => ({ id: q.id, src: q, prompt: q.prompt, score: q.score, question_type: q.type === "judge" ? "single_choice" : OLD[q.type], options: q.type === "judge" ? ["对", "错"] : (q.options || []).map((o) => text(q, o)) }));
+    M.paper(ctx, { title: `第 ${Number(p.round_no)} 轮考核`, parent, qs, key, send: async (ans) => {
+      const out = {};
+      for (const q of qs) { const v = ans[q.id]; if (!answered(v)) continue; out[q.id] = q.src.type === "judge" ? String(v === "对") : ["single", "multi"].includes(q.src.type) ? (([].concat(v).map((x) => q.src.options.find((o) => text(q.src, o) === x).key)))[q.src.type === "multi" ? "slice" : "at"](0) : v.trim(); }
+      await post(`/learning/assessments/${id}/submit`, { answers: out });
+      store.del(key); toast("已交卷"); go(parent, true);
+    } });
+  }
+  async function oldGrade(ctx) {
+    const id = Number(ctx.args[0]), url = `/learning/assessments/${id}`;
+    ctx.draw(navbar("批改", "/topics") + skeleton);
+    let d;
+    const show = async () => {
+      d = await getJson(`${url}/grading-queue`); app.className = "no-tabs has-actions";
+      ctx.draw(`${navbar("批改", "/topics")}<p class="hint" style="margin:8px 0 0">简答题共 ${Number(d.total_short)} 份，还有 ${Number(d.pending_count)} 份没批。客观题由系统判分。</p>
+        ${d.items?.length ? d.items.map((x) => `<article class="ans"><div class="hd"><span>${esc(x.user_name)}</span><span>${x.graded ? '<span class="tag ok">已批</span>' : '<span class="tag hot">待批</span>'} 满分 ${num(x.max_score)}</span></div><div class="p">${esc(x.question_prompt)}</div><dl class="kv"><dt>答案</dt><dd>${esc(x.response || "未作答")}</dd>${x.reference_answer ? `<dt>参考答案</dt><dd>${esc(x.reference_answer)}</dd>` : ""}</dl><div class="mark-row"><label>得分<input type="number" inputmode="numeric" min="0" max="${x.max_score}" id="g${x.answer_id}" value="${esc(x.graded ? x.current_score ?? 0 : "")}"></label></div><input class="inp1" id="c${x.answer_id}" placeholder="批语，给 0 分时必填" aria-label="批语" value="${esc(x.comment || "")}"><button class="btn quiet" data-act="give" data-id="${x.answer_id}" data-max="${x.max_score}" style="margin-top:10px">保存这一题</button></article>`).join("") : `<div style="height:14px"></div>${empty("没有需要批改的简答题")}`}
+        <div class="actions"><div><button class="btn" data-act="publish">完成批改并公示成绩</button></div></div>`);
+    };
+    page({ on: {
+      give: async (b) => { const a = b.dataset.id, raw = $("#g" + a).value, v = Number(raw); if (raw === "" || !Number.isInteger(v) || v < 0 || v > Number(b.dataset.max)) return toast(`得分要填 0 到 ${b.dataset.max} 的整数`); await run(b, async () => { await post(`/learning/answers/${a}/grade`, { score: v, comment: $("#c" + a).value.trim() }); toast("已保存"); if (ctx.live()) await show(); }); },
+      publish: async (b) => { if (await ask({ title: "公示成绩？", text: "公示后所有人都能看到排行和逐题解析。", ok: "公示" })) await run(b, async () => { await post(`${url}/finalize`, {}); toast("成绩已公示"); if (ctx.live()) go(`/assess/${id}/rank`, true); }); },
+    } });
+    await show();
+  }
+  async function oldRank(ctx) {
+    ctx.draw(navbar("考核成绩", "/topics") + skeleton);
+    const d = await getJson(`/learning/assessments/${Number(ctx.args[0])}/results`), by = Object.fromEntries((d.questions || []).map((q) => [q.id, q]));
+    const say = (q, v) => { const f = (k) => (q?.type === "judge" ? (String(k) === "true" ? "对" : "错") : q?.options?.find((o) => o.key === k) ? `${k}. ${q.options.find((o) => o.key === k).text}` : String(k)); return v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length) ? "未作答" : [].concat(v).map(f).join("；"); };
+    page({});
+    ctx.draw(`${navbar("考核成绩", "/topics")}<div style="height:8px"></div>${d.people?.length ? d.people.map((p, i) => `<details class="ans rank"><summary><b>${i + 1}</b><span>${esc(p.user_name)}<small>客观题 ${num(p.objective_score)}，主观题 ${num(p.subjective_score)}</small></span><em>${num(p.total_score)} 分</em></summary>${p.answers.map((a, k) => { const q = by[a.question_id] || {}; return `<div class="one"><div class="hd"><span>第 ${k + 1} 题，${KIND[OLD[q.type]] || ""}</span><span>${num(a.score)} / ${num(q.score)} 分</span></div><div class="p">${esc(q.prompt)}</div><dl class="kv"><dt>作答</dt><dd>${esc(say(q, a.response))}</dd><dt>正确答案</dt><dd>${esc(say(q, q.answer))}</dd>${a.grader_comment ? `<dt>批语</dt><dd>${esc(a.grader_comment)}</dd>` : ""}</dl></div>`; }).join("")}</details>`).join("") : empty("没有人作答")}
+      ${d.absent?.length ? `<p class="hint">没有参加：${d.absent.map((x) => esc(x.user_name)).join("、")}</p>` : ""}`);
+  }
+
+  const num1 = (v) => Number(v) || 0;
+  return {
+    contentFiles, contentOwner, bindContent,
+    common: {
+      newContent: async () => { const k = await menu("新建", [["course", "课程", "有正文、可以带答题"], ["material", "资料", "课件、清单、参考链接等"]]); if (k) go(`/learn/new/${k}`); },
+      fileMenu: async (b) => {
+        const id = Number(b.dataset.id), c = S.contents.find((x) => x.files?.some((f) => f.id === id)), f = c.files.find((x) => x.id === id), url = M.contentFile(id), k = await menu(f.original_name, fileMenuItems(f.original_name, c.creator_id === uid()));
+        if (k === "open") M.download(url, f.original_name).catch((e) => !e.auth && toast(e.message)); else if (k === "share") shareFile(url, f.original_name);
+        else if (k === "del" && (await ask({ title: "删除这个附件？", text: "删除后无法恢复。", ok: "删除", danger: true }))) await run(null, async () => { await send("DELETE", `/learning/content-files/${id}`); toast("附件已删除"); await M.loadAll(); route(); });
+      },
+    },
+    routes: [
+      [/^\/steer$/, steer], [/^\/steer\/auto$/, steerAuto], [/^\/steer\/plan$/, steerPlan], [/^\/steer\/topic\/(\d+)$/, steerTopic], [/^\/steer\/topic\/(\d+)\/way$/, steerWay], [/^\/steer\/read\/(\d+)$/, steerRead],
+      [/^\/learn\/new\/(course|material)$/, contentForm], [/^\/learn\/(\d+)\/edit$/, contentForm],
+      [/^\/quiz\/(new|\d+)\/edit(?:\/for\/(\d+))?$/, (c) => editList(c, "quiz", num1(c.args[0]), num1(c.args[1]))], [/^\/quiz\/(new|\d+)\/edit\/(\d+)$/, (c) => editQuestion(c, "quiz", num1(c.args[0]), num1(c.args[1]))], [/^\/quiz\/(\d+)\/preview$/, preview],
+      [/^\/stats\/(\d+)$/, quizAdmin], [/^\/stats\/(\d+)\/sub\/(\d+)$/, gradeSub],
+      [/^\/topics$/, topics], [/^\/topics\/(\d+)$/, topicPage], [/^\/mat\/(\d+)$/, material], [/^\/assess\/(\d+)\/edit$/, (c) => editList(c, "assess", num1(c.args[0]))], [/^\/assess\/(\d+)\/edit\/(\d+)$/, (c) => editQuestion(c, "assess", num1(c.args[0]), num1(c.args[1]))],
+      [/^\/assess\/(\d+)\/paper$/, oldPaper], [/^\/assess\/(\d+)\/grade$/, oldGrade], [/^\/assess\/(\d+)\/rank$/, oldRank],
+    ],
+  };
+};

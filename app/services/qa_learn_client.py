@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import ssl
+from functools import lru_cache
 from typing import Any
 
 import httpx
@@ -14,7 +16,17 @@ logger = logging.getLogger(__name__)
 TIMEOUT = httpx.Timeout(20.0, connect=8.0)
 
 
-def call(url: str, op: str, data: dict[str, Any], client_factory=httpx.Client) -> dict:
+@lru_cache(maxsize=1)
+def _tls() -> ssl.SSLContext:
+    """证书只加载一次：Windows 上每次新建客户端都重新加载要一秒多，页面会明显变慢。"""
+    return httpx.create_ssl_context()
+
+
+def new_client(**options: Any) -> httpx.Client:
+    return httpx.Client(verify=_tls(), **options)
+
+
+def call(url: str, op: str, data: dict[str, Any], client_factory=new_client) -> dict:
     """返回带 status 的应答；网络、HTTP 或格式问题一律转成 502。"""
     try:
         with client_factory(timeout=TIMEOUT, follow_redirects=False) as client:

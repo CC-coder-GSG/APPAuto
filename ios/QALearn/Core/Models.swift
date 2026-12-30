@@ -21,6 +21,7 @@ struct LearnContent: Codable, Identifiable, Hashable {
     let body: String?
     let resourceUrl: String?
     let published: Bool
+    let creatorId: Int?
     let creatorName: String
     let createdAt: String?
     let files: [Attachment]
@@ -47,6 +48,8 @@ struct Quiz: Codable, Identifiable, Hashable {
     let resultsReleased: Bool
     let mySubmission: Submission?
     let questions: [Question]?
+    /// 出题人试答过、还没清掉的预览答卷。
+    let previewSubmissionId: Int?
 
     struct Submission: Codable, Hashable {
         let submittedAt: String?
@@ -63,13 +66,15 @@ struct Question: Codable, Identifiable, Hashable {
     let options: [String]
     let fillGradingMode: String?
     let matchCount: Int?
+    var correctAnswers: [String]? // 只有出题人能看到
     var kind: QuestionKind { QuestionKind(rawValue: questionType) ?? .shortAnswer }
 }
 
-enum QuestionKind: String {
+enum QuestionKind: String, Codable {
     case singleChoice = "single_choice", multipleChoice = "multiple_choice", fillBlank = "fill_blank", shortAnswer = "short_answer"
+    case judge // 只有历史考核用
     var label: String {
-        switch self { case .singleChoice: "单选题"; case .multipleChoice: "多选题"; case .fillBlank: "填空题"; case .shortAnswer: "简答题" }
+        switch self { case .singleChoice: "单选题"; case .multipleChoice: "多选题"; case .fillBlank: "填空题"; case .shortAnswer: "简答题"; case .judge: "判断题" }
     }
     var isChoice: Bool { self == .singleChoice || self == .multipleChoice }
 }
@@ -80,7 +85,7 @@ enum Answer: Codable, Hashable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
-        if c.decodeNil() { self = .none } else if let s = try? c.decode(String.self) { self = .text(s) } else { self = .list((try? c.decode([String].self)) ?? []) }
+        if c.decodeNil() { self = .none } else if let s = try? c.decode(String.self) { self = .text(s) } else if let b = try? c.decode(Bool.self) { self = .text(String(b)) } else { self = .list((try? c.decode([String].self)) ?? []) }
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
@@ -244,6 +249,7 @@ struct Health: Codable, Equatable {
 struct ReviewList: Codable, Equatable {
     let configured: Bool
     let pendingCount: Int
+    let autoCount: Int?
     let items: [ReviewCard]
 }
 
@@ -270,7 +276,12 @@ struct ReviewCard: Codable, Identifiable, Hashable {
     let gateStatus: String
     let flags: [ReviewFlag]
     let review: ReviewDecision?
+    let sourceUrl: String?
+    let original: Bool?
+    let autoPass: AutoPass?
     var id: Int { documentId }
+    var kind: ReviewKind { ReviewKind(url: sourceUrl, original: original) }
+    var status: String { gateStatus == "ready" && autoPass != nil ? "auto" : gateStatus }
     var flagCount: Int { flags.count { $0.section != nil } }
 }
 
@@ -290,7 +301,12 @@ struct ReviewItem: Codable, Identifiable {
     let supersededBy: Int?
     let termNotes: [TermNote]
     let sections: [Section]
+    let original: Bool?
+    let autoPass: AutoPass?
+    let siblings: [Sibling]?
     var id: Int { documentId }
+    var kind: ReviewKind { ReviewKind(url: sourceUrl, original: original) }
+    struct Sibling: Codable, Hashable { let documentId: Int; let translationVersion: String; let gateStatus: String }
 
     struct Section: Codable, Identifiable, Hashable {
         let no: Int
@@ -301,13 +317,29 @@ struct ReviewItem: Codable, Identifiable {
         var isSame: Bool { source.trimmed == target.trimmed }
         var isCode: Bool { source.trimmed.hasPrefix("```") || source.trimmed.hasPrefix("~~~") }
     }
-    var isPending: Bool { gateStatus == "review" && auditId != nil }
-    var isEditable: Bool { ["review", "blocked"].contains(gateStatus) && auditId != nil }
+    /// 自动通过、还没有人看过：可以确认、修改或撤下。
+    var isPassed: Bool { gateStatus == "ready" && autoPass != nil }
+    /// 原文已更新、自动通过的旧译文还在读者那里：只能撤下。
+    var isStale: Bool { gateStatus == "stale_source" && autoPass != nil }
+    var isPending: Bool { auditId != nil && (gateStatus == "review" || isPassed) }
+    var canReject: Bool { isPending || (isStale && auditId != nil) }
+    var isEditable: Bool { auditId != nil && (["review", "blocked"].contains(gateStatus) || isPassed) && kind != .original }
+    var status: String { isPassed ? "auto" : gateStatus }
+}
+
+/// 自动通过时的依据。
+struct AutoPass: Codable, Hashable { let passedAt: String?; let score: Double?; let minScore: Double?; let marks: Int? }
+
+/// 复核的内容：外文译文、团队自编课程（没有外文原文）、中文原文（没有译文，不能改）。
+enum ReviewKind {
+    case translation, lesson, original
+    init(url: String?, original: Bool?) { self = url?.hasPrefix("internal:lessons/") == true ? .lesson : original == true ? .original : .translation }
+    var thing: String { self == .translation ? "这份译文" : "这篇文章" }
 }
 
 enum Gate {
     static func label(_ s: String) -> String {
-        ["review": "待复核", "ready": "已通过", "rejected": "已退回", "blocked": "检查未通过", "stale_source": "原文已更新", "audit_required": "正在自动检查", "superseded": "已被修改版取代"][s] ?? s
+        ["review": "待复核", "auto": "自动通过", "ready": "已通过", "rejected": "已退回", "blocked": "检查未通过", "stale_source": "原文已更新", "audit_required": "正在自动检查", "superseded": "已被修改版取代"][s] ?? s
     }
 }
 

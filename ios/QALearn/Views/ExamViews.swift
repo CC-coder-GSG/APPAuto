@@ -8,9 +8,7 @@ struct QuizRow: View {
     var body: some View {
         let q = quiz, base = "\(q.questionCount) 题，满分 \(q.totalPoints.points)"
         if q.isCreator {
-            if q.status == "draft" { row("\(base) · 草稿，请在网页端编辑和开始") } else {
-                NavigationLink(value: Route.stats(q.id)) { row("\(base) · \(q.status == "open" ? "答题中" : q.resultsReleased ? "成绩已发布" : "已结束，等待批阅或发布")", action: "统计") }.buttonStyle(.plain)
-            }
+            NavigationLink(value: Route.stats(q.id)) { row("\(base) · \(q.status == "draft" ? "草稿，还没有开始" : q.status == "open" ? "答题中" : q.resultsReleased ? "成绩已发布" : "已结束，等待批阅或发布")", action: q.status == "draft" ? "编辑" : "管理") }.buttonStyle(.plain)
         } else if let s = q.mySubmission {
             NavigationLink(value: Route.result(q.id)) {
                 row(q.resultsReleased ? "\(base) · 成绩已发布" : "\(base) · \(When.text(s.submittedAt)) 交卷，等待成绩", value: q.resultsReleased ? s.totalScore.map { "\($0.points) 分" } : nil)
@@ -35,6 +33,7 @@ struct QuizRow: View {
 struct ExamView: View {
     @Environment(AppModel.self) private var model
     @State private var group = 0
+    @State private var creating = false
     var body: some View {
         let all = model.quizzes ?? []
         let shown = group == 0 ? model.todo : group == 1 ? all.filter { !$0.isCreator && ($0.mySubmission != nil || $0.status == "closed") } : all.filter(\.isCreator)
@@ -42,10 +41,12 @@ struct ExamView: View {
             Picker("分组", selection: $group) { Text("待完成").tag(0); Text("已结束").tag(1); Text("我出的").tag(2) }.pickerStyle(.segmented)
             if model.quizzes == nil { ProgressView().frame(maxWidth: .infinity, minHeight: 240) }
             else if shown.isEmpty {
-                ContentUnavailableView(["没有待完成的考试", "还没有参加过考试", "你还没有出过题"][group], systemImage: "checklist", description: Text(["新的答题活动开始后会显示在这里", "", "出题请使用网页端的学习中心"][group]))
+                ContentUnavailableView(["没有待完成的考试", "还没有参加过考试", "你还没有出过题"][group], systemImage: "checklist", description: Text(["新的答题活动开始后会显示在这里", "", "点右上角的加号出一份"][group]))
             } else { RowList(data: shown) { QuizRow(quiz: $0) } }
         }
         .navigationTitle("考试").refreshable { await model.refresh() }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("出一份答题", systemImage: "plus") { creating = true } } }
+        .fullScreenCover(isPresented: $creating) { QuizEditor(target: .quiz(nil, content: nil)) { model.open(.stats($0), in: .exam) } }
     }
 }
 
@@ -58,7 +59,9 @@ struct QuizView: View {
     var body: some View {
         NavigationStack {
             Loader { try await model.api.get("/learning/quizzes/\(quiz.id)") as Quiz } content: { q in
-                if q.isTodo, let qs = q.questions, !qs.isEmpty { QuizPaper(quiz: q, questions: qs) } else {
+                if q.isTodo, let qs = q.questions, !qs.isEmpty {
+                    QuizPaper(intro: q.description, questions: qs, start: model.draft(q.id), keep: { model.save($0, for: q.id) }) { try await submit(q, $0) }
+                } else {
                     ZStack {
                         Backdrop()
                         ContentUnavailableView(q.mySubmission != nil ? "答卷已经提交过" : "这场考试现在不能作答", systemImage: "checkmark.seal")
@@ -70,13 +73,41 @@ struct QuizView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", systemImage: "xmark") { dismiss() } } }
         }
     }
+
+    private func submit(_ q: Quiz, _ answers: [Int: Answer]) async throws {
+        do { try await model.submit(q, answers, preview: false); finish("已交卷") }
+        catch let e as APIError where e.status == 409 {
+            // 已在别处交卷，或上次交卷成功但没收到回应
+            guard let now: Quiz = try? await model.api.get("/learning/quizzes/\(q.id)"), now.mySubmission != nil else { throw e }
+            finish("答卷已经提交过")
+        }
+    }
+    private func finish(_ message: String) {
+        model.save(nil as QuizDraft?, for: quiz.id)
+        model.toast = message
+        dismiss()
+        model.open(.result(quiz.id), in: .exam)
+        Task { await model.refresh() }
+    }
 }
 
-private struct QuizPaper: View {
+extension AppModel {
+    func submit(_ q: Quiz, _ answers: [Int: Answer], preview: Bool) async throws {
+        struct Item: Encodable { let questionId: Int; let answer: Answer }
+        struct Body: Encodable { let answers: [Item]; let isPreview: Bool }
+        try await api.write("POST", "/learning/quizzes/\(q.id)/submissions", Body(answers: (q.questions ?? []).map { Item(questionId: $0.id, answer: answers[$0.id] ?? .none) }, isPreview: preview))
+    }
+}
+
+/// 逐题作答，答题、出题人预览和历史考核共用。send 成功后由调用方收起页面并清掉草稿。
+struct QuizPaper: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    let quiz: Quiz
+    let intro: String?
     let questions: [Question]
+    let start: QuizDraft
+    var keep: (QuizDraft) -> Void = { _ in }
+    var warning = "每人只能交卷一次，交卷后不能修改。"
+    let send: ([Int: Answer]) async throws -> Void
     @State private var draft = QuizDraft()
     @State private var loaded = false
     @State private var showCard = false
@@ -93,7 +124,7 @@ private struct QuizPaper: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 ProgressView(value: Double(questions.count - missing.count), total: Double(questions.count)).accessibilityLabel("已作答 \(questions.count - missing.count) 题，共 \(questions.count) 题")
-                if draft.at == 0, let d = quiz.description?.nilIfBlank { Text(d).font(.subheadline).foregroundStyle(Color.inkSoft) }
+                if draft.at == 0, let d = intro?.nilIfBlank { Text(d).font(.subheadline).foregroundStyle(Color.inkSoft) }
                 body(of: question).id(question.id)
                     .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity), removal: .opacity))
             }
@@ -103,13 +134,13 @@ private struct QuizPaper: View {
         .background(Backdrop())
         .navigationSubtitle("第 \(draft.at + 1) 题，共 \(questions.count) 题")
         .safeAreaBar(edge: .bottom) { bar }
-        .onAppear { if !loaded { draft = model.draft(quiz.id).fitted(to: questions); loaded = true } }
-        .onChange(of: draft) { if loaded { model.save(draft, for: quiz.id) } }
+        .onAppear { if !loaded { draft = start.fitted(to: questions); loaded = true } }
+        .onChange(of: draft) { if loaded { keep(draft) } }
         .sheet(isPresented: $showCard) { answerCard }
         .alert("确认交卷？", isPresented: $confirming) {
             Button("交卷") { Task { await submit() } }
             Button(missing.isEmpty ? "再看看" : "去补答", role: .cancel) { if let first = missing.first { go(first) } }
-        } message: { Text((missing.isEmpty ? "" : "还有 \(missing.count) 题没有作答。") + "每人只能交卷一次，交卷后不能修改。") }
+        } message: { Text((missing.isEmpty ? "" : "还有 \(missing.count) 题没有作答。") + warning) }
         .sensoryFeedback(.selection, trigger: draft.answers)
         .interactiveDismissDisabled()
     }
@@ -185,27 +216,12 @@ private struct QuizPaper: View {
 
     private func submit() async {
         guard !sending else { return }
-        struct Item: Encodable { let questionId: Int; let answer: Answer }
-        struct Body: Encodable { let answers: [Item]; let isPreview: Bool }
-        struct Reply: Decodable {}
-        sending = true
-        defer { sending = false }
-        do {
-            let _: Reply = try await model.api.post("/learning/quizzes/\(quiz.id)/submissions", Body(answers: questions.map { Item(questionId: $0.id, answer: draft.answers[$0.id] ?? .none) }, isPreview: false))
-            finish("已交卷")
-        } catch let e as APIError where e.status == 409 {
-            // 已在别处交卷，或上次交卷成功但没收到回应
-            if let now: Quiz = try? await model.api.get("/learning/quizzes/\(quiz.id)"), now.mySubmission != nil { finish("答卷已经提交过") } else { model.handle(e) }
-        } catch let e as APIError where e.status == 0 { model.toast = e.message + "。答案已保存在本机" } catch { model.handle(error) }
-    }
-
-    private func finish(_ message: String) {
-        loaded = false
-        model.save(nil as QuizDraft?, for: quiz.id)
-        model.toast = message
-        dismiss()
-        model.open(.result(quiz.id), in: .exam)
-        Task { await model.refresh() }
+        sending = true; loaded = false // 交卷后不再回写草稿
+        do { try await send(draft.answers) } catch {
+            loaded = true
+            if let e = error as? APIError, e.status == 0 { model.toast = e.message + "。答案已保存在本机" } else { model.handle(error) }
+        }
+        sending = false
     }
 }
 
@@ -265,12 +281,23 @@ struct ResultView: View {
     }
 
     private func answer(_ a: QuizResult.Item, _ i: Int, _ r: QuizResult) -> some View {
-        let kind = QuestionKind(rawValue: a.questionType) ?? .shortAnswer, mine = (a.answer ?? .none).picks, right = r.showAnswers == true ? a.correctAnswers : nil
+        AnswerCard(item: a, index: i, released: r.released, showRight: r.showAnswers == true)
+    }
+}
+
+/// 一道题的作答情况。peer 为真时是批阅别人的答卷。
+struct AnswerCard<Extra: View>: View {
+    let a: QuizResult.Item
+    let i: Int, released: Bool, showRight: Bool, peer: Bool
+    let extra: Extra
+    init(item: QuizResult.Item, index: Int, released: Bool, showRight: Bool, peer: Bool = false, @ViewBuilder extra: () -> Extra = { EmptyView() }) { a = item; i = index; self.released = released; self.showRight = showRight; self.peer = peer; self.extra = extra() }
+    var body: some View {
+        let kind = QuestionKind(rawValue: a.questionType) ?? .shortAnswer, mine = (a.answer ?? .none).picks, right = showRight ? a.correctAnswers : nil
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("第 \(a.position ?? i + 1) 题，\(kind.label)").font(.footnote).foregroundStyle(Color.inkSoft)
                 Spacer()
-                if r.released {
+                if released {
                     if a.isCorrect == true { Tag("答对", .good) } else if a.isCorrect == false { Tag((a.awardedScore ?? 0) > 0 ? "部分得分" : "答错", (a.awardedScore ?? 0) > 0 ? .accentColor : .bad) }
                     Text("\((a.awardedScore ?? 0).points) / \(a.maxScore.points) 分").font(.footnote).monospacedDigit().foregroundStyle(Color.inkSoft)
                 } else { Text("\(a.maxScore.points) 分").font(.footnote).foregroundStyle(Color.inkSoft) }
@@ -279,15 +306,16 @@ struct ResultView: View {
             if let options = a.options, !options.isEmpty {
                 ForEach(Array(options.enumerated()), id: \.offset) { k, o in
                     let on = mine.contains(o), ok = right?.contains(o) == true
-                    let wrong = on && !ok && (right != nil || (r.released && kind == .singleChoice && a.isCorrect == false))
-                    OptionRow(letter: OptionRow.letter(k), text: o, mark: ok ? .right : wrong ? .wrong : on ? .picked : .none, multi: kind == .multipleChoice, note: on ? "你选了这项" : ok ? "参考答案" : "", base: .sunken.opacity(0.55))
+                    let wrong = on && !ok && (right != nil || (released && kind == .singleChoice && a.isCorrect == false))
+                    OptionRow(letter: OptionRow.letter(k), text: o, mark: ok ? .right : wrong ? .wrong : on ? .picked : .none, multi: kind == .multipleChoice, note: on ? (peer ? "选了这项" : "你选了这项") : ok ? "参考答案" : "", base: .sunken.opacity(0.55))
                 }
                 if mine.isEmpty { Text("未作答").font(.subheadline).foregroundStyle(Color.inkSoft) }
             } else {
-                LabeledText("你的答案", (a.answer ?? .none).display)
+                LabeledText(peer ? "答案" : "你的答案", (a.answer ?? .none).display)
                 if let right, !right.isEmpty { LabeledText("参考答案", right.joined(separator: "；")) }
             }
-            if let c = a.reviewerComment?.nilIfBlank { LabeledText("批语", c) }
+            if !peer, let c = a.reviewerComment?.nilIfBlank { LabeledText("批语", c) }
+            extra
         }
         .card(padding: 18)
     }
@@ -298,53 +326,5 @@ struct LabeledText: View {
     init(_ label: String, _ text: String) { self.label = label; self.text = text }
     var body: some View {
         VStack(alignment: .leading, spacing: 3) { Text(label).font(.footnote).foregroundStyle(Color.inkSoft); Text(text).textSelection(.enabled) }
-    }
-}
-
-struct StatsView: View {
-    @Environment(AppModel.self) private var model
-    let id: Int
-    var body: some View {
-        Loader { try await model.api.get("/learning/quizzes/\(id)/stats") as QuizStats } content: { s in
-            Page(spacing: 18) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("\(Text("\(s.submittedCount)").font(.system(size: 44, weight: .bold, design: .rounded))) / \(s.expectedCount) 人已交卷")
-                    ProgressView(value: Double(min(s.submittedCount, s.expectedCount)), total: Double(max(1, s.expectedCount)))
-                    Text((s.gradedCount.map { "已批阅 \($0) 份。" } ?? "") + "批阅简答题和发布成绩请使用网页端。").font(.footnote).foregroundStyle(Color.inkSoft)
-                }
-                .card(padding: 20)
-                ForEach(Array(s.questions.enumerated()), id: \.offset) { i, q in
-                    let kind = QuestionKind(rawValue: q.questionType) ?? .shortAnswer
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack {
-                            Text("第 \(q.position ?? i + 1) 题，\(kind.label)"); Spacer()
-                            Text(q.correctRate.map { "正确率 \($0.points)%" } ?? (q.answeredCount > 0 ? "待批阅" : "无人作答"))
-                        }
-                        .font(.footnote).foregroundStyle(Color.inkSoft)
-                        Text(q.prompt).font(.headline).lineSpacing(5)
-                        if let options = q.options, !options.isEmpty {
-                            ForEach(Array(options.enumerated()), id: \.offset) { k, o in OptionRow(letter: OptionRow.letter(k), text: o, mark: q.correctAnswers?.contains(o) == true ? .right : .none, multi: kind == .multipleChoice, base: .sunken.opacity(0.55)) }
-                        } else if let c = q.correctAnswers, !c.isEmpty { LabeledText("参考答案", c.joined(separator: "；")) }
-                        if !q.answers.isEmpty {
-                            DisclosureGroup("\(q.answers.count) 人的答案") {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    ForEach(q.answers, id: \.self) { a in
-                                        HStack(alignment: .firstTextBaseline) {
-                                            Text(a.username).fontWeight(.semibold)
-                                            Text((a.answer ?? .none).display).frame(maxWidth: .infinity, alignment: .leading)
-                                            Tag(a.isCorrect == nil ? "待批" : a.isCorrect! ? "对" : "错", a.isCorrect == nil ? .inkSoft : a.isCorrect! ? .good : .bad)
-                                        }
-                                    }
-                                }
-                                .font(.subheadline).padding(.top, 10)
-                            }
-                            .font(.subheadline.weight(.medium))
-                        }
-                    }
-                    .card(padding: 18)
-                }
-            }
-        }
-        .navigationTitle(model.quizzes?.first { $0.id == id }?.title ?? "统计").navigationBarTitleDisplayMode(.inline)
     }
 }

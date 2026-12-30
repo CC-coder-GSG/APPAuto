@@ -10,7 +10,6 @@ import time
 from collections import OrderedDict
 from typing import Any, Optional
 
-import httpx
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -41,7 +40,7 @@ def clear_cache() -> None:
 
 
 class DailyArticleService:
-    def __init__(self, db: Session, client_factory=httpx.Client):
+    def __init__(self, db: Session, client_factory=qa_learn_client.new_client):
         self.db = db
         self._client_factory = client_factory
 

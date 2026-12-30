@@ -4,7 +4,9 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -24,6 +26,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -48,6 +51,7 @@ public class MainActivity extends Activity {
     static final String SERVER_URL = "server_url";
     static final String DEFAULT_SERVER = "https://qa.geonest.site";
     private static final int ASK_NOTIFY = 7;
+    private static final int PICK_FILE = 8;
 
     private FrameLayout root;
     private FrameLayout webHolder;
@@ -62,6 +66,8 @@ public class MainActivity extends Activity {
     private boolean lightBars;
     private int[] insets = {0, 0, 0, 0, 0};
     private final Set<Long> opening = new HashSet<>();
+    /** 页面在等的选文件结果。每次都必须回应，否则页面上的选择框以后都打不开。 */
+    private ValueCallback<Uri[]> picking;
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag") // 收的是系统下载广播，13 以下没有这个参数
     @Override
@@ -186,6 +192,7 @@ public class MainActivity extends Activity {
 
     private void dropWebView() {
         if (webView == null) return;
+        finishPick(null);
         webView.stopLoading();
         webView.removeJavascriptInterface("AndroidApp");
         webHolder.removeAllViews();
@@ -241,7 +248,7 @@ public class MainActivity extends Activity {
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(chrome);
         webView.addJavascriptInterface(new AppBridge(), "AndroidApp");
         webView.setWebViewClient(new WebViewClient() {
             private boolean failed;
@@ -300,13 +307,12 @@ public class MainActivity extends Activity {
 
     /* ── 附件 ── */
 
-    private long download(int fileId, String name, String token) {
-        if (fileId <= 0 || token == null || !token.matches("[A-Za-z0-9._-]{1,4096}")) return -1;
-        String safe = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
-        if (safe.isEmpty() || safe.startsWith(".")) safe = "附件" + fileId + safe;
+    /** 只下载学习附件，地址固定为已配置的服务器。 */
+    private long download(String path, String name, String token) {
+        if (!Rules.isFilePath(path) || token == null || !token.matches("[A-Za-z0-9._-]{1,4096}")) return -1;
+        String safe = Rules.fileName(name);
         try {
-            // 只接受附件编号，地址固定为已配置的服务器
-            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(base + "/learning/content-files/" + fileId + "/download"));
+            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(base + path));
             request.addRequestHeader("Authorization", "Bearer " + token);
             request.setTitle(safe);
             String type = typeOf(safe);
@@ -319,6 +325,8 @@ public class MainActivity extends Activity {
             return -1;
         }
     }
+
+    private static String attachment(int id) { return "/learning/content-files/" + id + "/download"; }
 
     private static String typeOf(String name) {
         int dot = name.lastIndexOf('.');
@@ -338,6 +346,41 @@ public class MainActivity extends Activity {
         }
     };
 
+    private final WebChromeClient chrome = new WebChromeClient() {
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            finishPick(null);
+            picking = callback;
+            // 类型不在系统里限制：不少手机把 .md、.csv 认成别的类型会选不到，由页面和服务器检查
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+            try { startActivityForResult(pick, PICK_FILE); }
+            catch (ActivityNotFoundException error) { finishPick(null); toast("手机上没有可以选文件的应用"); }
+            return true;
+        }
+    };
+
+    private void finishPick(Uri[] files) {
+        ValueCallback<Uri[]> waiting = picking;
+        picking = null;
+        if (waiting != null) waiting.onReceiveValue(files);
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code != PICK_FILE) return;
+        Uri[] files = null;
+        if (result == RESULT_OK && data != null) {
+            ClipData many = data.getClipData();
+            if (many != null) {
+                files = new Uri[many.getItemCount()];
+                for (int i = 0; i < files.length; i++) files[i] = many.getItemAt(i).getUri();
+            } else if (data.getData() != null) files = new Uri[] {data.getData()};
+        }
+        finishPick(files);
+    }
+
     /* ── 给页面用的接口。只有已配置的服务器页面能调用 ── */
 
     public class AppBridge {
@@ -354,12 +397,19 @@ public class MainActivity extends Activity {
         public void openSettings() { runOnUiThread(() -> openPanel(null)); }
 
         @JavascriptInterface
-        public boolean downloadAttachment(int fileId, String name, String token) { return download(fileId, name, token) >= 0; }
+        public boolean downloadAttachment(int fileId, String name, String token) { return download(attachment(fileId), name, token) >= 0; }
 
         /** 下载后交给手机上能打开它的应用。 */
         @JavascriptInterface
-        public boolean openAttachment(int fileId, String name, String token) {
-            long id = download(fileId, name, token);
+        public boolean openAttachment(int fileId, String name, String token) { return openFile(attachment(fileId), name, token); }
+
+        /** 1.3.0 起：页面据此显示“添加附件”。 */
+        @JavascriptInterface
+        public boolean canUpload() { return true; }
+
+        @JavascriptInterface
+        public boolean openFile(String path, String name, String token) {
+            long id = download(path, name, token);
             if (id >= 0) runOnUiThread(() -> opening.add(id));
             return id >= 0;
         }

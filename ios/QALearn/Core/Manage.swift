@@ -1,0 +1,177 @@
+import Foundation
+
+// 管理功能的数据：学习安排、答卷批阅、历史考核、分享码。
+
+/// 编码时保留 null，用在“空”有含义的字段上。
+struct OrNull<T: Encodable>: Encodable {
+    let value: T?
+    init(_ v: T?) { value = v }
+    func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); if let value { try c.encode(value) } else { try c.encodeNil() } }
+}
+
+// MARK: 学习安排
+
+struct Steer: Codable, Equatable {
+    let configured: Bool
+    let supported: Bool
+    var enabled: Bool?
+    var publishAt: String?
+    var perDay: Int?
+    var version: String?
+    var auto: Auto?
+    var days: [Day]?
+    var queue: [SteerItem]?
+    var topics: [Topic]?
+    var grading: Grading?
+
+    struct Auto: Codable, Equatable {
+        let score: Int?, marks: Int, setBy: String?, unseen: Int?
+        let pending: [Waiting]
+        struct Waiting: Codable, Hashable { let title: String; let score: Double?; let marks: Int?; let why: String?; let documentId: Int? }
+        var now: String { score.map { "评分 \($0) 以上，自动检查\(marks > 0 ? "最多标出 \(marks) 处" : "一处都没有标出")" } ?? "未开启，每篇都等你复核" }
+    }
+    struct Day: Codable, Hashable { let day: String; let room: Int? }
+    struct Grading: Codable, Equatable { let graded: Int, waiting: Int, enabled: Bool, paused: String? }
+    struct Topic: Codable, Identifiable, Equatable {
+        let id: Int, name: String, active: Bool, total: Int, fit: Int, nextLevel: Int?
+        let levelMin: Int, levelMax: Int, allowCode: Bool, directions: [Int], version: String, steeredBy: String?
+        let levels: [Level], options: [Option]
+        let recommended: [SteerItem]?
+        struct Level: Codable, Equatable { let level: Int, left: Int, published: Int }
+        struct Option: Codable, Identifiable, Hashable { let id: Int, name: String, hint: String?, left: Int }
+
+        var way: String {
+            guard active else { return "已暂停，系统不会自动选这个板块" }
+            let only = directions.compactMap { d in options.first { $0.id == d }?.name }
+            let level = levelMin == 1 && levelMax == 5 ? "难度不限" : levelMin == levelMax ? "只推\(Level5.name(levelMin))" : "\(Level5.name(levelMin))到\(Level5.name(levelMax))"
+            return [level, only.isEmpty ? "方向不限" : "只推" + only.joined(separator: "、"), allowCode ? "" : "不要需要懂代码的"].filter { !$0.isEmpty }.joined(separator: "，")
+        }
+    }
+
+    /// 按现在的顺序估算每天推哪几篇。开启后用服务端给的日期（已扣掉今天推过的、周末和节假日）。
+    struct Batch: Identifiable, Equatable { let id: Int; let name: String; let items: [SteerItem]; let last: Bool; var minutes: Int { Int(items.reduce(0) { $0 + ($1.minutes ?? 0) }) }; var isThin: Bool { minutes < 10 && !last } }
+    var batches: [Batch] {
+        let q = queue ?? []
+        var out: [Batch] = [], i = 0
+        while i < q.count {
+            let k = out.count, day = days.flatMap { $0.indices.contains(k) ? $0[k] : nil }, room = max(1, day?.room ?? perDay ?? 1)
+            out.append(Batch(id: k, name: day.map { Self.dayName($0.day) } ?? "第 \(k + 1) 天", items: Array(q[i..<min(i + room, q.count)]), last: i + room >= q.count))
+            i += room
+        }
+        return out
+    }
+    static func dayName(_ raw: String) -> String {
+        var c = Calendar(identifier: .gregorian); c.timeZone = .gmt
+        guard let d = try? Date(raw + "T00:00:00Z", strategy: .iso8601) else { return raw }
+        let p = c.dateComponents([.month, .day, .weekday], from: d)
+        return "\(p.month ?? 0)月\(p.day ?? 0)日 周" + ["日", "一", "二", "三", "四", "五", "六"][(p.weekday ?? 1) - 1]
+    }
+    func topic(_ id: Int?) -> Topic? { topics?.first { $0.id == id } }
+    func direction(_ x: SteerItem) -> String? { topic(x.topicId)?.options.first { $0.id == x.directionId }?.name }
+}
+
+enum Level5 { static let all = [1, 2, 3, 4, 5]; static func name(_ n: Int?) -> String { let xs = ["", "入门", "初级", "中级", "高级", "专家"]; return n.flatMap { xs.indices.contains($0) && $0 > 0 ? xs[$0] : nil } ?? "未分级" } }
+
+/// 排期、候选列表和阅读页共用；各处带的字段不同。
+struct SteerItem: Codable, Hashable {
+    let id: Int?, articleId: Int?, topicId: Int?, directionId: Int?, documentId: Int?
+    let level: Int?, minutes: Double?
+    let title: String, titleZh: String?, source: String?, summary: String?
+    let stage: String?, auto: Bool?, pickedBy: String?
+    let fits: Bool?, removed: Bool?, reasons: [String]?
+    var name: String { titleZh?.nilIfBlank ?? title }
+}
+
+struct SteerFound: Codable { let total: Int; let items: [SteerItem] }
+
+struct SteerArticle: Codable {
+    let title: String, titleZh: String?, author: String?, url: String?, source: String?, summary: String?
+    let topicId: Int?, directionId: Int?, level: Int?, minutes: Double?, levelReason: String?, needsCode: Bool?, prerequisites: [String]?
+    let original: Bool?, sections: [DailyArticle.Section], body: String?, truncated: Bool?
+    let gate: String?, auto: Bool?, documentId: Int?, issue: Issue?
+    struct Issue: Codable { let id: Int, status: String, pickedBy: String? }
+    var name: String { titleZh?.nilIfBlank ?? title }
+    var item: SteerItem { SteerItem(id: nil, articleId: nil, topicId: topicId, directionId: directionId, documentId: documentId, level: level, minutes: minutes, title: title, titleZh: titleZh, source: source, summary: nil, stage: nil, auto: auto, pickedBy: nil, fits: nil, removed: nil, reasons: nil) }
+
+    /// 现在推到哪一步，读完据此决定。at 为排期里的位置（从 0 起）。
+    func state(at: Int?, autoOn: Bool) -> String {
+        if issue?.status == "published" { return "已经推送过" }
+        if issue?.status == "planned" { return (at.map { "已排在第 \($0 + 1) 篇" } ?? "已排入") + (issue?.pickedBy.map { "，\($0) 指定" } ?? "，系统自动选") }
+        if sections.isEmpty { return original == true ? "中文文章，不用翻译。排入后复核通过就会推送" : "还没有翻译。排入后先翻译，\(autoOn ? "复核通过或达到自动通过门槛" : "你复核通过")才会推送" }
+        if gate == "ready" { return auto == true ? "已自动通过，还没有人看过，排入后可直接推送" : "已通过复核，排入后可直接推送" }
+        return original == true ? "中文原文，复核通过才会推送" : "已译好，复核通过才会推送"
+    }
+}
+
+struct Plan: Codable {
+    let configured: Bool, enabled: Bool?, perDay: Int?
+    let items: [Item]?, sources: [Source]?, evaluation: Evaluation?
+    struct Item: Codable, Identifiable { let id: Int, title: String, topic: String, source: String, stage: String }
+    struct Source: Codable, Identifiable { let name: String, error: String?, total: Int?, remaining: Int?, gapAt: String?, syncedAt: String?; var id: String { name } }
+    struct Evaluation: Codable { let used: Int?, dailyCalls: Int?, enabled: Bool?, paused: Flag? }
+    /// 有时是原因文字，有时是真假。
+    struct Flag: Codable { let on: Bool; init(from d: Decoder) throws { let c = try d.singleValueContainer(); on = (try? c.decode(Bool.self)) ?? !((try? c.decode(String.self)) ?? "").isEmpty }; func encode(to e: Encoder) throws { var c = e.singleValueContainer(); try c.encode(on) } }
+}
+
+enum Stage {
+    static func label(_ s: String?) -> String { ["ready": "可发布", "review": "待复核", "checking": "自动检查中", "translating": "翻译中", "queued": "待翻译", "new": "未翻译", "blocked": "检查未通过", "original": "中文原文"][s ?? ""] ?? s ?? "" }
+}
+
+// MARK: 批阅
+
+struct Sheet: Codable, Identifiable {
+    let id: Int, username: String, status: String, submittedAt: String?, totalScore: Double?, isPreview: Bool?
+    let answers: [QuizResult.Item]
+    var isGraded: Bool { status == "graded" }
+    var name: String { isPreview == true ? "我的预览" : username }
+}
+
+struct GradeForm: Codable, Equatable {
+    struct Item: Codable, Equatable { var score = ""; var comment = "" }
+    var items: [Int: Item] = [:]
+}
+
+// MARK: 历史主题与考核
+
+struct OldTopic: Codable, Identifiable {
+    let id: Int, title: String, description: String?, createdByName: String?, createdAt: String?, materialCount: Int?
+    let latestAssessment: Brief?, materials: [Material]?, assessments: [Assessment]?
+    struct Brief: Codable { let id: Int; let status: String }
+    struct Material: Codable, Identifiable { let id: Int, originalName: String, fileSize: Int, previewKind: String? }
+    struct Assessment: Codable, Identifiable { let id: Int, roundNo: Int, status: String, authorName: String?, authorId: Int?, totalScore: Double?, questionCount: Int? }
+    static func label(_ s: String) -> String { ["drafting": "出题中", "answering": "答题中", "grading": "批改中", "published": "已公示"][s] ?? s }
+}
+struct OldPaper: Codable { let topicId: Int?, roundNo: Int?, status: String, alreadySubmitted: Bool?, questions: [OldQuestion] }
+struct OldQueue: Codable {
+    let items: [Item], pendingCount: Int, totalShort: Int
+    struct Item: Codable, Identifiable { let answerId: Int, userName: String, questionPrompt: String, maxScore: Double, referenceAnswer: Answer?, response: Answer?, currentScore: Double?, graded: Bool, comment: String?; var id: Int { answerId } }
+}
+struct OldResults: Codable {
+    let questions: [OldQuestion], people: [Person], absent: [Absent]?
+    struct Person: Codable, Identifiable { let userId: Int?, userName: String, totalScore: Double?, objectiveScore: Double?, subjectiveScore: Double?, answers: [Row]; var id: String { "\(userId ?? 0)\(userName)" } }
+    struct Row: Codable, Hashable { let questionId: Int, response: Answer?, score: Double?, graderComment: String? }
+    struct Absent: Codable, Hashable { let userName: String }
+}
+
+// MARK: 分享码
+
+struct ShareCode: Codable, Identifiable { let code: String, filename: String, size: Int?, expiresAt: String?, qrText: String?; var id: String { code } }
+
+enum FileRules {
+    /// 课程附件能上传的类型，与服务端一致。
+    static let types: Set<String> = ["csv", "doc", "docx", "gif", "jpeg", "jpg", "markdown", "md", "pdf", "png", "ppt", "pptx", "txt", "webp", "xls", "xlsx"]
+    static let limit = 100 * 1024 * 1024
+    /// 文件名不合适时返回原因；limited 为真时检查类型。
+    static func problem(_ name: String, limited: Bool) -> String? {
+        let n = name.trimmed, ext = (n as NSString).pathExtension.lowercased()
+        if n.isEmpty { return "请填写文件名" }
+        if n.contains(where: { #"\/:*?"<>|"#.contains($0) || $0.isNewline }) { return #"文件名不能包含 \ / : * ? " < > |"# }
+        if limited, !types.contains(ext) { return ext.isEmpty ? "文件名缺少后缀" : "这里不支持 .\(ext) 文件" }
+        return nil
+    }
+    /// 输入的分享码，也接受二维码里的链接。
+    static func code(_ raw: String) -> String? {
+        let link = raw.firstMatch(of: /[?&]code=([0-9A-Za-z]+)/).map { String($0.1) }, c = link ?? raw.filter { !$0.isWhitespace }
+        return c.wholeMatch(of: /[0-9A-Za-z]{4,12}/) == nil ? nil : c
+    }
+}

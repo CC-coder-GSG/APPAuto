@@ -120,3 +120,17 @@ def test_candidates_and_bad_input(steer):
     ):
         assert steer.send(method, url, body).status_code == 422, (method, url)
     assert len(steer.calls) == n
+
+
+def test_qa_learn_client_reuses_certificates(monkeypatch):
+    """每次调用都新建连接，但证书只加载一次。"""
+    from app.services import qa_learn_client
+
+    loads = []
+    real = qa_learn_client.httpx.create_ssl_context
+    monkeypatch.setattr(qa_learn_client.httpx, "create_ssl_context", lambda: loads.append(1) or real())
+    qa_learn_client._tls.cache_clear()
+    with qa_learn_client.new_client(timeout=1) as a, qa_learn_client.new_client(timeout=1) as b:
+        assert a is not b
+    assert loads == [1]
+    qa_learn_client._tls.cache_clear()

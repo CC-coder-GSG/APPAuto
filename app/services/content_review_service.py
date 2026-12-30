@@ -8,7 +8,6 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-import httpx
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
@@ -76,7 +75,7 @@ def _present(item: dict) -> dict:
 
 
 class ContentReviewService:
-    def __init__(self, db: Session, client_factory=httpx.Client):
+    def __init__(self, db: Session, client_factory=qa_learn_client.new_client):
         self.db = db
         self._client_factory = client_factory
 

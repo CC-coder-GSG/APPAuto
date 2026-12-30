@@ -19,7 +19,8 @@ cd android
 
 | 文件 | 内容 |
 |---|---|
-| `MainActivity` | 全屏与挖孔区、软键盘、WebView、附件下载与打开、给页面用的接口 |
+| `MainActivity` | 全屏与挖孔区、软键盘、WebView、附件下载与打开、选择文件上传、给页面用的接口 |
+| `Rules` | 只允许打开本平台的附件地址，清理下载文件名 |
 | `ServerPanel` / `ServerCheck` | 服务器设置与连接失败页、地址整理与连接测试 |
 | `PaperView` | 设置页和启动封面的动态背景 |
 | `Reminder` | 每日文章提醒，规则与 iOS 端一致 |

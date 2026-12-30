@@ -1,0 +1,548 @@
+import SwiftUI
+
+/// 难度点：五个里亮几个。
+struct LevelDots: View {
+    let level: Int?
+    var body: some View {
+        HStack(spacing: 3) { ForEach(Level5.all, id: \.self) { i in Circle().fill(i <= (level ?? 0) ? Color.accentColor : Color.inkSoft.opacity(0.28)).frame(width: 6, height: 6) } }.accessibilityHidden(true)
+    }
+}
+
+struct StageTag: View {
+    let stage: String?
+    var auto = false
+    var body: some View {
+        if stage == "ready", auto { Tag("自动通过", .good) } else { Tag(Stage.label(stage), stage == "ready" ? .good : stage == "review" ? .accentColor : stage == "blocked" ? .bad : .inkSoft) }
+    }
+}
+
+/// 右侧带当前值的选择行。
+struct PickRow<V: Hashable>: View {
+    let title: String
+    var hint = ""
+    let items: [(V, String)]
+    @Binding var value: V
+    var body: some View {
+        HStack {
+            RowText(title: title, note: hint)
+            Picker(title, selection: $value) { ForEach(items, id: \.0) { Text($0.1).tag($0.0) } }.labelsHidden().tint(.accentColor).padding(.trailing, -10)
+        }
+    }
+}
+
+/// 白色圆角卡片里的几行，行间细线。
+struct Rows<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(spacing: 0) {
+            Group(subviews: content) { rows in
+                ForEach(rows) { r in
+                    r.padding(.horizontal, 16).padding(.vertical, 13).frame(maxWidth: .infinity, minHeight: 58, alignment: .leading).contentShape(.rect)
+                    if r.id != rows.last?.id { Divider().padding(.leading, 16) }
+                }
+            }
+        }
+        .card()
+    }
+}
+
+/// 学习安排各页的外层：没有数据时先取，不支持时说明原因。
+struct SteerGate<Content: View>: View {
+    @Environment(AppModel.self) private var model
+    @ViewBuilder let content: (Steer) -> Content
+    var body: some View {
+        if let s = model.steer {
+            if s.supported { content(s) } else {
+                ZStack { Backdrop(); ContentUnavailableView(s.configured ? "QA Learn 还没有升级到支持学习安排的版本" : "还没有配置 QA Learn", systemImage: "gearshape") }
+            }
+        } else { Loader { try await model.loadSteer() } content: { _ in Color.clear } }
+    }
+}
+
+extension Steer {
+    func facts(_ x: SteerItem, topic withTopic: Bool = false) -> String {
+        [Level5.name(x.level), withTopic ? topic(x.topicId)?.name : nil, direction(x), x.source, x.minutes.map { "约\u{a0}\(Int($0))\u{a0}分钟" }].compactMap { $0?.nilIfBlank }.joined(separator: " · ")
+    }
+}
+
+struct SteerView: View {
+    @Environment(AppModel.self) private var model
+    @State private var editingAuto = false
+
+    var body: some View {
+        SteerGate { s in
+            Page(spacing: 24) {
+                figures(s)
+                if s.enabled != true { Text("每日推送还没有开启，可以先排好顺序，系统会照常翻译。").font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4) }
+                settings(s)
+                queue(s)
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionTitle("挑选文章")
+                    RowList(data: s.topics ?? []) { t in
+                        NavigationLink(value: Route.steerTopic(t.id)) {
+                            HStack(spacing: 12) { RowText(title: t.name, note: t.way); Text(!t.active ? "已暂停" : t.total > 0 ? "\(t.fit) 篇" : "暂无").font(.subheadline).foregroundStyle(Color.inkSoft).monospacedDigit(); Chevron() }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .refreshable { await reload() }
+            .sheet(isPresented: $editingAuto) { if s.auto != nil { SteerAutoSheet() } }
+        }
+        .navigationTitle("学习安排").navigationBarTitleDisplayMode(.inline)
+        .onAppear { if model.steer != nil { Task { await reload() } } }
+    }
+    private func reload() async { do { try await model.loadSteer() } catch { model.handle(error) } }
+
+    private func figures(_ s: Steer) -> some View {
+        let q = s.queue ?? [], n = { (k: Set<String>) in q.count { k.contains($0.stage ?? "") } }, wait = n(["review", "blocked"])
+        return HStack(spacing: 10) {
+            figure(s.enabled == true ? s.publishAt ?? "" : "未开启", s.enabled == true ? "工作日推送" : "每日推送")
+            figure("\(n(["ready"]))", "篇可发布")
+            if wait > 0 { Button { model.paths[.review] = [] } label: { figure("\(wait)", "篇等你复核", .accentColor) }.buttonStyle(.plain) } else { figure("\(n(["checking", "translating", "queued"]))", "篇在翻译") }
+        }
+    }
+    private func figure(_ big: String, _ small: String, _ tint: Color = .primary) -> some View {
+        VStack(alignment: .leading, spacing: 2) { Text(big).font(.title2.bold()).monospacedDigit().foregroundStyle(tint).lineLimit(1).minimumScaleFactor(0.6); Text(small).font(.footnote).foregroundStyle(tint == .primary ? Color.inkSoft : tint) }
+            .card(padding: 14).accessibilityElement(children: .combine)
+    }
+
+    private func settings(_ s: Steer) -> some View {
+        Rows {
+            if let auto = s.auto {
+                PickRow(title: "每天推几篇", items: Level5.all.map { ($0, "\($0) 篇") }, value: Binding(get: { s.perDay ?? 1 }, set: { n in Task { await pace(n, from: s.perDay ?? 1) } })).disabled(model.steerBusy)
+                Button { editingAuto = true } label: { HStack { RowText(title: "自动通过", note: auto.now); Chevron() } }.buttonStyle(.plain)
+                if let n = auto.unseen, n > 0 { Button { model.reviewTab = "auto"; model.paths[.review] = [] } label: { HStack { RowText(title: "\(n) 篇自动通过的还没人看过"); Chevron() } }.buttonStyle(.plain) }
+            }
+            if let g = s.grading {
+                HStack {
+                    RowText(title: "AI 分级", note: g.paused.map { "已暂停：\($0)" } ?? (g.waiting == 0 ? "全部完成" : g.enabled ? "还有 \(g.waiting) 篇在排队" : "还有 \(g.waiting) 篇，AI 分级未开启"))
+                    Text("\(g.graded) / \(g.graded + g.waiting)").font(.subheadline).foregroundStyle(Color.inkSoft).monospacedDigit()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func queue(_ s: Steer) -> some View {
+        let q = s.queue ?? []
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle("接下来推送") { Text("\(q.count) 篇").foregroundStyle(Color.inkSoft) }
+            if q.isEmpty { ContentUnavailableView("还没有排任何文章", systemImage: "calendar", description: Text("从下面的板块里选一篇")).card() }
+            ForEach(s.batches) { b in
+                HStack(spacing: 8) { Text(b.name).fontWeight(.semibold); Text("\(b.items.count) 篇，约 \(b.minutes) 分钟").foregroundStyle(Color.inkSoft); if b.isThin { Tag("内容偏少", .accentColor) } }.font(.subheadline).padding(.horizontal, 4).padding(.top, b.id == 0 ? 0 : 6)
+                Rows { ForEach(b.items, id: \.id) { x in row(s, x, at: q.firstIndex { $0.id == x.id } ?? 0) } }
+            }
+        }
+    }
+
+    private func row(_ s: Steer, _ x: SteerItem, at i: Int) -> some View {
+        HStack(spacing: 6) {
+            NavigationLink(value: Route.steerRead(x.articleId ?? 0)) {
+                HStack(spacing: 12) {
+                    Text("\(i + 1)").font(.headline).monospacedDigit().foregroundStyle(Color.inkSoft).frame(width: 38, height: 38).background(Color.sunken, in: .rect(cornerRadius: 12, style: .continuous))
+                    VStack(alignment: .leading, spacing: 8) {
+                        RowText(title: x.name, note: s.facts(x, topic: true))
+                        FlowTags { StageTag(stage: x.stage, auto: x.auto == true); Tag(x.pickedBy.map { "\($0) 指定" } ?? "系统自动选") }
+                    }
+                }
+            }
+            .buttonStyle(.plain).simultaneousGesture(TapGesture().onEnded { model.reading = (s.queue ?? []).compactMap(\.articleId) })
+            Menu {
+                if i > 0 { Button("上移", systemImage: "arrow.up") { move(s, i, i - 1) }; Button("移到最前面", systemImage: "arrow.up.to.line") { move(s, i, 0) } }
+                if i < (s.queue?.count ?? 0) - 1 { Button("下移", systemImage: "arrow.down") { move(s, i, i + 1) }; Button("移到最后面", systemImage: "arrow.down.to.line") { move(s, i, (s.queue?.count ?? 1) - 1) } }
+                Section("系统不会再自动选它，需要时可以重新指定") { Button("移出", systemImage: "minus.circle", role: .destructive) { drop(x) } }
+            } label: { MoreIcon() }
+            .accessibilityLabel("调整：\(x.name)").disabled(model.steerBusy)
+        }
+    }
+
+    private func pace(_ n: Int, from base: Int) async {
+        guard n != base else { return }
+        struct Body: Encodable { let perDay: Int, base: Int }
+        await model.steerWrite { try await model.api.write("PUT", "/learning-steer/pace", Body(perDay: n, base: base)); return "已改为每天 \(n) 篇" + (n > base ? "，翻译和复核也会相应增加" : "") }
+    }
+    private func move(_ s: Steer, _ from: Int, _ to: Int) {
+        struct Body: Encodable { let ids: [Int], base: [Int] }
+        let base = (s.queue ?? []).compactMap(\.id)
+        var ids = base
+        ids.insert(ids.remove(at: from), at: to)
+        Task { await model.steerWrite { try await model.api.write("PUT", "/learning-steer/queue", Body(ids: ids, base: base)); return "顺序已更新" } }
+    }
+    private func drop(_ x: SteerItem) { Task { await model.dropFromQueue(x.id ?? 0) } }
+}
+
+struct MoreIcon: View {
+    var body: some View { Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(Color.inkSoft).frame(width: 44, height: 44).contentShape(.rect) }
+}
+
+/// 一行放不下时自动换行的标签。
+struct FlowTags: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { place(subviews, proposal.width ?? .infinity).size }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (i, p) in place(subviews, bounds.width).points.enumerated() { subviews[i].place(at: CGPoint(x: bounds.minX + p.x, y: bounds.minY + p.y), proposal: ProposedViewSize(width: min(bounds.width, subviews[i].sizeThatFits(.unspecified).width), height: nil)) }
+    }
+    private func place(_ s: Subviews, _ width: CGFloat) -> (points: [CGPoint], size: CGSize) {
+        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, most: CGFloat = 0, points: [CGPoint] = []
+        for v in s {
+            let w = min(width, v.sizeThatFits(.unspecified).width), h = v.sizeThatFits(ProposedViewSize(width: w, height: nil)).height
+            if x > 0, x + w > width { x = 0; y += line + spacing; line = 0 }
+            points.append(CGPoint(x: x, y: y)); x += w + spacing; line = max(line, h); most = max(most, x - spacing)
+        }
+        return (points, CGSize(width: most, height: y + line))
+    }
+}
+
+// MARK: 自动通过
+
+struct SteerAutoSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var on = false
+    @State private var score = 85
+    @State private var marks = 0
+    @State private var version: String?
+
+    var body: some View {
+        let s = model.steer, a = s?.auto, moved = version != nil && s?.version != version
+        let can = (a?.pending ?? []).filter { $0.why == nil }, hit = can.filter { ($0.score ?? 0) >= Double(score) && ($0.marks ?? 0) <= marks }, miss = can.filter { !hit.contains($0) }, rest = (a?.pending.count ?? 0) - can.count
+        NavigationStack {
+            Form {
+                if moved { Section { Text("你填写期间，别人改过门槛。请载入最新设置后再改。").foregroundStyle(Color.bad); Button("载入最新设置", action: load) } }
+                Section {
+                    Toggle("达到门槛自动通过", isOn: $on)
+                    Picker("文章评分", selection: $score) { ForEach(Array(Set([70, 75, 80, 85, 90, 95, score])).sorted(), id: \.self) { Text("\($0) 分以上").tag($0) } }.disabled(!on)
+                    Picker("自动检查", selection: $marks) { ForEach(Array(Set([0, 1, 2, 3, 5, 10, marks])).sorted(), id: \.self) { Text($0 == 0 ? "一处都没有标出" : "最多标出 \($0) 处").tag($0) } }.disabled(!on)
+                } footer: { Text("达到门槛的译文不用你复核，直接可以推送。关掉后，还没推送的会回到待复核。" + (a?.setBy.map { "现在的门槛由 \($0) 设定。" } ?? "")) }
+                Section(!on ? "关闭后每篇都等你复核" : hit.isEmpty ? "待复核的没有一篇达到" : "待复核的有 \(hit.count) 篇会直接通过") {
+                    if on { ForEach(hit, id: \.self, content: line); if !miss.isEmpty { DisclosureGroup("没达到的 \(miss.count) 篇") { ForEach(miss, id: \.self, content: line) } } }
+                }
+                Section {} footer: {
+                    Text((rest > 0 ? "另有 \(rest) 篇始终要你复核：自编课程、人工改过的和旧版本的译文。\n\n" : "") + "评分评的是文章值不值得读，不代表译得准。自动检查能发现数字、代码、否定词这类差错，发现不了意思译错。自动通过的文章会向读者注明没有人工复核，你随时可以在内容复核里撤下。")
+                }
+            }
+            .paper()
+            .navigationTitle("自动通过").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消", systemImage: "xmark") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("保存", systemImage: "checkmark") { Task { await save() } }.disabled(moved || model.steerBusy) }
+            }
+        }
+        .onAppear { if version == nil { load() } }
+    }
+    private func line(_ x: Steer.Auto.Waiting) -> some View {
+        VStack(alignment: .leading, spacing: 2) { Text(x.title); Text("评分 \((x.score ?? 0).points)，标出 \(x.marks ?? 0) 处").font(.footnote).foregroundStyle(.secondary) }
+    }
+    private func load() { guard let s = model.steer, let a = s.auto else { return }; on = a.score != nil; score = a.score ?? 85; marks = a.marks; version = s.version }
+    private func save() async {
+        struct Body: Encodable { let score: OrNull<Int>, marks: Int, version: String }
+        let b = Body(score: OrNull(on ? score : nil), marks: marks, version: version ?? ""), on = on
+        if await model.steerWrite({ try await model.api.write("PUT", "/learning-steer/auto", b); return on ? "门槛已保存，达到的译文会自动通过" : "已关闭自动通过，每篇都等你复核" }) { dismiss() }
+    }
+}
+
+// MARK: 一个板块
+
+struct SteerTopicView: View {
+    @Environment(AppModel.self) private var model
+    let id: Int
+    @State private var level: Int?
+    @State private var direction = 0
+    @State private var text = ""
+    @State private var fits = false
+    @State private var found: SteerFound?
+    @State private var error: String?
+    @State private var more = false
+    @State private var editing = false
+    private struct Query: Equatable { let level: Int?, direction: Int, text: String, fits: Bool }
+    private var query: Query { Query(level: level, direction: direction, text: text.trimmed, fits: fits) }
+
+    var body: some View {
+        SteerGate { s in
+            if let t = s.topic(id) {
+                Page(spacing: 18) {
+                    Button { editing = true } label: {
+                        HStack(spacing: 14) { Lead(icon: "safari"); RowText(title: "调整方向", note: t.way + (t.steeredBy.map { "，\($0) 设定" } ?? "")); Chevron() }.padding(16)
+                    }
+                    .buttonStyle(.plain).card()
+                    if t.total == 0 { ContentUnavailableView("这个板块还没有通过评估的文章", systemImage: "tray", description: Text("方向可以先定好，采集到合适的文章后会出现在这里")) } else {
+                        levels(t)
+                        Rows {
+                            PickRow(title: "方向", items: [(0, "全部")] + t.options.map { ($0.id, "\($0.name)（\($0.left)）") }, value: $direction)
+                            Toggle("只看符合方向的", isOn: $fits).fontWeight(.semibold)
+                        }
+                        list(s, t)
+                    }
+                }
+                .searchable(text: $text, prompt: "搜索标题或简介")
+                .task(id: query) { await find() }
+                .sheet(isPresented: $editing, onDismiss: { Task { await find() } }) { SteerWaySheet(id: id) }
+                .refreshable { try? await model.loadSteer(); await find() }
+            } else { ZStack { Backdrop(); ContentUnavailableView("没有这个板块", systemImage: "questionmark.folder") } }
+        }
+        .navigationTitle(model.steer?.topic(id)?.name ?? "").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func levels(_ t: Steer.Topic) -> some View {
+        HStack(spacing: 8) {
+            ForEach(t.levels, id: \.level) { l in
+                let on = level == l.level
+                Button { level = on ? nil : l.level } label: {
+                    VStack(spacing: 1) {
+                        Text(Level5.name(l.level)).font(.footnote).foregroundStyle(Color.inkSoft)
+                        Text("\(l.left)").font(.title3.bold()).monospacedDigit()
+                        Text(l.published > 0 ? "已推 \(l.published)" : l.level == t.nextLevel ? "接下来" : " ").font(.caption2).foregroundStyle(Color.accentColor)
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, minHeight: 74).background(on ? Color.accentColor.opacity(0.14) : Color.surface, in: .rect(cornerRadius: 18, style: .continuous))
+                    .overlay { if on { RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.accentColor, lineWidth: 2) } }
+                }
+                .buttonStyle(.plain).disabled(l.left == 0 && !on).opacity(l.left == 0 && !on ? 0.5 : 1).accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder private func list(_ s: Steer, _ t: Steer.Topic) -> some View {
+        if let found {
+            if found.items.isEmpty { ContentUnavailableView("没有符合条件的文章", systemImage: "magnifyingglass") } else {
+                Text("共 \(found.total) 篇，按推荐程度排列").font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
+                let best = Set((t.recommended ?? []).compactMap(\.articleId))
+                Rows { ForEach(found.items, id: \.articleId) { x in row(s, x, best: best.contains(x.articleId ?? 0)) } }
+                if found.items.count < found.total { Button { Task { await find(more: true) } } label: { Text(more ? "正在加载" : "加载更多").frame(maxWidth: .infinity, minHeight: 34) }.buttonStyle(.glass).disabled(more) }
+            }
+        } else if let error { ContentUnavailableView("没有加载成功", systemImage: "exclamationmark.triangle", description: Text(error)) } else { ProgressView().frame(maxWidth: .infinity, minHeight: 200) }
+    }
+
+    private func row(_ s: Steer, _ x: SteerItem, best: Bool) -> some View {
+        HStack(spacing: 10) {
+            NavigationLink(value: Route.steerRead(x.articleId ?? 0)) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(x.name).font(.body.weight(.semibold)).foregroundStyle(Color.primary)
+                    HStack(spacing: 7) { LevelDots(level: x.level); Text(s.facts(x)) }.font(.footnote).foregroundStyle(Color.inkSoft)
+                    if let d = x.summary?.nilIfBlank { Text(d).font(.subheadline).foregroundStyle(Color.inkSoft).lineLimit(2) }
+                    FlowTags {
+                        if best { Tag("推荐", .accentColor) }
+                        if x.removed == true { Tag("你移出过", .bad) }
+                        if x.fits == false { Tag("不符合当前方向") }
+                        ForEach((x.reasons ?? []).prefix(3), id: \.self) { Tag($0) }
+                    }
+                }
+                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain).simultaneousGesture(TapGesture().onEnded { model.reading = (found?.items ?? []).compactMap(\.articleId) })
+            Button { Task { await pin(x) } } label: {
+                Text("推这篇").font(.subheadline.weight(.semibold)).foregroundStyle(best ? .white : .accentColor).padding(.horizontal, 14).padding(.vertical, 9).background(best ? Color.accentColor : Color.accentColor.opacity(0.13), in: .capsule).fixedSize()
+            }
+            .buttonStyle(.plain).disabled(model.steerBusy).accessibilityLabel("推这篇：\(x.name)")
+        }
+    }
+
+    private func find(more next: Bool = false) async {
+        let q = query
+        if !next, !q.text.isEmpty { do { try await Task.sleep(for: .milliseconds(300)) } catch { return } }
+        var p = ["topic": String(id)]
+        if let l = q.level { p["level"] = String(l) }
+        if q.direction != 0 { p["direction"] = String(q.direction) }
+        if !q.text.isEmpty { p["q"] = String(q.text.prefix(100)) }
+        if q.fits { p["fits"] = "true" }
+        if next { p["offset"] = String(found?.items.count ?? 0); more = true }
+        defer { more = false }
+        do {
+            let r: SteerFound = try await model.api.get("/learning-steer/candidates", query: p)
+            guard q == query, !Task.isCancelled else { return }
+            found = SteerFound(total: r.total, items: next ? (found?.items ?? []) + r.items.filter { x in found?.items.contains { $0.articleId == x.articleId } != true } : r.items); error = nil
+        } catch { if q == query { self.error = model.handle(error, quiet: found == nil) } }
+    }
+    private func pin(_ x: SteerItem) async {
+        if await model.pin(x.articleId ?? 0), let f = found { found = SteerFound(total: f.total - 1, items: f.items.filter { $0.articleId != x.articleId }) }
+    }
+}
+
+struct SteerWaySheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let id: Int
+    @State private var form: Form_?
+    @State private var error: String?
+    private struct Form_: Encodable, Equatable { var active: Bool, allowCode: Bool, levelMin: Int, levelMax: Int, directions: [Int], version: String }
+    private struct Reply: Decodable { let dropped: Int? }
+
+    var body: some View {
+        let t = model.steer?.topic(id), moved = form != nil && t?.version != form?.version
+        NavigationStack {
+            Form {
+                if moved { Section { Text("你填写期间，这个板块的方向已被改为“\(t?.way ?? "")”。请载入最新设置后再改。").foregroundStyle(Color.bad); Button("载入最新设置", action: load) } }
+                if let f = Binding($form) {
+                    Section {
+                        Toggle("推送这个板块", isOn: f.active)
+                        Toggle("可以推需要懂代码的", isOn: f.allowCode)
+                        Picker("最低难度", selection: f.levelMin) { ForEach(Level5.all, id: \.self) { Text(Level5.name($0)).tag($0) } }
+                        Picker("最高难度", selection: f.levelMax) { ForEach(Level5.all, id: \.self) { Text(Level5.name($0)).tag($0) } }
+                    } footer: { if let error { Text(error).foregroundStyle(Color.bad) } }
+                    if let options = t?.options, !options.isEmpty {
+                        Section {
+                            ForEach(options) { o in
+                                let on = f.wrappedValue.directions.contains(o.id)
+                                Button { if on { f.wrappedValue.directions.removeAll { $0 == o.id } } else { f.wrappedValue.directions.append(o.id) } } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(on ? Color.accentColor : Color.inkSoft)
+                                        VStack(alignment: .leading, spacing: 2) { Text(o.name).foregroundStyle(Color.primary); if let h = o.hint?.nilIfBlank { Text(h).font(.footnote).foregroundStyle(Color.inkSoft) } }
+                                        Spacer(); Text("\(o.left) 篇").font(.footnote).foregroundStyle(Color.inkSoft)
+                                    }
+                                }
+                                .accessibilityAddTraits(on ? .isSelected : [])
+                            }
+                        } header: { Text("只推这些方向") } footer: { Text("都不选表示不限。系统自动选的会按新方向调整，你指定的不受影响。") }
+                    }
+                }
+            }
+            .paper()
+            .navigationTitle("\(t?.name ?? "")的方向").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消", systemImage: "xmark") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("保存", systemImage: "checkmark") { Task { await save() } }.disabled(moved || model.steerBusy) }
+            }
+        }
+        .onAppear { if form == nil { load() } }
+    }
+    private func load() { if let t = model.steer?.topic(id) { form = Form_(active: t.active, allowCode: t.allowCode, levelMin: t.levelMin, levelMax: t.levelMax, directions: t.directions, version: t.version) } }
+    private func save() async {
+        guard let f = form else { return }
+        guard f.levelMin <= f.levelMax else { error = "最低难度不能高于最高难度"; return }
+        error = nil
+        let ok = await model.steerWrite {
+            let r: Reply = try model.api.decode(try await model.api.write("PUT", "/learning-steer/topics/\(id)", f))
+            return "方向已保存" + ((r.dropped ?? 0) > 0 ? "，撤下 \(r.dropped!) 篇不符合的" : "")
+        }
+        if ok { dismiss() }
+    }
+}
+
+// MARK: 先读再决定
+
+struct SteerReadView: View {
+    @Environment(AppModel.self) private var model
+    @State var id: Int
+    @State private var article: SteerArticle?
+    @State private var error: String?
+    @AppStorage("steerMode") private var mode = "zh"
+
+    var body: some View {
+        SteerGate { s in
+            ZStack {
+                if let x = article { reader(s, x).id(id) } else {
+                    Backdrop()
+                    if let error { ContentUnavailableView { Label("没有打开", systemImage: "exclamationmark.triangle") } description: { Text(error) } actions: { Button("重试") { Task { await load() } }.buttonStyle(.glassProminent) } } else { ProgressView().controlSize(.large) }
+                }
+            }
+        }
+        .task(id: id) { article = nil; await load() }
+        .navigationBarTitleDisplayMode(.inline).toolbarVisibility(.hidden, for: .tabBar)
+        .navigationTitle(at.map { "\($0 + 1) / \(model.reading.count)" } ?? "")
+        .toolbar {
+            if let at, model.reading.count > 1 {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("上一篇", systemImage: "chevron.up") { id = model.reading[at - 1] }.disabled(at == 0)
+                    Button("下一篇", systemImage: "chevron.down") { id = model.reading[at + 1] }.disabled(at >= model.reading.count - 1)
+                }
+            }
+        }
+    }
+    private var at: Int? { model.reading.firstIndex(of: id) }
+    private func load() async {
+        let n = id
+        do { let x: SteerArticle = try await model.api.get("/learning-steer/articles/\(n)"); if n == id { article = x; error = nil } } catch { if n == id { self.error = model.handle(error, quiet: article == nil) } }
+    }
+
+    private func reader(_ s: Steer, _ x: SteerArticle) -> some View {
+        let both = x.original != true && !x.sections.isEmpty, review = ["review", "blocked"].contains(x.gate ?? "") || (x.gate == "ready" && x.auto == true)
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 7) { LevelDots(level: x.level); Text(s.facts(x.item, topic: true)) }.font(.footnote).foregroundStyle(Color.inkSoft)
+                Text(x.name).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                if x.titleZh != nil, x.titleZh != x.title { Text(x.title).font(.subheadline).foregroundStyle(Color.inkSoft) }
+                HStack(spacing: 12) { if let a = x.author?.nilIfBlank { Text("作者 \(a)").foregroundStyle(Color.inkSoft) }; if let u = x.url?.webURL { Link("打开网页", destination: u) } }.font(.subheadline)
+                VStack(alignment: .leading, spacing: 10) {
+                    if let d = x.summary?.nilIfBlank { LabeledText("讲什么", d) }
+                    LabeledText("难度", (x.levelReason?.nilIfBlank ?? "AI 还没有分级，这是评估时的难度") + (x.needsCode == true ? "。需要懂代码" : ""))
+                    if let p = x.prerequisites, !p.isEmpty { LabeledText("先要知道", p.joined(separator: "、")) }
+                }
+                .font(.subheadline).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Color.sunken, in: .rect(cornerRadius: 20, style: .continuous))
+                Rows {
+                    PickRow(title: "更正难度", hint: "改过之后 AI 不会再动", items: Level5.all.map { ($0, Level5.name($0)) }, value: Binding(get: { x.level ?? 1 }, set: { relevel($0) })).disabled(model.steerBusy)
+                    if review, let d = x.documentId { NavigationLink(value: Route.review(d)) { HStack { RowText(title: "去复核"); Chevron() } }.buttonStyle(.plain) }
+                }
+                if both { Picker("显示", selection: $mode) { Text("译文").tag("zh"); Text("对照").tag("pair"); Text("原文").tag("en") }.pickerStyle(.segmented) }
+                if x.sections.isEmpty {
+                    MarkdownView(x.body ?? "", english: x.original != true)
+                    if x.truncated == true { Text("文章很长，这里只显示前面一部分，其余请打开网页看").font(.footnote).foregroundStyle(Color.inkSoft) }
+                }
+                ForEach(Array(x.sections.enumerated()), id: \.offset) { _, t in
+                    if !both || mode != "en" { MarkdownView(t.zh) }
+                    if both, mode == "en" || (mode == "pair" && !t.isSame) { MarkdownView(t.en, soft: mode == "pair", english: true) }
+                }
+            }
+            .page()
+        }
+        .background(Backdrop())
+        .safeAreaBar(edge: .bottom) { bar(s, x) }
+        .refreshable { await load() }
+    }
+
+    private func bar(_ s: Steer, _ x: SteerArticle) -> some View {
+        let planned = x.issue?.status == "planned", pos = s.queue?.firstIndex { $0.articleId == id }
+        return GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                Text(x.state(at: pos, autoOn: s.auto?.score != nil)).font(.footnote).foregroundStyle(Color.inkSoft).frame(maxWidth: .infinity, alignment: .leading)
+                if planned, let n = x.issue?.id { Button { Task { await model.dropFromQueue(n); await load() } } label: { Text("移出").foregroundStyle(Color.bad).frame(minHeight: 28) }.buttonStyle(.glass) }
+                if x.issue == nil || (planned && x.issue?.pickedBy == nil) { Button { Task { await model.pin(id); await load() } } label: { Text(planned ? "改为指定" : "推这篇").frame(minHeight: 28) }.buttonStyle(.glassProminent) }
+            }
+            .font(.headline).disabled(model.steerBusy)
+        }
+        .padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: 720)
+    }
+    private func relevel(_ n: Int) {
+        guard n != article?.level else { return }
+        Task {
+            await model.steerWrite { try await model.api.write("PUT", "/learning-steer/articles/\(id)/level", ["level": n]); return "难度已更正，AI 不会再改" }
+            await load()
+        }
+    }
+}
+
+// MARK: 来源与备稿
+
+struct PlanView: View {
+    @Environment(AppModel.self) private var model
+    @State private var plan: Plan?
+    var body: some View {
+        Loader { try await model.api.get("/daily-articles/plan") as Plan } content: { first in
+            let d = plan ?? first, items = d.items ?? [], ready = items.count { $0.stage == "ready" }
+            Page(spacing: 22) {
+                if d.configured {
+                    if let a = model.alerts.first { NavigationLink(value: Route.health) { Notice(icon: "flag", text: a.title + (model.alerts.count > 1 ? "，共 \(model.alerts.count) 项运行异常" : ""), tint: model.alerts.contains(where: \.isError) ? .bad : .accentColor) }.buttonStyle(.plain) }
+                    if d.enabled == true, ready < d.perDay ?? 1 { Notice(icon: "flag", text: "可发布的不够下一次发布，请先复核。") }
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionTitle("备稿") { Text(d.enabled == true ? "每天 \(d.perDay ?? 1) 篇" : "每日发布未开启").foregroundStyle(Color.inkSoft) }
+                        if items.isEmpty { ContentUnavailableView("没有备稿", systemImage: "tray").card() } else { RowList(data: items) { x in HStack { RowText(title: x.title, note: "\(x.topic) · \(x.source)"); StageTag(stage: x.stage) } } }
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionTitle("来源") { Text("\(d.sources?.count ?? 0) 个").foregroundStyle(Color.inkSoft) }
+                        RowList(data: d.sources ?? []) { s in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(s.name).fontWeight(.semibold)
+                                    Text(s.error?.nilIfBlank.map { "同步失败：\($0)" } ?? "最近同步 \(When.text(s.syncedAt).nilIfBlank ?? "还没有")" + (s.gapAt == nil ? "" : "，中间可能有遗漏")).font(.footnote).foregroundStyle(s.error?.nilIfBlank == nil ? Color.inkSoft : .bad)
+                                }
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 2) { Text("\(s.total ?? 0) 篇").font(.subheadline); if let r = s.remaining, r > 0 { Text("还有 \(r) 篇没拉").font(.caption) } }.foregroundStyle(Color.inkSoft).monospacedDigit()
+                            }
+                        }
+                    }
+                    if let e = d.evaluation { Text("今天 AI 评估 \(e.used ?? 0) / \(e.dailyCalls ?? 0) 次" + (e.enabled == true ? "" : "（未开启）") + (e.paused?.on == true ? "，已暂停，需要处理" : "")).font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4) }
+                } else { ContentUnavailableView("还没有配置 QA Learn", systemImage: "gearshape") }
+            }
+            .refreshable { do { plan = try await model.api.get("/daily-articles/plan"); await model.loadHealth() } catch { model.handle(error) } }
+        }
+        .navigationTitle("来源与备稿").navigationBarTitleDisplayMode(.inline)
+    }
+}

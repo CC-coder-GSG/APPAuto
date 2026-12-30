@@ -4,6 +4,8 @@ enum AppTab: Hashable { case today, learn, exam, review, search }
 
 enum Route: Hashable {
     case daily(Int), archive, content(Int), result(Int), stats(Int), review(Int), health
+    case steer, steerTopic(Int), steerRead(Int), plan, sheet(quiz: Int, id: Int)
+    case oldTopics, oldTopic(Int), oldGrade(Int), oldRank(Int)
 }
 
 @Observable final class AppModel {
@@ -24,6 +26,11 @@ enum Route: Hashable {
     private var syncing = false
     private(set) var seenResults: Set<Int> = []
     private(set) var draftIDs: Set<Int> = []
+    var reviewTab = "pending"
+    private(set) var steer: Steer?
+    private(set) var steerBusy = false
+    /// 学习安排里从哪个列表点进来的，阅读页据此上一篇、下一篇。
+    var reading: [Int] = []
 
     var tab = AppTab.today
     var paths: [AppTab: [Route]] = [:]
@@ -36,7 +43,7 @@ enum Route: Hashable {
 
     init() {
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "reset") { Keychain.token = nil; UserDefaults.standard.removeObject(forKey: "readerPair") }
+        if UserDefaults.standard.bool(forKey: "reset") { Keychain.token = nil; UserDefaults.standard.removePersistentDomain(forName: Bundle.main.bundleIdentifier ?? "") }
         #endif
         server = UserDefaults.standard.string(forKey: "server").flatMap(API.normalize) ?? Self.defaultServer
         token = Keychain.token
@@ -71,7 +78,7 @@ enum Route: Hashable {
     func signOut(_ message: String? = nil) {
         token = nil
         Keychain.token = nil
-        user = nil; quizzes = nil; contents = []; daily = .empty; pendingReviews = 0; alerts = []; reviewSeen = nil
+        user = nil; quizzes = nil; contents = []; daily = .empty; pendingReviews = 0; alerts = []; reviewSeen = nil; steer = nil; reading = []; reviewTab = "pending"
         paths = [:]; tab = .today; taking = nil; draftIDs = []
         phase = .signedOut(message)
     }
@@ -123,7 +130,7 @@ enum Route: Hashable {
             let (nq, nc) = try await (q, c)
             guard user == me else { return } // 等待期间退出或换了账号
             quizzes = nq
-            contents = nc.filter(\.published)
+            contents = nc.filter { $0.published || $0.creatorId == me.id } // 本人的草稿也列出来
             draftIDs = Set(nq.filter { $0.isTodo && UserDefaults.standard.data(forKey: draftKey($0.id)) != nil }.map(\.id))
             if var d = await d {
                 // 请求发出后刚读完的，不要被旧数据改回未读
@@ -168,7 +175,33 @@ enum Route: Hashable {
         } catch { handle(error, quiet: true); return false }
     }
 
+    // MARK: 学习安排
+
+    func loadSteer() async throws { steer = try await api.get("/learning-steer") }
+
+    /// 写操作同一时间只发一个；不管成败，都以服务端为准重新取一次再放开。返回是否成功。
+    @discardableResult func steerWrite(_ job: () async throws -> String) async -> Bool {
+        guard !steerBusy else { toast = "上一步还没有完成，请稍等"; return false }
+        steerBusy = true
+        defer { steerBusy = false }
+        var said: String?
+        do { said = try await job() } catch { handle(error) }
+        if user != nil { try? await loadSteer() }
+        if let said { toast = said }
+        return said != nil
+    }
+    @discardableResult func pin(_ article: Int) async -> Bool {
+        await steerWrite { try await api.write("POST", "/learning-steer/queue", ["article_id": article]); return "已排入。英文的会先翻译，通过后推送" }
+    }
+    @discardableResult func dropFromQueue(_ issue: Int) async -> Bool {
+        await steerWrite { try await api.write("DELETE", "/learning-steer/queue/\(issue)"); return "已移出，需要时可以重新指定" }
+    }
+
     // MARK: 草稿
+
+    /// 编辑中的课程和题目，按用户存在本机。
+    func form<T: Decodable>(_ key: String) -> T? { Store.get("form:\(user?.id ?? 0):\(key)") }
+    func keep(_ value: (some Encodable)?, form key: String) { Store.set("form:\(user?.id ?? 0):\(key)", value) }
 
     private func draftKey(_ id: Int) -> String { "draft:\(user?.id ?? 0):\(id)" }
     func draft(_ id: Int) -> QuizDraft { Store.get(draftKey(id)) ?? QuizDraft() }

@@ -89,7 +89,7 @@ private struct DailyReader: View {
     }
 
     var body: some View {
-        ArtPage(topic: ArtView.scene(article.topicId), seed: article.id * 13, kind: article.topic, title: article.title, meta: article.card.meta) {
+        ArtPage(topic: article.topicId, id: article.id, kind: article.topic, title: article.title, meta: article.card.meta) {
             LazyVStack(alignment: .leading, spacing: 14) {
                 if let reason = article.reason?.nilIfBlank { why(reason) }
                 ForEach(Array(article.shownSections.enumerated()), id: \.offset) { _, s in
