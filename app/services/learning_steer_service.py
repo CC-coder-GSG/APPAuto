@@ -61,6 +61,17 @@ class LearningSteerService:
     def candidates(self, **filters: Any) -> dict:
         return self._body(self._call("candidates", **{k: v for k, v in filters.items() if v not in (None, "", False)}))
 
+    def article(self, article_id: int) -> dict:
+        """排期前先读：有译文时给原文与译文的对照段落，否则给原文。内容来自外部，前端按不可信文本渲染。"""
+        body = self._call("article", article_id=article_id)
+        if body["status"] == "bad_request":  # 编号已校验过，只可能是还没有升级的 QA Learn
+            raise HTTPException(status_code=503, detail="QA Learn 还没有升级到可以查看原文的版本")
+        x = dict(self._body(body)["item"])
+        x["sections"] = [{"en": s.get("source_md") or "", "zh": s.get("translated_md") or ""} for s in x.get("sections") or []]
+        if x.get("issue") and x["issue"].get("picked_by"):
+            x["issue"] = {**x["issue"], "picked_by": _reviewer_name(x["issue"]["picked_by"])}
+        return x
+
     def write(self, op: str, actor: User, target: Any, **data: Any) -> dict:
         body = self._call(op, user_id=actor.id, username=actor.username, **data)
         if op == "pin" and body["status"] == "already_pinned":  # 重复点击

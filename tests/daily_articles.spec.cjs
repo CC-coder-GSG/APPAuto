@@ -8,11 +8,11 @@ const root = path.resolve(__dirname, '..');
 const ORIGIN = 'http://app.test';
 const EVIL = '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script>';
 const page0 = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/static/css/weave.css"><link rel="stylesheet" href="/static/css/daily-articles.css">
-<button id="tabLearningBtn">学习<span id="tabLearningBadge" class="hidden"></span></button><section id="tab-learning" class="hidden"><div id="learningHome"><div id="dailyArticles" hidden></div></div><div id="dailyArticlePanel" class="hidden"></div></section><div id="contentReviewPlan"></div>
+<button id="tabLearningBtn">学习<span id="tabLearningBadge" class="hidden"></span></button><section id="tab-learning" class="hidden"><div id="learningHome"><div id="dailyArticles" hidden></div></div><div id="dailyArticlePanel" class="hidden"></div><div id="learningSteerView" class="hidden"><div id="learningAlerts"></div><div id="learningPlan"></div></div></section>
 <style>.hidden{display:none!important}</style><script>window.currentUser={id:3};window.showMessage=(m)=>{window.said=m};
 window.showLearningPanel=(id)=>{for(const x of ['learningHome','dailyArticlePanel'])document.getElementById(x).classList.toggle('hidden',x!==id)};
 window.backToLearningHome=()=>showLearningPanel('learningHome');window.showTab=async()=>{document.getElementById('tab-learning').classList.remove('hidden')};</script>
-<script type="module">import '/static/js/tabs/daily-articles.js';window.ready=1</script>`;
+<script type="module">import '/static/js/tabs/learning-hub.js';import '/static/js/tabs/daily-articles.js';window.ready=1</script>`;
 const card = (id, day, over = {}) => ({ id, day, topic_id: 1, topic: '设计' + EVIL, title: `文章${id}` + EVIL, source: 'S' + EVIL, minutes: 6, difficulty: 2, read: false, ...over });
 
 (async () => {
@@ -104,7 +104,7 @@ const card = (id, day, over = {}) => ({ id, day, topic_id: 1, topic: '设计' + 
     },
     async '没有配置时不显示；备稿不足时提醒管理员'() {
       const { page } = await open({ 'GET /daily-articles': { configured: false, items: [], topics: [] }, 'GET /daily-articles/plan': { configured: true, enabled: true, per_day: 1, items: [{ title: EVIL, topic: EVIL, source: EVIL, stage: 'review' }], sources: [{ name: EVIL, total: 5, remaining: 3, synced_at: null, gap_at: null, error: EVIL }], evaluation: { enabled: true, daily_calls: 30, used: 4, paused: true } } });
-      await page.evaluate(async () => { await showTab(); await window.OmniQADailyArticles.loadHome(); await window.OmniQADailyArticles.plan(document.getElementById('contentReviewPlan')); });
+      await page.evaluate(async () => { await showTab(); await window.OmniQADailyArticles.loadHome(); await window.OmniQADailyArticles.plan(document.getElementById('learningPlan'), document.getElementById('learningAlerts')); });
       assert.ok(await page.locator('#dailyArticles').isHidden());
       const text = await page.textContent('.dly-plan.warn summary');
       assert.match(text, /1 篇待复核/); assert.match(text, /请先复核/); assert.match(text, /评估已暂停/); assert.match(text, /1 个来源同步异常/);
@@ -123,8 +123,9 @@ const card = (id, day, over = {}) => ({ id, day, topic_id: 1, topic: '设计' + 
       alerts = [warn]; await check(); assert.equal(await page.locator('#opsNotice').count(), 0, '一般提醒不弹');
       alerts = [bad]; await check(); assert.equal(await page.locator('#opsNotice').count(), 1, '再次出现');
       alerts = []; await check(); assert.equal(await page.locator('#opsNotice').count(), 0, '恢复后自动收起');
-      alerts = [bad, warn]; await page.evaluate(() => window.OmniQADailyArticles.plan(document.getElementById('contentReviewPlan'))); // 备稿接口此时是 404
-      assert.equal(await page.locator('.dly-alerts li').count(), 2); assert.match(await page.textContent('.dly-alerts'), /需要处理/);
+      alerts = [bad, warn]; await page.evaluate(() => window.OmniQADailyArticles.plan(document.getElementById('learningPlan'), document.getElementById('learningAlerts'))); // 备稿接口此时是 404
+      assert.equal(await page.locator('.dly-alerts li').count(), 2); assert.match(await page.textContent('.dly-alerts'), /需要处理/); assert.ok(await page.evaluate(() => document.querySelector('.dly-alerts').open));
+      alerts = [warn]; await page.evaluate(() => window.OmniQADailyArticles.plan(document.getElementById('learningPlan'), document.getElementById('learningAlerts'))); assert.equal(await page.evaluate(() => document.querySelector('.dly-alerts').open), false, '只是留意的不展开');
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/web-alerts.png` });
       await clean(page);
     },

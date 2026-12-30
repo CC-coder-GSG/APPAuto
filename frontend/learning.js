@@ -29,7 +29,7 @@ let learningReturnContentId = null;
 let learningLoadSeq = 0;
 const learningView = { filter: 'all', query: '', mine: false };
 
-const LRN_PANELS = ['learningHome', 'learningContentDetail', 'dailyArticlePanel', 'learningContentForm', 'quizEditor', 'quizTakePanel', 'quizResultPanel', 'quizReviewPanel'];
+const LRN_PANELS = ['learningHome', 'learningContentDetail', 'dailyArticlePanel', 'learningContentForm', 'quizEditor', 'quizTakePanel', 'quizResultPanel', 'quizReviewPanel', 'learningSteerView', 'learningReviewView'];
 const LRN_KIND = { course: '课程', material: '资料' };
 
 function learningEsc(value) {
@@ -131,6 +131,7 @@ function renderLearningFileList(files, canDelete = false, contentId = null) {
 
 function showLearningPanel(id) {
   LRN_PANELS.forEach(pid => document.getElementById(pid)?.classList.toggle('hidden', pid !== id));
+  window.OmniQALearningHub?.sync(id);
   // 切到子视图时回到页签顶部，避免停在主页的滚动位置
   const tab = document.getElementById('tab-learning');
   if (tab && id !== 'learningHome' && !tab.classList.contains('hidden')) {

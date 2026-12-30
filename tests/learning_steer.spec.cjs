@@ -1,10 +1,10 @@
-// Run: node tests/learning_steer.spec.cjs (requires playwright, or PLAYWRIGHT_MODULE). SHOT=dir DATA=file.json for screenshots with other data.
+// Run: node tests/learning_steer.spec.cjs (requires playwright, or PLAYWRIGHT_MODULE).
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..'), ORIGIN = 'http://app.test';
 const EVIL = '<img src=x onerror="window.pwned=1">';
 const page0 = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/static/css/weave.css"><link rel="stylesheet" href="/static/css/daily-articles.css"><link rel="stylesheet" href="/static/css/learning-steer.css">
-<style>.hidden,[hidden]{display:none!important}</style><section id="tab-learning-steer" class="card"><div id="learningSteerRoot"></div></section>
+<style>.hidden,[hidden]{display:none!important}</style><section id="tab-learning" class="card"><div id="learningSteerRoot"></div></section>
 <script>window.currentUser={id:3,role:'admin'};window.said=[];window.showMessage=(m,k)=>said.push([m,k])</script><script type="module">import '/static/js/tabs/learning-steer.js';window.ready=1</script>`;
 const art = (id, over = {}) => ({ article_id: id, topic_id: 1, title: `Title ${id}` + EVIL, title_zh: `标题${id}` + EVIL, summary: '简介' + EVIL, source: 'S' + EVIL, url: 'javascript:window.pwned=1', minutes: 6, level: 1, level_reason: '"' + EVIL, graded: true, needs_code: false, direction_id: 12, prerequisites: ['边界值' + EVIL], reasons: ['难度正好接上'], fits: true, removed: false, ...over });
 const data = () => ({
@@ -24,18 +24,19 @@ const data = () => ({
       const body = route.request().postDataJSON(); calls.push([m, url.pathname + url.search, body]);
       if (state.delay && m !== 'GET') await new Promise((f) => setTimeout(f, state.delay));
       if (state.slow && url.pathname === '/learning-steer') await new Promise((f) => setTimeout(f, state.slow));
-      const r = m !== 'GET' ? state.write?.(m, url, body) || { status: 'ok', dropped: 0 } : url.pathname.endsWith('/candidates') ? state.found(url) : state.d;
+      const r = m !== 'GET' ? state.write?.(m, url, body) || { status: 'ok', dropped: 0 } : url.pathname.endsWith('/candidates') ? (state.found || (() => ({ total: 2, items: [art(5), art(6)] })))(url) : /articles\/\d+$/.test(url.pathname) ? state.read(Number(url.pathname.split('/').at(-1))) : state.d;
       return route.fulfill({ status: r.http || 200, contentType: 'application/json', body: JSON.stringify(r) });
     });
-    await page.goto(ORIGIN); await page.waitForFunction(() => window.ready); await page.evaluate(() => window.OmniQALearningSteerTab.activate());
+    await page.goto(ORIGIN); await page.waitForFunction(() => window.ready); await page.evaluate(() => window.OmniQALearningSteerTab.activate()); await page.waitForSelector('#strList li, .dly-none');
     return { page, calls, writes: () => calls.filter((c) => c[0] !== 'GET') };
   }
-  const clean = async (page) => { assert.equal(await page.evaluate(() => window.pwned), undefined); assert.equal(await page.locator('a[href^="javascript"], #learningSteerRoot img').count(), 0); };
+  const clean = async (page) => { assert.equal(await page.evaluate(() => window.pwned), undefined); assert.equal(await page.locator('a[href^="javascript"], #learningSteerRoot img, #strReader img').count(), 0); };
   const tests = {
     async '排期、推荐、板块状况'() {
       const { page } = await open({ d: data() }), t = await page.locator('#learningSteerRoot').innerText();
-      for (const x of ['每个工作日 09:00 推送 1 篇', '甲', '待复核', '系统选的', '难度不限，方向不限', '接下来适合入门', '还没有通过评估的文章', '还有 1 篇在排队']) assert.ok(t.includes(x), x);
+      for (const x of ['工作日 09:00', '每天 1 篇', '甲', '待复核', '系统自动选', '难度不限，方向不限', '接下来适合', '1 篇等你复核', '还有 1 篇在排队', '推荐']) assert.ok(t.includes(x), x);
       assert.ok(await page.locator('[data-up="0"]').isDisabled() && await page.locator('[data-down="1"]').isDisabled()); await clean(page);
+      await page.click('[data-topic="4"]'); await page.waitForSelector('.str-nothing'); assert.equal(await page.locator('#strList').count(), 0);
       for (const [d, x] of [[{ configured: true, supported: false }, '还没有升级'], [{ http: 502, detail: '暂时连不上' }, '暂时连不上']]) { const o = await open({ d }); assert.ok((await o.page.locator('#learningSteerRoot').innerText()).includes(x)); }
     },
     async '指定、排序、移出：重复点击只发一次，失败时说明原因'() {
@@ -49,28 +50,59 @@ const data = () => ({
     },
     async '调整方向：提交完整设置，非法范围不提交，失败保留表单'() {
       const s = { d: data() }, { page, writes } = await open(s);
-      await page.click('#strEdit1'); await page.selectOption('[name=level_min]', '3'); await page.selectOption('[name=level_max]', '2'); await page.click('.str-form button'); assert.equal(writes().length, 0);
-      await page.selectOption('[name=level_min]', '1'); await page.check('[value="12"]'); await page.uncheck('[name=allow_code]'); s.write = () => ({ status: 'ok', dropped: 2 }); await page.click('.str-form button'); await page.waitForFunction(() => window.said.at(-1)?.[0].includes('撤下 2 篇'));
+      await page.click('#strEdit'); await page.selectOption('[name=level_min]', '3'); await page.selectOption('[name=level_max]', '2'); await page.click('.str-form [type=submit]'); assert.equal(writes().length, 0);
+      await page.selectOption('[name=level_min]', '1'); await page.check('[value="12"]'); await page.uncheck('[name=allow_code]'); s.write = () => ({ status: 'ok', dropped: 2 }); await page.click('.str-form [type=submit]'); await page.waitForFunction(() => window.said.at(-1)?.[0].includes('撤下 2 篇'));
       assert.deepEqual(writes()[0], ['PUT', '/learning-steer/topics/1', { active: true, allow_code: false, level_min: 1, level_max: 2, directions: [12], version: '17' }]); assert.equal(await page.locator('.str-form').count(), 0);
-      s.write = () => ({ http: 502, detail: 'x' }); await page.click('#strEdit1'); await page.selectOption('[name=level_max]', '3'); await page.check('[value="11"]'); await page.uncheck('[name=allow_code]'); await page.click('.str-form button'); await page.waitForFunction(() => window.said.at(-1)?.[0] === 'x' && !document.querySelector('[aria-busy]')); assert.deepEqual([await page.inputValue('[name=level_max]'), await page.isChecked('[value="11"]'), await page.isChecked('[name=allow_code]')], ['3', true, false]);
+      s.write = () => ({ http: 502, detail: 'x' }); await page.click('#strEdit'); await page.selectOption('[name=level_max]', '3'); await page.check('[value="11"]'); await page.uncheck('[name=allow_code]'); await page.click('.str-form [type=submit]'); await page.waitForFunction(() => window.said.at(-1)?.[0] === 'x' && !document.querySelector('[aria-busy]')); assert.deepEqual([await page.inputValue('[name=level_max]'), await page.isChecked('[value="11"]'), await page.isChecked('[name=allow_code]')], ['3', true, false]);
     },
     async '全部文章：筛选、搜索、翻页、更正难度'() {
       const all = Array.from({ length: 23 }, (_, i) => art(100 + i, { fits: i !== 1, removed: i === 1 })), s = { d: data(), found: (u) => { const o = Number(u.searchParams.get('offset') || 0); return { total: 23, items: all.slice(o, o + 20) }; } };
       const { page, calls, writes } = await open(s), last = () => calls.filter((c) => c[1].includes('candidates')).at(-1)[1];
-      await page.click('[data-find="1"]'); await page.waitForSelector('#strList li'); await page.click('[data-more]'); await page.waitForFunction(() => document.querySelectorAll('#strList li').length === 23); assert.ok(last().includes('offset=20'));
-      const t = await page.locator('#strList').innerText(); for (const x of ['你移出过', '不符合当前方向', '最好先知道']) assert.ok(t.includes(x), x); await clean(page);
+      await page.click('[data-more]'); await page.waitForFunction(() => document.querySelectorAll('#strList li').length === 23); assert.ok(last().includes('offset=20'));
+      const t = await page.locator('#strList').innerText(); for (const x of ['你移出过', '不符合当前方向', '共 23 篇']) assert.ok(t.includes(x), x); await clean(page);
       await page.fill('#strQ', '边界'); await page.waitForFunction(() => document.querySelectorAll('#strList li').length === 20); assert.ok(decodeURIComponent(last()).includes('q=边界')); assert.equal(await page.evaluate(() => document.activeElement.id), 'strQ');
-      await page.selectOption('[data-f=level]', '2'); await page.waitForTimeout(100); assert.ok(last().includes('level=2') && last().includes('topic=1'));
-      await page.selectOption('[data-level="100"]', '3'); await page.waitForFunction(() => window.said.length); assert.deepEqual(writes()[0], ['PUT', '/learning-steer/articles/100/level', { level: 3 }]); assert.equal(await page.inputValue('#strQ'), '边界'); await page.waitForFunction(() => !document.querySelector('[aria-busy]')); const n = calls.length; await page.evaluate(() => window.OmniQALearningSteerTab.activate()); assert.ok(calls.slice(n).some((c) => c[1].includes('candidates')), '手动刷新时候选也重新取');
+      await page.click('[data-level-filter="2"]'); await page.waitForTimeout(100); assert.ok(last().includes('level=2') && last().includes('topic=1')); assert.equal(await page.getAttribute('[data-level-filter="2"]', 'aria-pressed'), 'true'); await page.click('[data-level-filter="2"]'); await page.waitForTimeout(100); assert.ok(!last().includes('level=')); assert.equal(await page.inputValue('#strQ'), '边界'); await page.waitForFunction(() => !document.querySelector('[aria-busy]')); const n = calls.length; await page.evaluate(() => window.OmniQALearningSteerTab.activate()); assert.ok(calls.slice(n).some((c) => c[1].includes('candidates')), '手动刷新时候选也重新取');
     },
-    async '窄屏不横向溢出'() { const { page } = await open({ d: data() }, 390); await page.click('#strEdit1'); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); },
+    async '先读再选：译文、对照、原文，上一篇下一篇，在面板里推和改难度'() {
+      const doc = (id, over = {}) => ({ ...art(id), gate: null, sections: [], body: `# 原文${id}${EVIL}\n\n[x](javascript:window.pwned=1)`, truncated: false, original: false, author: EVIL, issue: null, ...over });
+      const zh = [{ en: 'Hello world', zh: '你好' + EVIL }, { en: '`code`', zh: '`code`' }], s = { d: data(), read: (id) => (id === 5 ? doc(5) : doc(6, { gate: 'review', document_id: 77, body: null, sections: zh, issue: { id: 22, status: 'planned', picked_by: null } })) };
+      const { page, writes } = await open(s), text = () => page.locator('#strReader').innerText();
+      await page.click('#strList [data-read="5"]'); await page.waitForSelector('#strReader .body'); let t = await text(); for (const x of ['原文5', '1 / 2', '讲什么', '先要知道', '边界值', '还没有翻译']) assert.ok(t.includes(x), x); assert.equal(await page.locator('[data-mode]').count(), 0); await clean(page);
+      assert.ok(await page.locator('[data-step="-1"]').isDisabled());
+      await page.click('#strReader [data-pin="5"]'); await page.waitForFunction(() => window.said.length === 1 && !document.querySelector('[aria-busy]')); assert.deepEqual(writes()[0], ['POST', '/learning-steer/queue', { article_id: 5 }]);
+      await page.selectOption('#strReader [data-level="5"]', '3'); await page.waitForFunction(() => window.said.length === 2 && !document.querySelector('[aria-busy]')); assert.deepEqual(writes()[1], ['PUT', '/learning-steer/articles/5/level', { level: 3 }]);
+      s.write = () => ({ http: 502, detail: 'x' }); await page.selectOption('#strReader [data-level="5"]', '4'); await page.waitForFunction(() => window.said.length === 3 && !document.querySelector('[aria-busy]')); assert.equal(await page.inputValue('#strReader [data-level="5"]'), '1', '没保存成功要显示真实难度'); s.write = null;
+      await page.click('[data-step="1"]'); await page.waitForFunction(() => document.querySelector('#strReader .body')?.innerText.includes('你好')); assert.ok(!(await page.locator('#strReader .body').innerText()).includes('Hello')); await page.click('[data-mode=pair]'); t = await page.locator('#strReader .body').innerText(); assert.ok(t.includes('Hello world') && t.includes('你好')); assert.equal(t.split('code').length, 2, '相同的段落只显示一次');
+      await page.click('[data-mode=en]'); assert.ok(!(await page.locator('#strReader .body').innerText()).includes('你好')); await clean(page); assert.ok((await text()).includes('去复核'));
+      await page.evaluate(() => { window.went = []; window.OmniQAContentReviewTab = { focus: (id) => went.push(id) }; window.OmniQALearningHub = { show: (v) => went.push(v) }; }); await page.click('#strReader [data-review]'); assert.deepEqual(await page.evaluate(() => went), [77, 'review']); assert.equal(await page.locator('#strReader').count(), 0);
+      // 键盘：焦点留在面板内，Esc 关闭并回到原来的标题；关掉后迟到的正文不会再弹出来
+      await page.focus('#strList [data-read="5"]'); await page.keyboard.press('Enter'); await page.waitForSelector('#strReader .body'); for (let i = 0; i < 12; i++) await page.keyboard.press('Tab'); assert.ok(await page.evaluate(() => document.getElementById('strReader').contains(document.activeElement)));
+      await page.keyboard.press('Escape'); assert.equal(await page.locator('#strReader').count(), 0); assert.equal(await page.evaluate(() => document.activeElement.dataset.read), '5');
+      s.read = () => ({ http: 503, detail: '还没有升级' }); await page.click('#strList [data-read="5"]'); await page.waitForFunction(() => document.getElementById('strReader').innerText.includes('还没有升级')); await page.click('.box [data-close]');
+    },
+    async '方向填到一半时推了别的文章，填的内容还在'() {
+      const { page } = await open({ d: data() }); await page.click('#strEdit'); await page.selectOption('[name=level_max]', '2'); await page.check('[value="11"]'); await page.click('#strList [data-pin="5"]'); await page.waitForFunction(() => window.said.length && !document.querySelector('[aria-busy]'));
+      assert.deepEqual([await page.inputValue('[name=level_max]'), await page.isChecked('[value="11"]')], ['2', true]);
+    },
+    async '正文加载完马上按 Esc 能关；排入后面板里的名次正确'() {
+      const doc = (issue) => ({ ...art(5), gate: null, sections: [], body: '正文', truncated: false, original: false, author: '', issue }), s = { d: data(), read: () => doc(null) }, { page } = await open(s);
+      await page.click('#strList [data-read="5"]'); await page.waitForSelector('#strReader .body'); await page.keyboard.press('Escape'); assert.equal(await page.locator('#strReader').count(), 0);
+      await page.click('#strList [data-read="5"]'); await page.waitForSelector('#strReader .body'); s.write = () => { s.slow = 200; s.d = data(); s.d.queue.push({ ...s.d.queue[0], id: 30, article_id: 5 }); s.read = () => doc({ id: 30, status: 'planned', picked_by: 'x' }); return { status: 'ok' }; };
+      await page.click('#strReader [data-pin="5"]'); await page.waitForFunction(() => window.said.length && !document.querySelector('[aria-busy]')); assert.ok((await page.locator('#strReader footer').innerText()).includes(`已排在第 ${s.d.queue.length} 篇`));
+    },
+    async '填写期间别人改了方向：不带新版本号覆盖，载入最新后才能保存'() {
+      const s = { d: data() }, { page, writes } = await open(s); await page.click('#strEdit'); await page.selectOption('[name=level_max]', '2');
+      s.d = data(); s.d.topics[0].version = '99'; s.d.topics[0].level_min = 3; s.write = () => ({ http: 409, detail: '刚刚被别人改过' }); await page.click('.str-form [type=submit]'); await page.waitForFunction(() => window.said.length && !document.querySelector('[aria-busy]')); assert.equal(writes()[0][2].version, '17');
+      assert.ok(await page.locator('.str-form [type=submit]').isDisabled()); assert.equal(await page.inputValue('[name=level_max]'), '2'); s.write = null; await page.click('[data-reload]'); assert.equal(await page.inputValue('[name=level_min]'), '3'); await page.click('.str-form [type=submit]'); await page.waitForFunction(() => window.said.length === 2); assert.equal(writes()[1][2].version, '99');
+    },
+    async '筛到的难度被选空后仍能取消；关闭面板回到打开它的按钮'() {
+      const s = { d: data(), read: (id) => ({ ...art(id), gate: null, sections: [], body: '正文', truncated: false, original: false, author: '', issue: null }) }, { page } = await open(s);
+      await page.click('#strList .act [data-read="5"]'); await page.waitForSelector('#strReader .body'); await page.click('[data-step="1"]'); await page.waitForSelector('#strReader .body'); await page.keyboard.press('Escape'); assert.ok(await page.evaluate(() => document.activeElement.matches('.act [data-read="5"]')));
+      await page.click('[data-level-filter="2"]'); s.d = data(); s.d.topics[0].levels[1].left = 0; await page.evaluate(() => window.OmniQALearningSteerTab.activate()); await page.click('[data-level-filter="2"]'); assert.equal(await page.getAttribute('[data-level-filter="2"]', 'aria-pressed'), 'false');
+    },
+    async '窄屏不横向溢出'() { const { page } = await open({ d: data() }, 390); await page.click('#strEdit'); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); },
   };
   let bad = 0;
-  if (process.env.SHOT) {
-    const real = JSON.parse(fs.readFileSync(process.env.DATA, 'utf8'));
-    const s = { d: { configured: true, supported: true, ...real.get }, found: () => real.found };
-    for (const w of [1280, 390]) { const { page } = await open(s, w); await page.click('#strEdit1'); await page.screenshot({ path: path.join(process.env.SHOT, `steer-${w}.png`), fullPage: true }); }
-    const { page } = await open(s); await page.click('[data-find="1"]'); await page.waitForSelector('#strList li'); await page.locator('#strFind').screenshot({ path: path.join(process.env.SHOT, 'steer-find.png') });
-  } else for (const [n, f] of Object.entries(tests)) { try { await f(); console.log('ok', n); } catch (e) { bad++; console.log('FAIL', n, e.message.slice(0, 600)); } }
+  await Promise.all(Object.entries(tests).map(async ([n, f]) => { try { await f(); console.log('ok', n); } catch (e) { bad++; console.log('FAIL', n, e.message.slice(0, 600)); } }));
   await browser.close(); if (errors.length) { bad++; console.log('page errors', errors); } process.exit(bad ? 1 : 0);
 })();

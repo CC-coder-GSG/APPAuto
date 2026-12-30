@@ -21,11 +21,11 @@
     report: "tabReportBtn", activity: "tabActivityBtn",
     data: "tabDataBtn", "zentao-ai": "tabZentaoAiBtn",
     jenkins: "tabJenkinsBtn", "cad-test": "tabCadTestBtn", terminal: "tabTerminalBtn",
-    learning: "tabLearningBtn", "content-review": "tabContentReviewBtn", tools: "tabToolsBtn",
+    learning: "tabLearningBtn", tools: "tabToolsBtn",
     bugly: "tabBuglyBtn", "competitor-analysis": "tabCompetitorAnalysisBtn",
   };
   // retest / overall-test 是工作台子页，归并到 mine
-  const ALIAS = { retest: "mine", "overall-test": "mine", "database-compare": "tools" };
+  const ALIAS = { retest: "mine", "overall-test": "mine", "database-compare": "tools", "learning-steer": "learning", "content-review": "learning" };
 
   /* ── 1. 流体导航指示器 ─────────────────────────────── */
 

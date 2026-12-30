@@ -1,22 +1,27 @@
 import { api } from '../api.js';
 import '../md-lite.js?v=20261229-1';
 
-// 学习安排（仅管理员）：接下来推哪些、每个板块往哪个方向推、系统推荐。
-// 标题和简介来自外部文章与模型，一律转义。
-const { esc } = window.MdLite;
-const LEVEL = ['', '入门', '初级', '中级', '高级', '专家'];
+// 学习安排（仅管理员）：先读再选，排好接下来推哪些、每个板块往哪个方向推。
+// 标题、简介和正文来自外部文章与模型，一律转义或经 MdLite 渲染。
+const { esc, render } = window.MdLite;
+const LEVEL = ['', '入门', '初级', '中级', '高级', '专家'], ALL = [1, 2, 3, 4, 5];
 const STAGE = { ready: ['可发布', 'ok'], review: ['待复核', 'hot'], checking: ['自动检查中', ''], translating: ['翻译中', ''], queued: ['待翻译', ''], new: ['未翻译', ''], blocked: ['检查未通过', 'bad'] };
-const st = { d: null, error: '', busy: false, edit: 0, draft: null, find: null, seq: 0, fseq: 0, timer: 0 };
+const blank = () => ({ level: '', direction: '', q: '', fits: false, items: null, total: 0, error: '' });
+const st = { d: null, error: '', busy: false, topic: 0, edit: false, draft: null, ver: '', f: blank(), seq: 0, fseq: 0, timer: 0, r: null, rseq: 0, mode: '' };
 const root = () => document.getElementById('learningSteerRoot');
 const json = async (url, opt) => (await api(url, opt)).json();
 const send = (method, url, body) => json(url, { method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
 const say = (m, kind = 'success') => window.showMessage?.(m, kind);
+const ic = (n, cls = '') => `<svg class="ui-ic ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const tag = (text, cls = '') => `<span class="dly-tag ${cls}">${esc(text)}</span>`;
 const lv = (n) => LEVEL[n] || '未分级';
-const topic = (id) => st.d.topics.find((t) => t.id === id);
+const meter = (n) => `<span class="str-lv">${`<span class="dots" aria-hidden="true">${ALL.map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</span>`}${lv(n)}</span>`;
+const topic = (id) => st.d?.topics.find((t) => t.id === id);
 const dir = (tid, id) => topic(tid)?.options.find((o) => o.id === id)?.name;
-const name = (x) => `<strong>${esc(x.title_zh || x.title)}</strong>${x.title_zh && x.title_zh !== x.title ? `<small lang="en">${esc(x.title)}</small>` : ''}`;
-const facts = (x) => [lv(x.level), dir(x.topic_id, x.direction_id), x.needs_code ? '需要懂代码' : '', x.source].filter(Boolean).map(esc).join(' · ');
+const label = (x) => x.title_zh || x.title;
+const facts = (x) => [dir(x.topic_id, x.direction_id), x.source, x.minutes ? `约 ${Number(x.minutes)} 分钟` : ''].filter(Boolean).map((s) => `<span>${esc(s)}</span>`).join('');
+const title = (x) => `<button type="button" class="str-title" data-read="${x.article_id}">${esc(label(x))}</button>${x.title_zh && x.title_zh !== x.title ? `<small class="str-en" lang="en">${esc(x.title)}</small>` : ''}`;
+const link = (u, text) => (/^https:\/\//i.test(u || '') ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${text}</a>` : '');
 
 export async function activate() {
   const el = root();
@@ -24,137 +29,216 @@ export async function activate() {
     el.dataset.bound = '1';
     el.addEventListener('click', onClick); el.addEventListener('change', onChange); el.addEventListener('submit', onSubmit); el.addEventListener('input', onInput);
   }
-  await Promise.all([load(), st.find ? find(true) : null]);
+  window.OmniQADailyArticles?.plan(document.getElementById('learningPlan'), document.getElementById('learningAlerts'));
+  await Promise.all([load(), st.topic ? find(true) : null]);
 }
 async function load() {
   const seq = ++st.seq;
   try { const d = await json('/learning-steer'); if (seq !== st.seq) return; st.d = d; st.error = ''; }
   catch (e) { if (seq !== st.seq) return; st.error = e.message; }
+  const first = st.d?.supported && !topic(st.topic);
+  if (first) { st.topic = (st.d.topics.find((t) => t.total) || st.d.topics[0]).id; st.f = blank(); }
   draw();
+  if (st.r?.x) drawReader(true); // 排期变了，面板里的“第几篇”跟着变
+  if (first) await find();
 }
 /** 写操作：同一时间只发一个，完成后以服务端的结果为准重新显示。 */
 async function act(job, done) {
   if (st.busy) return false;
-  st.busy = true; root().setAttribute('aria-busy', 'true');
+  st.busy = true; root().setAttribute('aria-busy', 'true'); reader()?.setAttribute('aria-busy', 'true');
   let ok = false;
   try { const r = await job(); ok = true; say(done(r)); } catch (e) { say(e.message, 'error'); }
   // 刷新完才放开，避免按旧的排期再提交一次
-  try { if (ok) st.draft = null; await Promise.all([load(), st.find ? find(true) : null]); } finally { st.busy = false; root().removeAttribute('aria-busy'); }
+  try { await Promise.all([load(), find(true), st.r ? read(st.r.id, true) : null]); } finally { st.busy = false; root().removeAttribute('aria-busy'); reader()?.removeAttribute('aria-busy'); }
   return ok;
 }
 
+// ── 页面 ─────────────────────────────────────
 function draw() {
   const el = root(), d = st.d;
   if (!d || !d.supported) {
     el.innerHTML = `<div class="dly-none">${st.error ? esc(st.error) : !d ? '正在加载…' : d.configured ? 'QA Learn 还没有升级到支持学习安排的版本' : '还没有配置 QA Learn'}</div>`;
     return;
   }
-  const g = d.grading, keep = document.activeElement?.id;
-  el.innerHTML = `${st.error ? `<p class="str-warn">${esc(st.error)}，下面是上一次的内容</p>` : ''}
-    <section class="str-box"><header><h3>接下来推送</h3><p>${d.enabled ? `每个工作日 ${esc(d.publish_at)} 推送 ${Number(d.per_day)} 篇，按顺序取第一篇通过复核的` : '每日推送还没有开启。可以先排好，系统会照常翻译，等你复核'}</p></header>${queueHtml(d.queue)}</section>
-    <section><header class="str-h"><h3>各板块的方向和推荐</h3><p>${gradeText(g)}</p></header><div class="str-grid">${d.topics.map(cardHtml).join('')}</div></section>
-    <section id="strFind" class="str-box" ${st.find ? '' : 'hidden'}></section>`;
-  if (st.find) drawFind();
+  const keep = document.activeElement?.id;
+  el.innerHTML = `${st.error ? `<p class="str-warn">${esc(st.error)}，下面是上一次的内容</p>` : ''}${statusHtml(d)}
+    <section class="str-sec"><header><h3>接下来推送</h3><p>${d.enabled ? '按顺序取第一篇通过复核的' : '现在可以先排好，系统会照常翻译，等你复核'}</p></header>${queueHtml(d.queue)}</section>
+    <section class="str-sec"><header><h3>挑选文章</h3><p>点标题先读原文，再决定推不推</p></header>
+      <div class="str-pick"><nav class="str-rail" aria-label="板块">${d.topics.map(railHtml).join('')}</nav><div class="str-main">${topicHtml(topic(st.topic))}</div></div></section>`;
+  listFind();
   if (keep && !document.activeElement?.id) document.getElementById(keep)?.focus();
 }
-function gradeText(g) {
-  if (g.paused) return `AI 分级已暂停：${esc(g.paused)}。没有分级的文章暂用评估时的难度`;
-  if (!g.waiting) return `可选的 ${g.graded} 篇都已由 AI 分级`;
-  return `AI 已分级 ${g.graded} 篇，还有 ${g.waiting} 篇${g.enabled ? '在排队' : '没有分级（AI 分级还没有开启）'}，暂用评估时的难度`;
+function statusHtml(d) {
+  const g = d.grading, all = g.graded + g.waiting, n = (...k) => d.queue.filter((x) => k.includes(x.stage)).length, review = n('review', 'blocked');
+  const way = g.paused ? `已暂停：${esc(g.paused)}` : !g.waiting ? '全部完成' : g.enabled ? `还有 ${g.waiting} 篇在排队` : `还有 ${g.waiting} 篇，AI 分级未开启`;
+  return `<dl class="str-status"><div><dt>每日推送</dt><dd><b>${d.enabled ? `工作日 ${esc(d.publish_at)}` : '未开启'}</b><span>${d.enabled ? `每天 ${Number(d.per_day)} 篇` : '开启后按下面的顺序推送'}</span></dd></div>
+    <div><dt>已排 ${d.queue.length} 篇</dt><dd><b>${n('ready')} 篇可发布</b><span>${review ? `<button type="button" class="dly-link" data-review>${review} 篇等你复核</button>` : n('checking', 'translating', 'queued') ? `${n('checking', 'translating', 'queued')} 篇在翻译或检查` : '没有等待处理的'}</span></dd></div>
+    <div><dt>AI 分级</dt><dd><b>${g.graded} / ${all} 篇</b><span class="${g.paused ? 'bad' : ''}">${way}</span><progress max="${all || 1}" value="${g.graded}" aria-label="AI 分级进度"></progress></dd></div></dl>`;
 }
 function queueHtml(q) {
-  if (!q.length) return '<div class="dly-none">还没有排任何文章，从下面的推荐里选一篇</div>';
-  return `<ol class="str-queue">${q.map((x, i) => `<li><span class="n">${i + 1}</span><div>${name(x)}<span class="str-meta">${esc(topic(x.topic_id)?.name)} · ${facts(x)}</span></div>
-    <div class="str-tags">${tag(...(STAGE[x.stage] || [x.stage]))}${x.picked_by ? tag(`${x.picked_by} 指定`, 'hot') : tag('系统选的')}</div>
-    <div class="str-act"><button type="button" class="secondary" id="strUp${x.id}" data-up="${i}" ${i ? '' : 'disabled'} aria-label="上移：${esc(x.title_zh || x.title)}">上移</button><button type="button" class="secondary" id="strDown${x.id}" data-down="${i}" ${i < q.length - 1 ? '' : 'disabled'} aria-label="下移：${esc(x.title_zh || x.title)}">下移</button><button type="button" class="secondary" data-drop="${x.id}" aria-label="移出：${esc(x.title_zh || x.title)}">移出</button></div></li>`).join('')}</ol>`;
+  if (!q.length) return '<div class="dly-none">还没有排任何文章，从下面选一篇</div>';
+  const btn = (x, attr, icon, text, off) => `<button type="button" class="str-icon" id="str${attr[0]}${x.id}" ${attr[1]} ${off ? 'disabled' : ''} title="${text}" aria-label="${text}：${esc(label(x))}">${icon}</button>`;
+  return `<ol class="str-queue">${q.map((x, i) => `<li><span class="n">${i + 1}</span><div class="who">${title(x)}<div class="str-facts">${meter(x.level)}<span>${esc(topic(x.topic_id)?.name)}</span>${facts(x)}</div></div>
+    <div class="how">${tag(...(STAGE[x.stage] || [x.stage]))}<small>${x.picked_by ? `${esc(x.picked_by)} 指定` : '系统自动选'}</small></div>
+    <div class="act">${btn(x, ['Up', `data-up="${i}"`], ic('chevron-down', 'up'), '上移', !i)}${btn(x, ['Down', `data-down="${i}"`], ic('chevron-down'), '下移', i === q.length - 1)}${btn(x, ['Drop', `data-drop="${x.id}"`], X, '移出')}</div></li>`).join('')}</ol>`;
 }
+const X = '<svg class="ui-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
 function wayText(t) {
   if (!t.active) return '已暂停，系统不会自动选这个板块';
   const only = t.directions.map((i) => dir(t.id, i)).filter(Boolean);
   return [t.level_min === 1 && t.level_max === 5 ? '难度不限' : t.level_min === t.level_max ? `只推${lv(t.level_min)}` : `${lv(t.level_min)}到${lv(t.level_max)}`, only.length ? `只推${only.join('、')}` : '方向不限', t.allow_code ? '' : '不要需要懂代码的'].filter(Boolean).join('，');
 }
-function cardHtml(t) {
-  const max = Math.max(1, ...t.levels.map((l) => l.left));
-  return `<article class="str-card ${t.active ? '' : 'off'}"><header><h4>${esc(t.name)}</h4><button type="button" class="secondary" id="strEdit${t.id}" data-edit="${t.id}" aria-expanded="${st.edit === t.id}">${st.edit === t.id ? '收起' : '调整方向'}</button></header>
-    <p class="str-way">${esc(wayText(t))}${t.steered_by ? `<small>${esc(t.steered_by)} 设定</small>` : ''}</p>
-    ${st.edit === t.id ? formHtml(t) : ''}
-    <div class="str-levels" role="img" aria-label="${esc(t.levels.map((l) => `${lv(l.level)}可选 ${l.left} 篇，已推 ${l.published} 篇`).join('；'))}">${t.levels.map((l) => `<div class="${l.level >= t.level_min && l.level <= t.level_max ? '' : 'out'}"><i style="height:${l.left ? Math.max(3, Math.round((l.left / max) * 30)) : 0}px"></i><b>${l.left}</b><span>${lv(l.level)}</span></div>`).join('')}</div>
-    ${!t.total ? '<p class="str-empty">这个板块还没有通过评估的文章</p>' : `<h5>系统推荐${t.next_level ? `<small>接下来适合${lv(t.next_level)}</small>` : ''}</h5>
-      ${t.recommended.length ? `<ul class="str-rec">${t.recommended.map(recHtml).join('')}</ul>` : `<p class="str-empty">没有符合当前方向的文章${t.directions.length && st.d.grading.waiting ? '。限定方向后，只有 AI 分级过的文章才能对上' : ''}</p>`}
-      <button type="button" class="dly-link" data-find="${t.id}">查看全部 ${t.total} 篇</button>`}</article>`;
+const railHtml = (t) => `<button type="button" id="strT${t.id}" class="${t.total ? '' : 'none'}" data-topic="${t.id}" aria-current="${t.id === st.topic}"><b>${esc(t.name)}</b><small>${!t.active ? '已暂停' : t.total ? `${t.fit} 篇符合方向` : '还没有文章'}</small></button>`;
+function topicHtml(t) {
+  const f = st.f, max = Math.max(1, ...t.levels.map((l) => l.left)), opt = (v, text, cur) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(text)}</option>`;
+  const head = `<header class="str-head"><div><h4>${esc(t.name)}</h4><p>${esc(wayText(t))}${t.steered_by ? `<small>${esc(t.steered_by)} 设定</small>` : ''}</p></div><button type="button" class="secondary" id="strEdit" data-edit aria-expanded="${st.edit}">${ic('edit')}${st.edit ? '收起' : '调整方向'}</button></header>${st.edit ? formHtml(t) : ''}`;
+  if (!t.total) return `${head}<div class="str-nothing">${ic('book')}<b>这个板块还没有通过评估的文章</b><span>方向可以先定好，采集到合适的文章后会出现在这里</span></div>`;
+  return `${head}<div class="str-levels" role="group" aria-label="按难度筛选">${t.levels.map((l) => `<button type="button" id="strL${l.level}" data-level-filter="${l.level}" aria-pressed="${String(l.level) === String(f.level)}" class="${l.level >= t.level_min && l.level <= t.level_max ? '' : 'out'}" ${l.left || String(l.level) === String(f.level) ? '' : 'disabled'}><span>${lv(l.level)}</span><b>${l.left}</b><i><i style="width:${Math.round((l.left / max) * 100)}%"></i></i><small>${l.published ? `已推 ${l.published} 篇` : l.level === t.next_level ? '接下来适合' : ''}</small></button>`).join('')}</div>
+    <div class="str-filter"><label class="q">${ic('search')}<input type="search" id="strQ" placeholder="搜索标题或简介" aria-label="搜索标题或简介" maxlength="100" value="${esc(f.q)}"></label>
+      <select id="strDir" data-f="direction" aria-label="方向">${opt('', '全部方向', f.direction)}${t.options.map((o) => opt(o.id, `${o.name}（${o.left}）`, f.direction)).join('')}</select><label class="ck"><input type="checkbox" id="strFits" data-f="fits" ${f.fits ? 'checked' : ''}>只看符合方向的</label></div>
+    <div id="strList" aria-live="polite"></div>`;
 }
-const recHtml = (x) => `<li><div>${name(x)}<span class="str-meta">${facts(x)} · 约 ${Number(x.minutes)} 分钟</span>${x.summary ? `<p>${esc(x.summary)}</p>` : ''}<span class="str-why">${x.reasons.map((r) => tag(r)).join('')}</span></div>${pinBtn(x)}</li>`;
-const pinBtn = (x) => `<button type="button" data-pin="${x.article_id}" aria-label="推这篇：${esc(x.title_zh || x.title)}">推这篇</button>`;
 function formHtml(t0) {
-  const t = st.draft ? { ...t0, ...st.draft } : t0; // 保存失败时保留刚才填的内容
-  const sel = (k, v) => `<select name="${k}">${[1, 2, 3, 4, 5].map((i) => `<option value="${i}" ${i === v ? 'selected' : ''}>${lv(i)}</option>`).join('')}</select>`;
-  return `<form class="str-form" data-topic="${t.id}"><label class="ck"><input type="checkbox" name="active" ${t.active ? 'checked' : ''}>推送这个板块</label>
-    <div class="two"><label>最低难度${sel('level_min', t.level_min)}</label><label>最高难度${sel('level_max', t.level_max)}</label></div>
-    <fieldset><legend>只推这些方向（都不选表示不限）</legend>${t.options.map((o) => `<label class="ck"><input type="checkbox" name="directions" value="${o.id}" ${t.directions.includes(o.id) ? 'checked' : ''}><span>${esc(o.name)}<small>${esc(o.hint)}，可选 ${Number(o.left)} 篇</small></span></label>`).join('')}</fieldset>
-    <label class="ck"><input type="checkbox" name="allow_code" ${t.allow_code ? 'checked' : ''}>可以推需要懂代码的文章</label>
-    <p class="str-meta">保存后，系统自动选的文章会按新方向调整；你指定的文章不受影响。</p><button type="submit">保存方向</button></form>`;
+  const t = { ...t0, ...st.draft };
+  const sel = (k, v, text) => `<select name="${k}" aria-label="${text}">${ALL.map((i) => `<option value="${i}" ${i === v ? 'selected' : ''}>${lv(i)}</option>`).join('')}</select>`;
+  const sw = (k, on, text, hint) => `<label class="str-switch"><input type="checkbox" name="${k}" ${on ? 'checked' : ''}><i aria-hidden="true"></i><span>${text}<small>${hint}</small></span></label>`;
+  const moved = String(t0.version) !== st.ver;
+  return `<form class="str-form">${moved ? `<p class="str-warn" role="alert">你填写期间，这个板块的方向已被改为“${esc(wayText(t0))}”。为免覆盖，请载入最新设置后再改 <button type="button" class="dly-link" data-reload>载入最新设置</button></p>` : ''}<div class="two">${sw('active', t.active, '推送这个板块', '关掉后系统不再自动选')}${sw('allow_code', t.allow_code, '可以推需要懂代码的', '关掉后只推不用写代码的')}</div>
+    <div class="range"><span>难度从</span>${sel('level_min', t.level_min, '最低难度')}<span>到</span>${sel('level_max', t.level_max, '最高难度')}</div>
+    <fieldset><legend>只推这些方向<small>都不选表示不限</small></legend>${t.options.map((o) => `<label class="str-chip" title="${esc(o.hint)}"><input type="checkbox" name="directions" value="${o.id}" ${t.directions.includes(o.id) ? 'checked' : ''}><span>${esc(o.name)}<small>${Number(o.left)}</small></span></label>`).join('')}</fieldset>
+    <footer><p>系统自动选的会按新方向调整，你指定的不受影响</p><button type="button" class="secondary" data-edit>取消</button><button type="submit" ${moved ? 'disabled' : ''}>保存方向</button></footer></form>`;
 }
 
-// ── 全部候选 ───────────────────────────────────
-function openFind(t) { st.find = { topic: t, level: '', direction: '', q: '', fits: false, items: null, total: 0 }; draw(); find(); document.getElementById('strFind').scrollIntoView({ block: 'start' }); }
+// ── 候选列表 ───────────────────────────────────
 async function find(keep, more) {
-  const f = st.find, seq = ++st.fseq;
-  const q = new URLSearchParams({ topic: f.topic, ...(f.level ? { level: f.level } : {}), ...(f.direction ? { direction: f.direction } : {}), ...(f.q ? { q: f.q } : {}), ...(f.fits ? { fits: 'true' } : {}), ...(more ? { offset: f.items.length } : {}) });
+  const f = st.f, seq = ++st.fseq;
+  if (!st.topic || (topic(st.topic) && !topic(st.topic).total)) return;
+  const q = new URLSearchParams({ topic: st.topic, ...(f.level ? { level: f.level } : {}), ...(f.direction ? { direction: f.direction } : {}), ...(f.q ? { q: f.q } : {}), ...(f.fits ? { fits: 'true' } : {}), ...(more ? { offset: f.items.length } : {}) });
   if (!keep && !more) { f.items = null; listFind(); }
-  try { const d = await json(`/learning-steer/candidates?${q}`); if (seq !== st.fseq || st.find !== f) return; f.items = more ? f.items.concat(d.items) : d.items; f.total = d.total; f.error = ''; }
-  catch (e) { if (seq !== st.fseq || st.find !== f) return; f.error = e.message; }
-  listFind();
-}
-function drawFind() {
-  const f = st.find, t = topic(f.topic), opt = (v, text, cur) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(text)}</option>`;
-  document.getElementById('strFind').innerHTML = `<header><h3>${esc(t.name)}：全部可选文章</h3><button type="button" class="secondary" data-close-find>关闭</button></header>
-    <div class="str-filter"><input type="search" id="strQ" placeholder="搜索标题或简介" aria-label="搜索标题或简介" maxlength="100" value="${esc(f.q)}"><select data-f="level" aria-label="难度">${opt('', '全部难度', f.level)}${[1, 2, 3, 4, 5].map((i) => opt(i, lv(i), f.level)).join('')}</select>
-    <select data-f="direction" aria-label="方向">${opt('', '全部方向', f.direction)}${t.options.map((o) => opt(o.id, o.name, f.direction)).join('')}</select><label class="ck"><input type="checkbox" data-f="fits" ${f.fits ? 'checked' : ''}>只看符合当前方向的</label></div><div id="strList" aria-live="polite"></div>`;
+  try { const d = await json(`/learning-steer/candidates?${q}`); if (seq !== st.fseq || st.f !== f) return; f.items = more ? f.items.concat(d.items) : d.items; f.total = d.total; f.error = ''; }
+  catch (e) { if (seq !== st.fseq || st.f !== f) return; f.error = e.message; }
   listFind();
 }
 function listFind() {
-  const f = st.find, el = document.getElementById('strList');
-  if (!el || !f) return;
+  const f = st.f, el = document.getElementById('strList');
+  if (!el) return;
   if (f.error) { el.innerHTML = `<div class="dly-none">${esc(f.error)}</div>`; return; }
-  if (!f.items) { el.innerHTML = '<div class="dly-none">正在加载…</div>'; return; }
-  el.innerHTML = f.items.length ? `<p class="str-meta">共 ${f.total} 篇，按推荐程度排列</p><ul class="str-rec wide">${f.items.map((x) => `<li><div>${name(x)}<span class="str-meta">${facts(x)} · 约 ${Number(x.minutes)} 分钟${/^https:\/\//i.test(x.url) ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">看原文</a>` : ''}</span>
-    ${x.summary ? `<p>${esc(x.summary)}</p>` : ''}${x.prerequisites.length ? `<p class="str-meta">最好先知道：${x.prerequisites.map(esc).join('、')}</p>` : ''}<span class="str-why">${x.removed ? tag('你移出过', 'bad') : ''}${x.fits ? '' : tag('不符合当前方向', 'hot')}${x.reasons.map((r) => tag(r)).join('')}</span></div>
-    <div class="str-side">${pinBtn(x)}<label>难度<select data-level="${x.article_id}" title="${esc(x.level_reason || 'AI 还没有分级，这是评估时的难度')}">${[1, 2, 3, 4, 5].map((i) => opt2(i, x.level)).join('')}</select></label></div></li>`).join('')}</ul>${f.items.length < f.total ? '<button type="button" class="secondary" data-more>加载更多</button>' : ''}` : '<div class="dly-none">没有符合条件的文章</div>';
+  if (!f.items) { el.innerHTML = '<div class="str-skel" aria-label="正在加载">' + '<i></i>'.repeat(3) + '</div>'; return; }
+  const top = new Set((topic(st.topic)?.recommended || []).map((x) => x.article_id));
+  el.innerHTML = f.items.length ? `<p class="str-count">共 ${f.total} 篇，按推荐程度排列</p><ul class="str-list">${f.items.map((x) => itemHtml(x, top.has(x.article_id))).join('')}</ul>${f.items.length < f.total ? '<button type="button" class="secondary str-more" data-more>加载更多</button>' : ''}` : '<div class="dly-none">没有符合条件的文章</div>';
 }
-const opt2 = (i, cur) => `<option value="${i}" ${i === cur ? 'selected' : ''}>${lv(i)}</option>`;
+const itemHtml = (x, best) => `<li class="${best ? 'best' : ''}"><div class="who">${title(x)}<div class="str-facts">${meter(x.level)}${facts(x)}</div>${x.summary ? `<p>${esc(x.summary)}</p>` : ''}
+  <div class="str-why">${best ? tag('推荐', 'hot') : ''}${x.removed ? tag('你移出过', 'bad') : ''}${x.fits ? '' : tag('不符合当前方向')}<span>${x.reasons.map(esc).join('，')}</span></div></div>
+  <div class="act"><button type="button" class="secondary" data-read="${x.article_id}" aria-label="${x.stage && x.stage !== 'new' ? '看全文' : '看原文'}：${esc(label(x))}">${ic('book')}${x.stage && x.stage !== 'new' ? '看全文' : '看原文'}</button><button type="button" class="${best ? '' : 'secondary'}" data-pin="${x.article_id}" aria-label="推这篇：${esc(label(x))}">推这篇</button></div></li>`;
+
+// ── 阅读面板 ───────────────────────────────────
+const reader = () => document.getElementById('strReader');
+function openReader(id, ids, from) {
+  let el = reader();
+  st.r = { id, ids, x: null, error: '', from: st.r?.from || from, first: st.r?.first || id };
+  if (!el) {
+    el = Object.assign(document.createElement('div'), { id: 'strReader' });
+    el.addEventListener('click', onReader); el.addEventListener('change', onChange); el.addEventListener('keydown', onKey);
+    document.body.append(el); document.documentElement.classList.add('str-lock');
+  }
+  drawReader(); el.querySelector('.box').focus();
+  read(id);
+}
+function closeReader() {
+  const r = st.r; st.r = null; st.rseq++;
+  reader()?.remove(); document.documentElement.classList.remove('str-lock');
+  // 回到打开它的那个按钮；列表重画过就回到同一篇的标题，已不在列表里则回到板块
+  (r?.from?.isConnected ? r.from : root().querySelector(`.str-title[data-read="${r?.first}"]`) || root().querySelector('[data-topic][aria-current=true]'))?.focus();
+}
+async function read(id, keep) {
+  const seq = ++st.rseq, r = st.r;
+  try { const x = await json(`/learning-steer/articles/${id}`); if (seq !== st.rseq || st.r !== r) return; r.x = x; r.error = ''; }
+  catch (e) { if (seq !== st.rseq || st.r !== r) return; if (keep && r.x) return; r.error = e.message; }
+  drawReader(keep);
+}
+const modes = (x) => (x.original || !x.sections.length ? [] : [['zh', '译文'], ['pair', '对照'], ['en', '原文']]);
+function bodyHtml(x) {
+  if (!x.sections.length) return `<div class="md" ${x.original ? '' : 'lang="en"'}>${render(String(x.body || ''))}</div>${x.truncated ? '<p class="str-note">文章很长，这里只显示前面一部分，其余请打开网页看</p>' : ''}`;
+  const mode = x.original ? 'zh' : st.mode || 'zh';
+  return x.sections.map((s) => { const same = s.en.trim() === s.zh.trim(); return mode === 'pair' && !same ? `<div class="pair"><div class="md" lang="en">${render(s.en)}</div><div class="md">${render(s.zh)}</div></div>` : `<div class="md" ${mode === 'en' ? 'lang="en"' : ''}>${render(mode === 'en' ? s.en : s.zh)}</div>`; }).join('');
+}
+function drawReader(keep) {
+  const el = reader(), r = st.r, x = r.x, i = r.ids.indexOf(r.id), y = keep ? el.querySelector('.text')?.scrollTop : 0, foc = el.contains(document.activeElement) ? document.activeElement.dataset : null;
+  const step = (n, text) => `<button type="button" class="str-icon" data-step="${n}" ${r.ids[i + n] ? '' : 'disabled'} title="${text}" aria-label="${text}">${ic('chevron-down', n < 0 ? 'up' : '')}</button>`;
+  const top = `<div class="bar"><span>${r.ids.length > 1 ? `${i + 1} / ${r.ids.length}` : ''}</span>${step(-1, '上一篇')}${step(1, '下一篇')}<button type="button" class="str-icon" data-close title="关闭（Esc）" aria-label="关闭">${X}</button></div>`;
+  const refocus = () => { if (foc) { const k = ['mode', 'pin', 'drop', 'step', 'level'].find((n) => n in foc); (k && el.querySelector(`[data-${k}="${foc[k]}"]:not(:disabled)`) || el.querySelector('.box')).focus(); } }; // 重画后焦点留在面板里，Esc 才一直有效
+  const wrap = (html, foot = '') => { el.innerHTML = `<div class="back" data-close></div><div class="box ${st.mode === 'pair' && x && modes(x).length ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${x ? esc(label(x)) : '阅读文章'}" tabindex="-1">${top}<div class="text" tabindex="0">${html}</div>${foot}</div>`; };
+  if (!x) { wrap(r.error ? `<div class="dly-none">${esc(r.error)}</div>` : '<div class="str-skel" aria-label="正在加载"><i></i><i></i><i></i></div>'); refocus(); return; }
+  const m = modes(x), pos = st.d?.queue.findIndex((q) => q.article_id === x.article_id) ?? -1, planned = x.issue?.status === 'planned';
+  const state = x.issue?.status === 'published' ? '已经推送过' : planned ? `${pos < 0 ? '已排入' : `已排在第 ${pos + 1} 篇`}${x.issue.picked_by ? `，${esc(x.issue.picked_by)} 指定` : '，系统自动选'}` : !x.sections.length ? '还没有翻译。排入后先翻译，你复核通过才会推送' : x.gate === 'ready' ? '已通过复核，排入后可直接推送' : '已译好，复核通过才会推送';
+  wrap(`<div class="top"><div class="str-facts">${meter(x.level)}<span>${esc(topic(x.topic_id)?.name)}</span>${facts(x)}</div><h3>${esc(label(x))}</h3>${x.title_zh && x.title_zh !== x.title ? `<p class="str-en" lang="en">${esc(x.title)}</p>` : ''}
+      <dl class="brief">${x.summary ? `<div><dt>讲什么</dt><dd>${esc(x.summary)}</dd></div>` : ''}<div><dt>难度</dt><dd>${x.level_reason ? esc(x.level_reason) : 'AI 还没有分级，这是评估时的难度'}${x.needs_code ? '。需要懂代码' : ''}</dd></div>${x.prerequisites.length ? `<div><dt>先要知道</dt><dd>${x.prerequisites.map(esc).join('、')}</dd></div>` : ''}</dl>
+      <div class="line">${m.length ? `<div class="workbench-subnav" role="group" aria-label="显示方式">${m.map(([k, t]) => `<button type="button" data-mode="${k}" class="${(st.mode || 'zh') === k ? 'active' : ''}" aria-pressed="${(st.mode || 'zh') === k}">${t}</button>`).join('')}</div>` : ''}<span>${x.author ? `作者 ${esc(x.author)}` : ''}</span>${link(x.url, `打开网页${ic('external')}`)}</div></div>
+    <article class="body">${bodyHtml(x)}</article>`,
+  `<footer><label>难度<select data-level="${x.article_id}" aria-label="更正难度">${ALL.map((n) => `<option value="${n}" ${n === x.level ? 'selected' : ''}>${lv(n)}</option>`).join('')}</select></label><p>${state}</p>
+    ${['review', 'blocked'].includes(x.gate) ? `<button type="button" class="secondary" data-review="${x.document_id}">去复核</button>` : ''}${planned ? `<button type="button" class="secondary" data-drop="${x.issue.id}">移出</button>` : ''}${!x.issue || (planned && !x.issue.picked_by) ? `<button type="button" data-pin="${x.article_id}">${planned ? '改为指定' : '推这篇'}</button>` : ''}</footer>`);
+  if (y) el.querySelector('.text').scrollTop = y;
+  refocus();
+}
+function goReview(id) { if (st.r) closeReader(); window.OmniQAContentReviewTab?.focus?.(id); window.OmniQALearningHub?.show('review'); }
+function onReader(e) {
+  const b = e.target.closest('[data-close],[data-step],[data-mode],[data-pin],[data-drop],[data-review]');
+  if (!b || st.busy) return;
+  const d = b.dataset;
+  if ('close' in d) closeReader();
+  else if (d.step) { const r = st.r, id = r.ids[r.ids.indexOf(r.id) + Number(d.step)]; if (id) openReader(id, r.ids); }
+  else if (d.mode) { st.mode = d.mode; drawReader(true); }
+  else if (d.review) goReview(Number(d.review));
+  else common(d);
+}
+function onKey(e) {
+  if (e.key === 'Escape') { e.preventDefault(); if (!st.busy) closeReader(); return; }
+  if (e.key !== 'Tab') return;
+  const all = [...reader().querySelectorAll('button:not(:disabled), select, a[href], .text')], a = all[0], z = all.at(-1);
+  if (e.shiftKey && (document.activeElement === a || document.activeElement === reader().querySelector('.box'))) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
+}
 
 // ── 操作 ─────────────────────────────────────
-function onClick(e) {
-  const b = e.target.closest('button');
-  if (!b || b.type === 'submit') return;
-  const d = b.dataset, q = st.d?.queue || [];
-  if (st.busy) return;
+function common(d) {
   if (d.pin) act(() => send('POST', '/learning-steer/queue', { article_id: Number(d.pin) }), () => '已排入。还没翻译的会先翻译，你复核通过后推送');
   else if (d.drop) act(() => send('DELETE', `/learning-steer/queue/${d.drop}`), () => '已移出，系统不会再自动选它，需要时可以重新指定');
+  else return false;
+  return true;
+}
+function onClick(e) {
+  const b = e.target.closest('button');
+  if (!b || b.type === 'submit' || st.busy) return;
+  const d = b.dataset, q = st.d?.queue || [];
+  if (d.read) { const id = Number(d.read), list = (b.closest('.str-queue') ? q : st.f.items || []).map((x) => x.article_id); openReader(id, list.includes(id) ? list : [id], b); }
+  else if ('review' in d) goReview();
   else if (d.up || d.down) {
     const i = Number(d.up ?? d.down), j = d.up ? i - 1 : i + 1, ids = q.map((x) => x.id);
     [ids[i], ids[j]] = [ids[j], ids[i]];
     act(() => send('PUT', '/learning-steer/queue', { ids, base: q.map((x) => x.id) }), () => '顺序已更新');
-  } else if (d.edit) { st.edit = st.edit === Number(d.edit) ? 0 : Number(d.edit); st.draft = null; draw(); }
-  else if (d.find) openFind(Number(d.find));
-  else if ('closeFind' in d) { st.find = null; draw(); }
+  } else if (d.topic) { if (Number(d.topic) !== st.topic) { st.topic = Number(d.topic); st.edit = false; st.draft = null; st.f = blank(); draw(); find(); } }
+  else if ('edit' in d) { st.edit = !st.edit; st.draft = null; st.ver = String(topic(st.topic).version); draw(); }
+  else if ('reload' in d) { st.draft = null; st.ver = String(topic(st.topic).version); draw(); document.getElementById('strEdit').focus(); }
+  else if (d.levelFilter) { st.f.level = st.f.level === d.levelFilter ? '' : d.levelFilter; root().querySelectorAll('[data-level-filter]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.levelFilter === st.f.level)); find(); }
   else if ('more' in d) { b.disabled = true; find(true, true); }
+  else common(d);
 }
-async function onSubmit(e) {
+const values = (form) => { const f = new FormData(form); return { active: f.has('active'), allow_code: f.has('allow_code'), level_min: Number(f.get('level_min')), level_max: Number(f.get('level_max')), directions: f.getAll('directions').map(Number) }; };
+function onSubmit(e) {
   e.preventDefault();
-  const f = new FormData(e.target), id = Number(e.target.dataset.topic);
-  const body = { active: f.has('active'), allow_code: f.has('allow_code'), level_min: Number(f.get('level_min')), level_max: Number(f.get('level_max')), directions: f.getAll('directions').map(Number), version: topic(id).version };
+  const id = st.topic, body = { ...values(e.target), version: st.ver };
   if (body.level_min > body.level_max) { say('最低难度不能高于最高难度', 'error'); return; }
-  const { version, ...draft } = body; st.draft = draft;
-  if (await act(() => send('PUT', `/learning-steer/topics/${id}`, body), (r) => `方向已保存${r.dropped ? `，撤下 ${r.dropped} 篇不符合的` : ''}`)) { st.edit = 0; draw(); }
+  // 先收起表单再刷新，否则会把自己刚保存的当成别人改的
+  act(() => send('PUT', `/learning-steer/topics/${id}`, body), (r) => { st.edit = false; st.draft = null; return `方向已保存${r.dropped ? `，撤下 ${r.dropped} 篇不符合的` : ''}`; });
 }
 function onChange(e) {
   const d = e.target.dataset;
-  if (d.level) act(() => send('PUT', `/learning-steer/articles/${d.level}/level`, { level: Number(e.target.value) }), () => '难度已更正，AI 不会再改');
-  else if (d.f) { st.find[d.f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; find(); }
+  if (d.level) act(() => send('PUT', `/learning-steer/articles/${d.level}/level`, { level: Number(e.target.value) }), () => '难度已更正，AI 不会再改').then((ok) => { if (!ok && st.r) drawReader(true); });
+  else if (d.f) { st.f[d.f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; find(); }
 }
 function onInput(e) {
+  const form = e.target.closest('.str-form');
+  if (form) { st.draft = values(form); return; } // 页面重画或保存失败时，填到一半的内容还在
   if (e.target.id !== 'strQ') return;
-  st.find.q = e.target.value.trim(); clearTimeout(st.timer); st.timer = setTimeout(() => st.find && find(), 300);
+  st.f.q = e.target.value.trim(); clearTimeout(st.timer); st.timer = setTimeout(() => find(), 300);
 }
 window.OmniQALearningSteerTab = { activate };

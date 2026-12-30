@@ -69,6 +69,11 @@ def candidates(
     return LearningSteerService(db).candidates(topic=topic, level=level, direction=direction, q=q.strip(), fits=fits, offset=offset)
 
 
+@router.get("/articles/{article_id}")
+def article(article_id: int = Path(ge=1, le=MAX_ID), _: User = Depends(admin), db: Session = Depends(get_db)):
+    return LearningSteerService(db).article(article_id)
+
+
 @router.put("/topics/{topic_id}")
 def set_topic(payload: TopicPayload, topic_id: int = Path(ge=1, le=99), user: User = Depends(admin), db: Session = Depends(get_db)):
     return LearningSteerService(db).write("set", user, topic_id, topic=topic_id, **payload.model_dump())

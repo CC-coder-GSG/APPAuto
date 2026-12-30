@@ -55,7 +55,7 @@ def steer(db_session, monkeypatch):
 
 
 def test_admin_only(steer):
-    for method, url, body, _ in [("get", "/learning-steer", None, ""), ("get", "/learning-steer/candidates", None, ""), *WRITES]:
+    for method, url, body, _ in [("get", "/learning-steer", None, ""), ("get", "/learning-steer/candidates", None, ""), ("get", "/learning-steer/articles/5", None, ""), *WRITES]:
         assert steer.client.request(method, url, **({"json": body} if body else {})).status_code == 401
         assert steer.send(method, url, body, "member").status_code == 403
     assert steer.calls == []
@@ -70,6 +70,19 @@ def test_overview(steer, monkeypatch):
     monkeypatch.setattr(settings, "qa_learn_review_url", "")
     assert steer.send("get", "/learning-steer").json()["configured"] is False
     assert steer.send("post", "/learning-steer/queue", {"article_id": 5}).status_code == 503
+
+
+def test_article(steer):
+    steer.state["reply"] = {"status": "ok", "item": {"article_id": 5, "body": None, "sections": [{"source_md": "Hi", "translated_md": "你好", "x": 1}, {}], "issue": {"id": 2, "status": "planned", "picked_by": "omniqa:7:boss"}}}
+    d = steer.send("get", "/learning-steer/articles/5").json()
+    assert (d["sections"], d["issue"]["picked_by"]) == ([{"en": "Hi", "zh": "你好"}, {"en": "", "zh": ""}], "boss")
+    assert steer.calls == [{"op": "steer_article", "article_id": 5}]
+    steer.state["reply"] = {"status": "ok", "item": {"article_id": 5, "body": "# Hi", "sections": None, "issue": None}}
+    assert steer.send("get", "/learning-steer/articles/5").json()["sections"] == []
+    for status, code in (("not_found", 404), ("bad_request", 503)):
+        steer.state["reply"] = {"status": status}
+        assert steer.send("get", "/learning-steer/articles/5").status_code == code
+    assert steer.send("get", "/learning-steer/articles/0").status_code == 422
 
 
 def test_writes_carry_operator_and_are_logged(steer):

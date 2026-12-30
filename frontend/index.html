@@ -7,16 +7,16 @@
   <link rel="stylesheet" href="/static/css/main.css?v=20261127-rpt-1">
   <link rel="stylesheet" href="/static/css/weave.css?v=20261229-be-1">
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
-  <link rel="stylesheet" href="/static/css/content-review.css?v=20261229-2">
-  <link rel="stylesheet" href="/static/css/daily-articles.css?v=20261230-2">
-  <link rel="stylesheet" href="/static/css/learning-steer.css?v=20261230-1">
+  <link rel="stylesheet" href="/static/css/content-review.css?v=20261230-3">
+  <link rel="stylesheet" href="/static/css/daily-articles.css?v=20261230-3">
+  <link rel="stylesheet" href="/static/css/learning-steer.css?v=20261230-2">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261230-steer-1"></script>
-  <script src="/static/js/weave-motion.js?v=20261229-crv-1" defer></script>
-  <script src="/static/js/shell.js?v=20261229-crv-1" defer></script>
+  <script type="module" src="/static/js/app.js?v=20261230-hub-1"></script>
+  <script src="/static/js/weave-motion.js?v=20261230-hub-1" defer></script>
+  <script src="/static/js/shell.js?v=20261230-hub-1" defer></script>
   <script>
     /* 壳层布局标记 + 侧栏收起态需在首帧前生效，避免加载时宽度跳变（shell.js 负责后续切换） */
     document.documentElement.classList.add('omniqa-shell');
@@ -197,8 +197,6 @@
         <button id="tabTerminalBtn" class="hidden" onclick="showTab('terminal')"><svg class="nav-ic"><use href="#i-terminal"/></svg><span class="nav-label">终端控制台</span></button>
         <button id="tabSimulatorBtn" class="hidden" onclick="showTab('simulator')"><svg class="nav-ic"><use href="#i-radar"/></svg><span class="nav-label">模拟接收机</span></button>
         <button id="tabLearningBtn" class="hidden" onclick="showTab('learning')"><svg class="nav-ic"><use href="#i-book"/></svg><span class="nav-label">学习中心</span><span id="tabLearningBadge" class="nav-badge hidden"></span></button>
-        <button id="tabLearningSteerBtn" class="hidden" onclick="showTab('learning-steer')"><svg class="nav-ic"><use href="#i-compass"/></svg><span class="nav-label">学习安排</span></button>
-        <button id="tabContentReviewBtn" class="hidden" onclick="showTab('content-review')"><svg class="nav-ic"><use href="#i-edit"/></svg><span class="nav-label">内容复核</span><span id="tabContentReviewBadge" class="nav-badge hidden"></span></button>
       </div>
       <div class="nav-group" data-group="系统">
         <div class="nav-group-label">系统</div>
@@ -412,35 +410,24 @@
 
   </section>
 
-  <section id="tab-learning-steer" class="hidden card">
-    <div class="ph">
-      <span class="ph-icon" aria-hidden="true"><svg><use href="#i-compass"/></svg></span><svg class="ph-mark" aria-hidden="true"><use href="#i-compass"/></svg>
-      <div class="ph-text"><h2>学习安排</h2><p class="muted page-desc">决定每个板块接下来往哪个方向推送，也可以直接指定文章</p></div>
-      <div class="row ph-actions"><button class="secondary" onclick="window.OmniQALearningSteerTab?.activate()"><svg class="ui-ic" aria-hidden="true"><use href="#i-refresh"/></svg>刷新</button></div>
-    </div>
-    <div id="learningSteerRoot"></div>
-  </section>
-
-  <section id="tab-content-review" class="hidden card">
-    <div class="ph">
-      <span class="ph-icon" aria-hidden="true"><svg><use href="#i-edit"/></svg></span><svg class="ph-mark" aria-hidden="true"><use href="#i-edit"/></svg>
-      <div class="ph-text"><h2>内容复核</h2><p class="muted page-desc">核对 QA Learn 译文与原文，决定能否发布给团队；手机 App 上也可以复核</p></div>
-      <div class="row ph-actions"><button class="secondary" onclick="window.OmniQAContentReviewTab?.activate()"><svg class="ui-ic" aria-hidden="true"><use href="#i-refresh"/></svg>刷新</button></div>
-    </div>
-    <div id="contentReviewPlan"></div>
-    <div id="contentReviewRoot" class="crv"></div>
-  </section>
-
   <section id="tab-learning" class="hidden card learning-center">
     <div class="learning-head ph">
       <span class="ph-icon" aria-hidden="true"><svg><use href="#i-book"/></svg></span><svg class="ph-mark" aria-hidden="true"><use href="#i-book"/></svg>
       <div class="ph-text"><h2>学习中心</h2><p class="muted page-desc">课程、学习资料与团队答题活动；课程可以附带随课答题，也可以单独发布</p></div>
       <div class="row ph-actions">
-        <button class="secondary lrn-icon-btn" onclick="loadLearningCenter()" title="刷新" aria-label="刷新"><svg class="ui-ic" aria-hidden="true"><use href="#i-refresh"/></svg></button>
-        <button class="secondary" onclick="openQuizEditor()"><svg class="ui-ic" aria-hidden="true"><use href="#i-check"/></svg>创建答题活动</button>
-        <button onclick="showLearningContentForm()"><svg class="ui-ic" aria-hidden="true"><use href="#i-plus"/></svg>新建课程 / 资料</button>
+        <button class="secondary lrn-icon-btn" onclick="(window.OmniQALearningHub?.refresh||loadLearningCenter)()" title="刷新" aria-label="刷新"><svg class="ui-ic" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+        <button class="secondary" data-hub-only="home" onclick="openQuizEditor()"><svg class="ui-ic" aria-hidden="true"><use href="#i-check"/></svg>创建答题活动</button>
+        <button data-hub-only="home" onclick="showLearningContentForm()"><svg class="ui-ic" aria-hidden="true"><use href="#i-plus"/></svg>新建课程 / 资料</button>
       </div>
     </div>
+
+    <div id="learningTabs" class="workbench-subnav hidden" role="tablist" aria-label="学习中心分页">
+      <button type="button" role="tab" data-hub="home" class="active" aria-selected="true" aria-controls="learningHome"><svg class="ui-ic" aria-hidden="true"><use href="#i-book"/></svg>学习内容</button>
+      <button type="button" role="tab" data-hub="steer" aria-selected="false" aria-controls="learningSteerView" tabindex="-1"><svg class="ui-ic" aria-hidden="true"><use href="#i-compass"/></svg>学习安排</button>
+      <button type="button" role="tab" data-hub="review" aria-selected="false" aria-controls="learningReviewView" tabindex="-1"><svg class="ui-ic" aria-hidden="true"><use href="#i-edit"/></svg>内容复核<span id="tabContentReviewBadge" class="nav-badge hidden"></span></button>
+    </div>
+    <div id="learningSteerView" class="hidden" role="tabpanel" aria-label="学习安排"><div id="learningAlerts"></div><div id="learningSteerRoot"></div><div id="learningPlan"></div></div>
+    <div id="learningReviewView" class="hidden" role="tabpanel" aria-label="内容复核"><div id="contentReviewRoot" class="crv"></div></div>
 
     <div id="learningHome" class="lrn-home">
       <div id="learningTodo" class="lrn-todo" hidden></div>
@@ -2252,7 +2239,7 @@
 
 </div>
 
-<script src="/static/learning.js?v=20261230-dly-1"></script>
+<script src="/static/learning.js?v=20261230-hub-1"></script>
 <script>
 // 企业微信清单链接（#build-verify=<id>）：页面一加载就暂存到本标签页，之后无论从哪条路径跳登录页（未登录 / 登录过期的 401 / SSE 401），登录回来都能接着打开；build-verify-drawer.js 打开后清除
 if(/^#build-verify=\d+$/.test(location.hash)) sessionStorage.setItem('omniqa.pendingHash', location.hash);
@@ -2579,8 +2566,7 @@ function applyTabVisibility(){
     if(btn) btn.classList.toggle('hidden', !canAccessTab(name));
   });
   document.getElementById('tabSimulatorBtn')?.classList.toggle('hidden', !canAccessTab('simulator'));
-  document.getElementById('tabContentReviewBtn')?.classList.toggle('hidden', !canAccessTab('content-review'));
-  document.getElementById('tabLearningSteerBtn')?.classList.toggle('hidden', !canAccessTab('learning-steer'));
+  document.getElementById('learningTabs')?.classList.toggle('hidden', !canAccessTab('content-review'));
   if(canAccessTab('content-review')) Promise.resolve(window.OmniQABootReady).then(()=>window.OmniQAContentReviewTab?.refreshBadge());
   if(canAccessTab('learning')) Promise.resolve(window.OmniQABootReady).then(()=>window.OmniQADailyArticles?.start());
   applyWorkbenchSubtabVisibility();
@@ -2613,8 +2599,6 @@ function getTabNamespaceName(name){
     terminal:'OmniQATerminalTab',
     simulator:'OmniQASimulatorTab',
     learning:'OmniQALearningTab',
-    'content-review':'OmniQAContentReviewTab',
-    'learning-steer':'OmniQALearningSteerTab',
     'feature-tree':'OmniQAFeatureTreeTab',
     bugly:'OmniQABuglyTab',
     'competitor-analysis':'OmniQACompetitorTab',
@@ -2631,6 +2615,8 @@ function getFirstRuntimeReadyTab(){
 }
 async function showTab(name){
   if(name==='database-compare') name='tools'; // 兼容已有入口及权限配置
+  const learningView=canAccessTab(name) ? {'learning-steer':'steer','content-review':'review'}[name] : undefined; // 学习中心的分页
+  if(learningView) name='learning';
   mountWorkbenchSubpages();
   const requestedSubtab=(name==='retest' || name==='overall-test') ? name : (name==='mine' ? getResolvedWorkbenchSubtab(name) : null);
   if(name==='retest' || name==='overall-test') name='mine';
@@ -2650,7 +2636,7 @@ async function showTab(name){
     if(!fallback || fallback===name) return;
     name = fallback;
   }
-  ['assign','mine','task-board','feedback','field-test','build-records','testcase-center','report','activity','data','zentao-ai','jenkins','cad-test','tools','terminal','simulator','learning','content-review','learning-steer','bugly','competitor-analysis','feature-tree'].forEach(x=>{
+  ['assign','mine','task-board','feedback','field-test','build-records','testcase-center','report','activity','data','zentao-ai','jenkins','cad-test','tools','terminal','simulator','learning','bugly','competitor-analysis','feature-tree'].forEach(x=>{
     const el=document.getElementById('tab-'+x);
     if(el) el.classList.add('hidden');
   });
@@ -2679,12 +2665,11 @@ async function showTab(name){
     window.OmniQALearningTab && window.OmniQALearningTab.loadLearningTab && window.OmniQALearningTab.loadLearningTab().catch(err=>showMessage(err.message||'加载历史学习主题失败','error'));
     loadLearningCenter().catch(err=>showMessage(err.message||'加载学习中心失败','error'));
     window.OmniQADailyArticles?.loadHome();
+    window.OmniQALearningHub?.show(learningView);
   }
   if(name==='report'){loadReportOnDemand()}
   if(name === 'bugly') { window.OmniQABuglyTab?.activate().catch(err=>showMessage(err.message||'加载 Bugly 问题中心失败','error')); }
   if(name === 'competitor-analysis') { window.OmniQACompetitorTab?.activate(); }
-  if(name === 'content-review') { window.OmniQAContentReviewTab?.activate(); }
-  if(name === 'learning-steer') { window.OmniQALearningSteerTab?.activate(); }
 }
 function isAllUsersReport(){return currentUser && currentUser.role==='admin' && reportUserSelect && reportUserSelect.value==='0'}
 function adjustReportChartVisibility(){

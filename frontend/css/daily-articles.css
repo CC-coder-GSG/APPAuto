@@ -1,15 +1,16 @@
 /* 每日文章：学习中心首页、正文、网页提示、备稿情况。颜色取自 weave.css，其按钮样式带 !important，这里只能同样标注。 */
 #dailyArticles { margin-bottom: 22px; }
-.dly-home { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
-.dly-home > :only-child { grid-column: 1 / -1; }
-#tab-learning :is(.dly-today, .dly-row) { display: block; width: 100%; height: auto !important; text-align: left !important; white-space: normal !important; font-weight: 400 !important; line-height: 1.55 !important; color: var(--w-ink) !important; background: var(--w-raised) !important; box-shadow: none !important; }
-#tab-learning .dly-today { padding: 18px 20px !important; border: 1.5px solid var(--w-accent) !important; border-radius: 14px !important; }
-#tab-learning .dly-today.done { border: 1px solid var(--w-hairline) !important; }
-.dly-today strong { display: block; margin: 10px 0 6px; font-size: 19px; line-height: 1.45; overflow-wrap: anywhere; }
-.dly-today small, .dly-row > span:not(.dly-tag) { color: var(--w-ink-soft); font-size: 13px; }
+.dly-home { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); border: 1px solid var(--w-hairline); border-radius: 16px; background: var(--w-raised, #fff); overflow: hidden; }
+.dly-home > :only-child { grid-column: 1 / -1; } .dly-home > * + * { border-left: 1px solid var(--w-hairline); }
+#tab-learning :is(.dly-today, .dly-row) { display: block; width: 100%; height: auto !important; min-height: 0 !important; text-align: left !important; white-space: normal !important; font-weight: 400 !important; line-height: 1.55 !important; color: var(--w-ink) !important; background: transparent !important; box-shadow: none !important; border: 0 !important; border-radius: 0 !important; transform: none !important; }
+#tab-learning .dly-today { padding: 20px 24px !important; } #tab-learning .dly-today:not(.done) { background: linear-gradient(120deg, rgba(var(--w-accent-rgb), .085), transparent 62%) !important; } #tab-learning .dly-today:hover strong { color: var(--w-accent-ink); }
+.dly-today strong { display: block; margin: 10px 0 7px; font-size: 20px; font-weight: 680; line-height: 1.45; overflow-wrap: anywhere; } .dly-today em { display: inline-block; margin-top: 14px; padding: 7px 16px; border-radius: 8px; background: var(--w-accent); color: #fff; font-style: normal; font-size: 13px; font-weight: 550; } .dly-today.done em { background: rgba(28,25,23,.07); color: var(--w-ink); }
+.dly-today small { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; } .dly-today small, .dly-row > span:not(.dly-tag) { color: var(--w-ink-soft); font-size: 13px; }
+.dly-lv { display: inline-flex; align-items: center; gap: 6px; color: var(--w-ink); font-weight: 600; } .dly-lv .dots { display: inline-flex; gap: 2.5px; } .dly-lv i { width: 5px; height: 10px; border-radius: 2px; background: rgba(28,25,23,.13); } .dly-lv i.on { background: var(--w-accent); }
+.dly-wait { display: flex; align-items: center; gap: 12px; padding: 22px 24px; color: var(--w-ink-soft); } .dly-wait b { font-size: 15px; font-weight: 550; } .dly-wait .ui-ic { width: 22px; height: 22px; color: rgba(var(--w-accent-rgb), .7); }
 .dly-tag { display: inline-block; margin-right: 6px; padding: 1px 8px; border-radius: 6px; background: rgba(28,25,23,.06); color: var(--w-ink-soft); font-size: 12.5px; white-space: nowrap; }
 .dly-tag.hot { background: var(--w-accent-soft); color: var(--w-accent-ink); } .dly-tag.ok { background: #e8f1eb; color: #2c6e49; } .dly-tag.bad { background: #fbeae8; color: #b3261e; }
-.dly-old, .dly-list { border: 1px solid var(--w-hairline); border-radius: 14px; overflow: hidden; background: var(--w-raised); }
+.dly-list { border: 1px solid var(--w-hairline); border-radius: 14px; overflow: hidden; background: var(--w-raised); }
 #tab-learning .dly-row { position: relative; padding: 12px 74px 12px 16px !important; border: 0 !important; border-radius: 0 !important; }
 #tab-learning .dly-row + .dly-row { border-top: 1px solid var(--w-hairline) !important; }
 #tab-learning .dly-row:hover { background: var(--w-accent-soft) !important; }
@@ -29,7 +30,7 @@
 .dly-body.pair .dly-sec { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; } .dly-body.pair .same > * { grid-column: 1 / -1; }
 .dly-body .en { color: var(--w-ink-soft); }
 .dly-art .md { font-size: 16px; line-height: 1.85; overflow-wrap: anywhere; } .dly-art .md > * { margin: 0; } .dly-art .md > * + * { margin-top: .75em; } .dly-art .md :is(ul, ol) { padding-left: 1.4em; }
-.dly-art .md h1 { font-size: 21px; } .dly-art .md h2 { font-size: 19px; } .dly-art .md :is(h3, h4, h5, h6) { font-size: 17px; }
+.dly-art .md h1 { font-size: 21px !important; } .dly-art .md h2 { font-size: 19px !important; } .dly-art .md :is(h3, h4, h5, h6) { font-size: 17px !important; }
 .dly-art .md code { font: .9em ui-monospace, Consolas, monospace; background: rgba(28,25,23,.07); padding: .1em .35em; border-radius: 4px; }
 .dly-art .md pre { overflow-x: auto; padding: 14px 16px; border-radius: 10px; background: #292524; color: #f5f2ee; } .dly-art .md pre code { background: none; padding: 0; font-size: 13px; }
 .dly-art .md img { max-width: 100%; } .dly-art .md-table { overflow-x: auto; } .dly-art .md :is(td, th) { padding: 6px 10px; border-bottom: 1px solid var(--w-hairline); text-align: left; }
@@ -41,11 +42,11 @@
 .dly-notice { position: fixed; right: 22px; bottom: 22px; z-index: 900; width: min(340px, calc(100vw - 32px)); padding: 16px 18px; border: 1px solid var(--w-hairline-strong); border-radius: 14px; background: var(--w-raised, #fff); box-shadow: 0 12px 36px rgba(28,25,23,.16); }
 .dly-notice small { color: var(--w-ink-soft); } .dly-notice strong { display: block; margin: 4px 0 14px; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; } .dly-notice div { display: flex; justify-content: flex-end; gap: 8px; }
 .dly-notice.ops { top: 22px; bottom: auto; border-color: #b3261e; } .dly-notice.ops small { color: #b3261e; }
-.dly-alerts { margin-bottom: 16px; padding: 14px 16px 4px; border: 1px solid #b3261e; border-radius: 12px; background: var(--w-raised); font-size: 14px; } .dly-alerts h4 { margin: 0 0 6px; font-size: 15px; }
+.dly-alerts { margin-bottom: 14px; padding: 0 18px; border: 1px solid var(--w-hairline); border-radius: 12px; background: var(--w-raised); font-size: 13.5px; } .dly-alerts summary { padding: 11px 0; cursor: pointer; color: var(--w-ink-soft); } .dly-alerts.bad { border-color: #b3261e; } .dly-alerts.bad summary { color: #b3261e; font-weight: 640; }
 .dly-alerts ul { margin: 0; padding: 0; list-style: none; } .dly-alerts li { display: flex; align-items: baseline; gap: 8px; padding: 10px 0; border-top: 1px solid var(--w-hairline); } .dly-alerts li > .dly-tag { flex: none; }
 .dly-alerts li > div { min-width: 0; overflow-wrap: anywhere; line-height: 1.6; } .dly-alerts :is(div > span, small) { display: block; color: var(--w-ink-soft); }
-.dly-plan { margin-bottom: 16px; padding: 0 16px; border: 1px solid var(--w-hairline); border-radius: 12px; background: var(--w-raised); font-size: 14px; } .dly-plan.warn { border-color: var(--w-accent); background: var(--w-accent-soft); }
+.dly-plan { margin: 22px 0 0; padding: 0 18px; border: 1px solid var(--w-hairline); border-radius: 12px; background: var(--w-raised); font-size: 14px; } .dly-plan.warn { border-color: var(--w-accent); background: var(--w-accent-soft); }
 .dly-plan summary { padding: 12px 0; cursor: pointer; } .dly-plan summary b { margin-right: 12px; }
 .dly-plan ol { margin: 0 0 12px; padding: 0; list-style: none; } .dly-plan li { display: flex; align-items: baseline; gap: 6px; padding: 7px 0; border-top: 1px solid var(--w-hairline); } .dly-plan li > span:not(.dly-tag) { flex: 1; min-width: 0; overflow-wrap: anywhere; } .dly-plan small { color: var(--w-ink-soft); }
 .dly-plan table { width: 100%; } .dly-plan :is(th, td) { padding: 6px 8px; text-align: left; font-variant-numeric: tabular-nums; }
-@media (max-width: 900px) { .dly-home, .dly-body.pair .dly-sec { grid-template-columns: minmax(0, 1fr); } .dly-body.pair .dly-sec { gap: 8px; } .dly-body { padding: 18px 16px; } }
+@media (max-width: 900px) { .dly-home, .dly-body.pair .dly-sec { grid-template-columns: minmax(0, 1fr); } .dly-home > * + * { border-left: 0; border-top: 1px solid var(--w-hairline); } .dly-body.pair .dly-sec { gap: 8px; } .dly-body { padding: 18px 16px; } }

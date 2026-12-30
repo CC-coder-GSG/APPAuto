@@ -20,6 +20,7 @@ function dayName(day, today) {
   return gap === 0 ? '今天' : gap === 1 ? '昨天' : `${String(today).startsWith(`${y}-`) ? '' : `${y}年`}${m}月${d}日`;
 }
 const meta = (x) => [x.source, `约 ${Number(x.minutes) || 1} 分钟`, DIFF[x.difficulty]].filter(Boolean).join(' · ');
+const lvl = (n) => (DIFF[n] ? `<span class="dly-lv"><span class="dots" aria-hidden="true">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</span>${DIFF[n]}</span>` : '');
 const row = (x, today) => `<button type="button" class="dly-row" data-dly="${x.id}"><strong>${esc(x.title)}</strong><span>${esc([dayName(x.day, today), x.topic, meta(x)].join(' · '))}</span>${x.read ? tag('已读', 'ok') : ''}</button>`;
 
 // ── 学习中心首页 ──────────────────────────────────
@@ -31,7 +32,7 @@ function drawHome() {
   const now = d.items.filter((x) => x.day === d.today), old = d.items.filter((x) => x.day !== d.today).slice(0, 3);
   const none = d.state === 'waiting' ? `今日文章 ${esc(d.publish_at)} 发布` : d.state === 'rest_day' ? '今天休息，可以看看往期文章' : '今天没有新文章';
   el.innerHTML = `<div class="lrn-section-head"><h3>每日文章</h3>${d.items.length ? '<button type="button" class="dly-link" data-dly-list>全部往期</button>' : ''}</div>
-    <div class="dly-home">${now.length ? now.map((x) => `<button type="button" class="dly-today ${x.read ? 'done' : ''}" data-dly="${x.id}"><span>${tag(x.topic, 'hot')}${x.read ? tag('已读', 'ok') : ''}</span><strong>${esc(x.title)}</strong><small>${esc(meta(x))}</small></button>`).join('') : `<div class="dly-none">${none}</div>`}
+    <div class="dly-home">${now.length ? now.map((x) => `<button type="button" class="dly-today ${x.read ? 'done' : ''}" data-dly="${x.id}"><span>${tag(x.topic, 'hot')}${x.read ? tag('已读', 'ok') : ''}</span><strong>${esc(x.title)}</strong><small>${lvl(x.difficulty)}${esc([x.source, `约 ${Number(x.minutes) || 1} 分钟`].join(' · '))}</small><em>${x.read ? '再读一遍' : '开始阅读'}</em></button>`).join('') : `<div class="dly-wait"><svg class="ui-ic" aria-hidden="true"><use href="#i-clock"/></svg><b>${none}</b></div>`}
     ${old.length ? `<div class="dly-old">${old.map((x) => row(x, d.today)).join('')}</div>` : ''}</div>`;
 }
 async function loadHome() {
@@ -133,25 +134,32 @@ async function checkHealth() {
   const bad = d.alerts.filter((x) => x.level === 'error'), old = known(), fresh = bad.filter((x) => !old.includes(x.code));
   setKnown(bad.map((x) => x.code));
   if (!bad.length) $('opsNotice')?.remove();
-  if (!fresh.length || ($('tab-content-review') && !$('tab-content-review').classList.contains('hidden'))) return;
+  if (!fresh.length || window.OmniQALearningHub?.isOpen('steer')) return;
   $('opsNotice')?.remove();
   const el = Object.assign(document.createElement('div'), { id: 'opsNotice', className: 'dly-notice ops' });
   el.setAttribute('role', 'alert');
   el.innerHTML = `<small>QA Learn 运行异常</small><strong>${esc(fresh[0].title)}${fresh.length > 1 ? `，另有 ${fresh.length - 1} 项` : ''}</strong><div><button type="button" class="secondary" data-ops-close>知道了</button><button type="button" data-ops-go>查看</button></div>`;
-  el.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; el.remove(); if ('opsGo' in b.dataset) window.showTab?.('content-review'); });
+  el.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; el.remove(); if ('opsGo' in b.dataset) window.showTab?.('learning-steer'); });
   document.body.append(el);
 }
-const alertsHtml = (d) => (d?.alerts?.length ? `<section class="dly-alerts" aria-label="运行异常"><h4>运行异常</h4><ul>${d.alerts.map((x) => `<li>${tag(...(x.level === 'error' ? ['需要处理', 'bad'] : ['留意', 'hot']))}<div><b>${esc(x.title)}</b><span>${esc(x.detail)}</span>${x.since ? `<small>从 ${esc(time(x.since))} 开始</small>` : ''}</div></li>`).join('')}</ul></section>` : '');
+const alertsHtml = (d) => {
+  const n = d?.alerts?.length; if (!n) return '';
+  // 有需要马上处理的才用醒目样式并展开；只是留意的收成一行
+  const bad = d.alerts.some((x) => x.level === 'error');
+  return `<details class="dly-alerts ${bad ? 'bad' : ''}" ${bad ? 'open' : ''}><summary>${bad ? '运行异常，需要处理' : `有 ${n} 项运行情况可以留意`}</summary><ul>${d.alerts.map((x) => `<li>${tag(...(x.level === 'error' ? ['需要处理', 'bad'] : ['留意', 'hot']))}<div><b>${esc(x.title)}</b><span>${esc(x.detail)}</span>${x.since ? `<small>从 ${esc(time(x.since))} 开始</small>` : ''}</div></li>`).join('')}</ul></details>`;
+};
 
 /** 失败时不打扰用户，下次再查。 */
 export async function check(force) {
   if (!canRead() || (!force && Date.now() - st.checked < CHECK_MS)) return;
   st.checked = Date.now();
   checkHealth();
+  const n = st.asked = (st.asked || 0) + 1;
   let d;
   try { d = await json('/daily-articles/today'); } catch { return; }
-  const badge = $('tabLearningBadge');
-  if (badge) { badge.textContent = d.unread || ''; badge.classList.toggle('hidden', !d.unread); }
+  if (n < (st.shown || 0)) return; // 先问的后到，不覆盖更新的数字
+  st.shown = n;
+  window.OmniQALearningHub?.count('unread', d.unread);
   if (d.unread) notify(d); else hideNotice();
 }
 export function start() {
@@ -163,16 +171,16 @@ export function start() {
 
 // ── 管理员：备稿与来源情况 ─────────────────────────────
 const time = (v) => { const d = new Date(v); return Number.isNaN(d.getTime()) || !v ? '还没有同步过' : d.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }); };
-export async function plan(el) {
+export async function plan(el, top) {
   // 两块互不影响：备稿情况取不到时，异常照样显示
   const [d, h] = await Promise.all(['plan', 'health'].map((x) => json(`/daily-articles/${x}`).catch(() => null)));
-  el.innerHTML = alertsHtml(h) + (d?.configured ? planHtml(d) : '');
+  top.innerHTML = alertsHtml(h); el.innerHTML = d?.configured ? planHtml(d) : '';
 }
 function planHtml(d) {
   const n = (k) => d.items.filter((x) => x.stage === k).length, ready = n('ready'), warn = d.enabled && ready < d.per_day;
   const parts = Object.entries(STAGE).filter(([k]) => n(k)).map(([k, [t]]) => `${n(k)} 篇${t}`);
   const ev = d.evaluation || {}, broken = d.sources.filter((s) => s.error || s.gap_at);
-  return `<details class="dly-plan ${warn ? 'warn' : ''}"><summary><b>每日文章</b><span>${d.enabled ? (parts.join('，') || '没有备稿') : '还没有开启每日发布'}${warn ? '。可发布的不够下一次发布，请先复核' : ''}${ev.paused ? '。AI 评估已暂停，需要处理' : ''}${broken.length ? `。${broken.length} 个来源同步异常` : ''}</span></summary>
+  return `<details class="dly-plan ${warn ? 'warn' : ''}"><summary><b>来源与备稿</b><span>${d.enabled ? (parts.join('，') || '没有备稿') : '还没有开启每日发布'}${warn ? '。可发布的不够下一次发布，请先复核' : ''}${ev.paused ? '。AI 评估已暂停，需要处理' : ''}${broken.length ? `。${broken.length} 个来源同步异常` : ''}</span></summary>
     ${d.items.length ? `<ol>${d.items.map((x) => `<li>${tag(...(STAGE[x.stage] || [x.stage]))}<span>${esc(x.title)}</span><small>${esc(x.topic)} · ${esc(x.source)}</small></li>`).join('')}</ol>` : ''}
     <table><thead><tr><th>来源</th><th>全部文章</th><th>还没拉取</th><th>最近同步</th></tr></thead><tbody>${d.sources.map((s) => `<tr><td>${esc(s.name)}</td><td>${s.total ?? '—'}</td><td>${s.remaining ?? '—'}</td><td>${s.error ? `失败：${esc(s.error)}` : esc(time(s.synced_at))}${s.gap_at ? '，中间可能有遗漏' : ''}</td></tr>`).join('')}</tbody></table>
     <p class="muted">今天 AI 评估 ${ev.used ?? 0} / ${ev.daily_calls ?? 0} 次${ev.enabled ? '' : '（未开启）'}</p></details>`;

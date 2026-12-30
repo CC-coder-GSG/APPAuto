@@ -7,7 +7,9 @@ const { render, esc } = window.MdLite;
 const GATE = { review: ['待复核', 'hot'], ready: ['已通过', 'ok'], rejected: ['已退回', 'bad'], blocked: ['检查未通过', 'bad'], stale_source: ['原文已更新', ''], audit_required: ['正在自动检查', ''], superseded: ['已被修改版取代', ''] };
 const ORIGIN = { ai: 'AI 生成', editor: '复核时修改', glossary: '团队术语' };
 const REASONS = ['已对照原文，译文准确', '标记处与原文意思一致', '有漏译', '意思与原文不符', '术语不正确', '语气比原文绝对'];
-const st = { tab: 'pending', items: null, id: null, item: null, seq: 0, error: '', configured: true, drafts: {}, edit: null, timer: 0 };
+const OWN_REASONS = ['内容准确，适合当前基础', '例子贴近我们的工作', '难度不合适', '例子需要修改', '有内容写错'];
+const own = (x) => /^internal:lessons\//.test(x?.source_url || ''); // 团队自编课程：没有外文原文，也不是机器翻译
+const st = { tab: 'pending', items: null, id: null, item: null, seq: 0, error: '', configured: true, drafts: {}, edit: null, timer: 0, busy: false, want: 0, asked: 0, shown: 0 };
 
 const root = () => document.getElementById('contentReviewRoot');
 const tag = (text, cls = '') => `<span class="crv-tag ${cls}">${esc(text)}</span>`;
@@ -18,29 +20,36 @@ const json = async (url, opt) => (await api(url, opt)).json();
 function setBadge(n) {
   const el = document.getElementById('tabContentReviewBadge');
   if (el) { el.textContent = n > 99 ? '99+' : n; el.classList.toggle('hidden', !n); }
+  window.OmniQALearningHub?.count('review', n);
 }
+/** 先问的后到时不覆盖更新的数字。 */
+const late = (n, count) => { if (n > st.shown) { st.shown = n; setBadge(count); } };
 export async function refreshBadge() {
-  try { setBadge((await json('/content-review/items?status=pending')).pending_count); } catch { setBadge(0); }
+  const n = ++st.asked;
+  try { late(n, (await json('/content-review/items?status=pending')).pending_count); } catch { /* 查不到时保留上次的数字 */ }
 }
 
 export async function activate() {
   const el = root();
   if (!el.dataset.bound) { el.dataset.bound = '1'; el.addEventListener('click', onClick); el.addEventListener('input', onInput); }
-  const plan = document.getElementById('contentReviewPlan');
-  if (plan) window.OmniQADailyArticles?.plan(plan);
+  const want = st.want; st.want = 0;
+  if (st.busy) return;
+  if (want && want !== st.id && !(await leaveEdit())) return; // 选择继续修改
   if (changed()?.count) return; // 正在修改时切换页签回来，保留未保存的内容
   st.edit = null;
-  await loadList();
+  if (want) st.tab = 'pending';
+  await loadList(want);
 }
 
-async function loadList() {
-  const seq = ++st.seq;
+/** want：指定要看的译文。它已经处理过、不在列表里时照样打开它，不能换成别的。 */
+async function loadList(want) {
+  const seq = ++st.seq, n = ++st.asked;
   st.error = ''; st.items = null; draw();
   try {
     const d = await json(`/content-review/items?status=${st.tab}`);
     if (seq !== st.seq) return;
-    st.items = d.items; st.configured = d.configured; setBadge(d.pending_count);
-    const keep = d.items.find((x) => x.document_id === st.id) || d.items[0];
+    st.items = d.items; st.configured = d.configured; late(n, d.pending_count);
+    const keep = want ? { document_id: want } : d.items.find((x) => x.document_id === st.id) || d.items[0];
     st.id = keep?.document_id ?? null; st.item = null;
   } catch (e) { if (seq !== st.seq) return; st.error = e.message; st.item = null; }
   draw();
@@ -73,6 +82,12 @@ async function leaveEdit() {
   st.edit = null;
   return true;
 }
+/** 提交期间整页不可操作：迟到的结果不会清掉另一篇的修改，也不会重复提交。 */
+async function locked(job) {
+  if (st.busy) return;
+  st.busy = true; root().inert = true; root().setAttribute('aria-busy', 'true');
+  try { await job(); } finally { st.busy = false; root().inert = false; root().removeAttribute('aria-busy'); }
+}
 async function saveEdit() {
   const x = st.item, { count, ...body } = changed(), msg = document.getElementById('crvMsg'), btn = root().querySelector('[data-edit=save]');
   if (!count) return;
@@ -87,7 +102,7 @@ async function saveEdit() {
 function syncEdit() {
   const c = changed(), b = root().querySelector('[data-edit=save]'), m = document.getElementById('crvMsg');
   if (b) b.disabled = !c.count;
-  if (m) { m.className = ''; m.textContent = c.count ? `已修改 ${c.count} 处，保存后生成新版本，原版本保留` : '修改标题、译文或注释后保存'; }
+  if (m) { m.className = ''; m.textContent = c.count ? `已修改 ${c.count} 处，保存后生成新版本，原版本保留` : `修改标题、${own(st.item) ? '正文' : '译文'}或注释后保存`; }
 }
 const notesHtml = (x) => {
   const list = st.edit ? st.edit.notes : x.term_notes;
@@ -102,13 +117,14 @@ function drawItem(x) {
   if (x.error) return `<div class="crv-empty">${esc(x.error)}</div>`;
   const url = /^https?:\/\//i.test(x.source_url || '') ? x.source_url : '';
   const flagged = x.sections.filter((s) => s.flags.length);
-  const loose = [...x.errors, ...x.flags].filter((f) => !f.section);
+  const loose = [...x.errors, ...x.flags].filter((f) => !f.section && !(own(x) && f.code === 'HUMAN_REVIEW')), one = own(x) || x.sections.every((s) => s.source.trim() === s.target.trim());
   const pending = x.gate_status === 'review' && x.audit_id, ed = st.edit;
   const pair = (s) => {
-    const same = s.source.trim() === s.target.trim();
-    return `<div class="crv-pair ${s.flags.length ? 'flagged' : ''}" id="crv-s${s.no}"><div class="no">${s.no}</div>${same ? `<div class="same md">${render(s.source)}</div>` : `<div class="en md" lang="en">${render(s.source)}</div>${ed ? `<div><textarea class="crv-edit" data-sec="${s.no}" rows="${Math.min(24, Math.max(3, Math.ceil(s.target.length / 34) + s.target.split('\n').length - 1))}" aria-label="第 ${s.no} 段译文">${esc(ed.secs[s.no] ?? s.target.trimEnd())}</textarea></div>` : `<div class="md">${render(s.target)}</div>`}`}${s.flags.length ? `<div class="why">${s.flags.map((f) => `<strong>${esc(f.label)}</strong>：${esc(f.hint)}`).join('<br>')}</div>` : ''}</div>`;
+    const same = own(x) || s.source.trim() === s.target.trim(); // 自编课程只有一份正文；译文里照搬原文的段落（代码等）不改
+    const box = () => `<textarea class="crv-edit" data-sec="${s.no}" rows="${Math.min(24, Math.max(3, Math.ceil(s.target.length / 34) + s.target.split('\n').length - 1))}" aria-label="第 ${s.no} 段${own(x) ? '正文' : '译文'}">${esc(ed.secs[s.no] ?? s.target.trimEnd())}</textarea>`;
+    return `<div class="crv-pair ${s.flags.length ? 'flagged' : ''}" id="crv-s${s.no}"><div class="no">${s.no}</div>${same ? ed && own(x) ? `<div class="same">${box()}</div>` : `<div class="same md">${render(s.target)}</div>` : `<div class="en md" lang="en">${render(s.source)}</div>${ed ? `<div>${box()}</div>` : `<div class="md">${render(s.target)}</div>`}`}${s.flags.length ? `<div class="why">${s.flags.map((f) => `<strong>${esc(f.label)}</strong>：${esc(f.hint)}`).join('<br>')}</div>` : ''}</div>`;
   };
-  return `<div class="crv-head">${gate(x)}${editable(x) && !ed ? '<button type="button" class="crv-editbtn" data-edit="start"><svg class="ui-ic" aria-hidden="true"><use href="#i-edit"/></svg>修改译文</button>' : ''}${ed ? `<input class="crv-title" data-title maxlength="300" value="${esc(ed.title)}" aria-label="译文标题">` : `<h3>${esc(x.title)}</h3>`}<p>${esc(x.source_title)} · ${esc(x.source_author || '作者不详')} · 译文 ${esc(x.translation_version)}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看原文</a>` : ''}</p></div>
+  return `<div class="crv-head">${gate(x)}${editable(x) && !ed ? `<button type="button" class="crv-editbtn" data-edit="start"><svg class="ui-ic" aria-hidden="true"><use href="#i-edit"/></svg>${own(x) ? '修改正文' : '修改译文'}</button>` : ''}${ed ? `<input class="crv-title" data-title maxlength="300" value="${esc(ed.title)}" aria-label="标题">` : `<h3>${esc(x.title)}</h3>`}<p>${own(x) ? '团队自编课程' : `<span lang="en">${esc(x.source_title)}</span> · ${esc(x.source_author || '作者不详')}`} · 版本 ${esc(x.translation_version)}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看原文</a>` : ''}</p></div>
     ${x.review ? `<div class="crv-note ${x.review.decision === 'allow' ? 'ok' : 'bad'}"><strong>${esc(x.review.reviewer)} ${x.review.decision === 'allow' ? '已通过' : '已退回'}</strong>，${time(x.review.reviewed_at)}<br>${esc(x.review.reason)}</div>` : ''}
     ${x.errors.length ? '<div class="crv-note bad">自动检查发现错误，不能直接通过。请修改标出的段落，或退回重新翻译。</div>' : ''}
     ${x.gate_status === 'audit_required' ? '<div class="crv-note">正在自动检查，约一分钟后可以复核，页面会自动更新。</div>' : ''}
@@ -117,20 +133,19 @@ function drawItem(x) {
     ${loose.length ? `<div class="crv-note hot">${loose.map((f) => `<strong>${esc(f.label)}</strong>：${esc(f.hint)}`).join('<br>')}</div>` : ''}
     ${flagged.length ? `<div class="crv-note hot">要重点核对：${flagged.map((s) => `<a href="#crv-s${s.no}" data-jump="${s.no}">第 ${s.no} 段</a>`).join('、')}</div>` : ''}
     ${(x.siblings || []).map((s) => `<div class="crv-note">同一篇文章还有译文 ${esc(s.translation_version)}（${esc((GATE[s.gate_status] || [s.gate_status])[0])}），两份分别复核。<a href="#" data-open="${s.document_id}">查看</a></div>`).join('')}
-    <div class="crv-table"><div class="crv-pair crv-th"><div class="no"></div><div>原文</div><div>译文</div></div>${x.sections.map(pair).join('')}</div>
+    <div class="crv-table"><div class="crv-pair crv-th"><div class="no"></div>${one ? '<div class="same">正文</div>' : '<div>原文</div><div>译文</div>'}</div>${x.sections.map(pair).join('')}</div>
     ${notesHtml(x)}
-    ${ed ? '<div class="crv-act"><div class="foot"><span id="crvMsg">修改标题、译文或注释后保存</span><button type="button" class="crv-reject" data-edit="cancel">放弃</button><button type="button" data-edit="save" disabled>保存为新版本</button></div></div>' : pending ? `<div class="crv-act"><div class="crv-chips">${REASONS.map((r) => `<button type="button" data-reason="${r}" aria-pressed="${(st.drafts[x.audit_id] || '').split('；').includes(r)}">${r}</button>`).join('')}</div>
-      <textarea id="crvReason" rows="2" maxlength="1000" placeholder="复核理由（必填），可点选上面的常用说法" aria-label="复核理由">${esc(st.drafts[x.audit_id] || '')}</textarea>
-      <div class="foot"><span id="crvMsg">${HINT}</span><button type="button" class="crv-reject" data-decide="reject">退回</button><button type="button" data-decide="allow">通过</button></div></div>` : ''}`;
+    ${ed ? `<div class="crv-act"><div class="foot"><span id="crvMsg">修改标题、${own(x) ? '正文' : '译文'}或注释后保存</span><button type="button" class="crv-reject" data-edit="cancel">放弃</button><button type="button" data-edit="save" disabled>保存为新版本</button></div></div>` : pending ? `<div class="crv-act"><div class="crv-chips">${(own(x) ? OWN_REASONS : REASONS).map((r) => `<button type="button" data-reason="${r}" aria-pressed="${(st.drafts[x.audit_id] || '').split('；').includes(r)}">${r}</button>`).join('')}</div>
+      <div class="foot"><textarea id="crvReason" rows="1" maxlength="1000" placeholder="复核理由（必填），可点选上面的常用说法" aria-label="复核理由">${esc(st.drafts[x.audit_id] || '')}</textarea><button type="button" class="crv-reject" data-decide="reject">退回</button><button type="button" data-decide="allow">通过</button></div><p id="crvMsg">${HINT}</p></div>` : ''}`;
 }
 
 function draw() {
   const side = `<div class="crv-side"><div class="crv-seg" role="group" aria-label="复核状态">${[['pending', '待复核'], ['done', '已处理'], ['all', '全部']].map(([k, t]) => `<button type="button" data-tab="${k}" aria-pressed="${st.tab === k}">${t}</button>`).join('')}</div>
-    <div class="crv-list">${(st.items || []).map((x) => `<button type="button" class="crv-item" data-open="${x.document_id}" aria-current="${x.document_id === st.id}"><strong>${esc(x.title)}</strong><small>${esc(x.source_title)}</small><span class="crv-tags">${gate(x)}${x.flags.some((f) => f.section) ? tag(`${x.flags.filter((f) => f.section).length} 处要核对`, 'hot') : ''}${tag('译文 ' + x.translation_version)}</span></button>`).join('')}</div></div>`;
+    <div class="crv-list" ${st.items?.length ? '' : 'hidden'}>${(st.items || []).map((x) => `<button type="button" class="crv-item" data-open="${x.document_id}" aria-current="${x.document_id === st.id}"><strong>${esc(x.title)}</strong><small>${own(x) ? '团队自编课程' : esc(x.source_title)}</small><span class="crv-tags">${st.tab === 'pending' && x.gate_status === 'review' ? '' : gate(x)}${x.flags.some((f) => f.section) ? tag(`${x.flags.filter((f) => f.section).length} 处要核对`, 'hot') : ''}</span></button>`).join('')}</div></div>`;
   const main = st.error ? `<div class="crv-empty">${esc(st.error)}</div>`
     : st.items === null ? '<div class="crv-empty">正在加载…</div>'
     : !st.configured ? '<div class="crv-empty">还没有配置 QA Learn 的地址和密钥。请在服务器环境变量中设置 APP_QA_LEARN_REVIEW_URL 和 APP_QA_LEARN_API_KEY 后重启服务。</div>'
-    : !st.items.length ? `<div class="crv-empty">${st.tab === 'pending' ? '都复核完了，有新的译文需要确认时会显示在这里。' : '没有内容。'}</div>`
+    : !st.items.length && !st.id ? `<div class="crv-empty">${st.tab === 'pending' ? '都复核完了，有新的译文需要确认时会显示在这里。' : '没有内容。'}</div>`
     : drawItem(st.item);
   root().innerHTML = side + `<div class="crv-main">${main}</div>`;
 }
@@ -156,12 +171,12 @@ function onInput(e) {
 
 async function onClick(e) {
   const b = e.target.closest('[data-edit],[data-tab],[data-open],[data-jump],[data-reason],[data-decide]');
-  if (!b) return;
+  if (!b || st.busy) return;
   if (b.tagName === 'A') e.preventDefault();
   const d = b.dataset;
   if (d.edit === 'start') { st.edit = { title: st.item.title, secs: {}, notes: st.item.term_notes.map((n) => ({ ...n })) }; draw(); }
   else if (d.edit === 'cancel') { if (await leaveEdit()) draw(); }
-  else if (d.edit === 'save') await saveEdit();
+  else if (d.edit === 'save') await locked(saveEdit);
   else if (d.tab) { if (await leaveEdit()) { st.tab = d.tab; await loadList(); } }
   else if (d.open) { await openItem(Number(d.open)); root().querySelector('.crv-main')?.scrollIntoView({ block: 'nearest' }); }
   else if (d.jump) document.getElementById('crv-s' + d.jump)?.scrollIntoView({ block: 'center' });
@@ -177,16 +192,16 @@ async function decide(decision) {
   const say = (t) => { const m = document.getElementById('crvMsg'); if (m) { m.textContent = t; m.className = 'err'; } };
   if (reason.length < 2) { say('请先填写复核理由'); document.getElementById('crvReason')?.focus(); return; }
   const word = decision === 'allow' ? '通过' : '退回';
-  if (!(await confirmDialog({ title: `${word}这份译文？`, message: `${x.title}（译文 ${x.translation_version}）。结论保存后不能修改。`, okText: `确认${word}`, danger: decision === 'reject', icon: decision === 'reject' ? 'i-x-circle' : 'i-check' }))) return;
-  const buttons = [...root().querySelectorAll('[data-decide]')];
-  buttons.forEach((b) => { b.disabled = true; });
+  if (!(await confirmDialog({ title: `${word}这份${own(x) ? '课程' : '译文'}？`, message: `${x.title}（版本 ${x.translation_version}）。结论保存后不能修改。`, okText: `确认${word}`, danger: decision === 'reject', icon: decision === 'reject' ? 'i-x-circle' : 'i-check' }))) return;
   if (msg) { msg.textContent = '正在保存…'; msg.className = ''; }
-  try {
+  await locked(async () => { try {
     const r = await json(`/content-review/audits/${x.audit_id}/decision`, { method: 'POST', body: { decision, reason } });
     delete st.drafts[x.audit_id];
     window.showMessage?.(r.message, 'success');
     await loadList();
-  } catch (e) { say(e.message); buttons.forEach((b) => { b.disabled = false; }); }
+  } catch (e) { say(e.message); } });
 }
 
-window.OmniQAContentReviewTab = { activate, refreshBadge };
+/** 从学习安排点“去复核”：下次打开时定位到这份译文。正在修改别的译文时先问要不要放弃。 */
+function focus(id) { st.want = id || 0; }
+window.OmniQAContentReviewTab = { activate, refreshBadge, focus };
