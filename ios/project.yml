@@ -1,0 +1,58 @@
+# 由 XcodeGen 生成 QALearn.xcodeproj：改完本文件后在 Mac 上运行 xcodegen
+name: QALearn
+options:
+  bundleIdPrefix: site.geonest
+  developmentLanguage: zh-Hans
+  deploymentTarget: { iOS: "26.0" }
+  xcodeVersion: "27.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: QG29823A84
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  QALearn:
+    type: application
+    platform: iOS
+    sources: [QALearn]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: site.geonest.qalearn
+        PRODUCT_NAME: QALearn
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: QALearn/Info.plist
+      properties:
+        CFBundleDisplayName: QA 学习
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: { UIColorName: Canvas }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [site.geonest.qalearn.refresh]
+        ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+        NSLocalNetworkUsageDescription: 连接公司内网的测试管理平台
+  QALearnTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies: [{ target: QALearn }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES, SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated, PRODUCT_BUNDLE_IDENTIFIER: site.geonest.qalearn.tests } }
+  QALearnUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: QALearn }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES, SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated, PRODUCT_BUNDLE_IDENTIFIER: site.geonest.qalearn.uitests } }
+schemes:
+  QALearn:
+    build: { targets: { QALearn: all, QALearnTests: [test], QALearnUITests: [test] } }
+    run: { config: Debug }
+    test: { targets: [QALearnTests, QALearnUITests] } # 没有指定本地测试服务器时界面测试自动跳过

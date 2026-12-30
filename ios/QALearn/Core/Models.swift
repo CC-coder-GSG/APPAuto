@@ -1,0 +1,327 @@
+import Foundation
+
+// 字段名与平台接口一致（下划线转驼峰）。可能缺失的字段一律可选，避免一个字段变化导致整页打不开。
+
+struct User: Codable, Equatable {
+    let id: Int
+    let username: String
+    let displayName: String?
+    let role: String
+    var isAdmin: Bool { role == "admin" }
+    var name: String { displayName?.nilIfBlank ?? username }
+}
+
+// MARK: 学习内容与答题
+
+struct LearnContent: Codable, Identifiable, Hashable {
+    let id: Int
+    let kind: String
+    let title: String
+    let description: String?
+    let body: String?
+    let resourceUrl: String?
+    let published: Bool
+    let creatorName: String
+    let createdAt: String?
+    let files: [Attachment]
+    var isCourse: Bool { kind == "course" }
+}
+
+struct Attachment: Codable, Identifiable, Hashable {
+    let id: Int
+    let originalName: String
+    let fileSize: Int
+    let previewKind: String
+}
+
+struct Quiz: Codable, Identifiable, Hashable {
+    let id: Int
+    let title: String
+    let description: String?
+    let contentId: Int?
+    let status: String
+    let creatorName: String
+    let isCreator: Bool
+    let questionCount: Int
+    let totalPoints: Double
+    let resultsReleased: Bool
+    let mySubmission: Submission?
+    let questions: [Question]?
+
+    struct Submission: Codable, Hashable {
+        let submittedAt: String?
+        let totalScore: Double?
+    }
+    var isTodo: Bool { status == "open" && !isCreator && mySubmission == nil }
+}
+
+struct Question: Codable, Identifiable, Hashable {
+    let id: Int
+    let questionType: String
+    let prompt: String
+    let score: Double
+    let options: [String]
+    let fillGradingMode: String?
+    let matchCount: Int?
+    var kind: QuestionKind { QuestionKind(rawValue: questionType) ?? .shortAnswer }
+}
+
+enum QuestionKind: String {
+    case singleChoice = "single_choice", multipleChoice = "multiple_choice", fillBlank = "fill_blank", shortAnswer = "short_answer"
+    var label: String {
+        switch self { case .singleChoice: "单选题"; case .multipleChoice: "多选题"; case .fillBlank: "填空题"; case .shortAnswer: "简答题" }
+    }
+    var isChoice: Bool { self == .singleChoice || self == .multipleChoice }
+}
+
+/// 答案可能是一段文字、一组选项或空。
+enum Answer: Codable, Hashable {
+    case none, text(String), list([String])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .none } else if let s = try? c.decode(String.self) { self = .text(s) } else { self = .list((try? c.decode([String].self)) ?? []) }
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self { case .none: try c.encodeNil(); case .text(let s): try c.encode(s); case .list(let l): try c.encode(l) }
+    }
+    var isAnswered: Bool {
+        switch self { case .none: false; case .text(let s): s.nilIfBlank != nil; case .list(let l): !l.isEmpty }
+    }
+    var picks: [String] {
+        switch self { case .none: []; case .text(let s): [s]; case .list(let l): l }
+    }
+    var display: String { isAnswered ? picks.joined(separator: "；") : "未作答" }
+}
+
+struct QuizResult: Codable {
+    let released: Bool
+    let submittedAt: String?
+    let score: Double?
+    let totalPoints: Double?
+    let showAnswers: Bool?
+    let answers: [Item]
+
+    struct Item: Codable, Identifiable {
+        let questionId: Int
+        let position: Int?
+        let questionType: String
+        let prompt: String
+        let options: [String]?
+        let maxScore: Double
+        let answer: Answer?
+        let isCorrect: Bool?
+        let awardedScore: Double?
+        let correctAnswers: [String]?
+        let reviewerComment: String?
+        var id: Int { questionId }
+    }
+}
+
+struct QuizStats: Codable {
+    let expectedCount: Int
+    let submittedCount: Int
+    let gradedCount: Int?
+    let questions: [Item]
+
+    struct Item: Codable, Identifiable {
+        let id: Int
+        let position: Int?
+        let questionType: String
+        let prompt: String
+        let options: [String]?
+        let correctAnswers: [String]?
+        let answeredCount: Int
+        let correctRate: Double?
+        let answers: [Row]
+    }
+    struct Row: Codable, Hashable {
+        let username: String
+        let answer: Answer?
+        let isCorrect: Bool?
+    }
+}
+
+// MARK: 每日文章
+
+struct DailyList: Codable {
+    let configured: Bool
+    let stale: Bool?
+    let today: String?
+    let state: String
+    let publishAt: String?
+    let topics: [Topic]?
+    var items: [DailyCard]
+    let more: Bool?
+
+    struct Topic: Codable, Identifiable, Hashable { let id: Int; let name: String; let count: Int }
+    static let empty = DailyList(configured: false, stale: nil, today: nil, state: "off", publishAt: nil, topics: [], items: [], more: false)
+    var todayItems: [DailyCard] { items.filter { $0.day == today } }
+}
+
+struct DailyCard: Codable, Identifiable, Hashable {
+    let id: Int
+    let day: String
+    let topicId: Int?
+    let topic: String
+    let title: String
+    let source: String
+    let minutes: Int?
+    let difficulty: Int?
+    var read: Bool
+    var meta: String {
+        let level = ["", "入门", "初级", "中级", "高级", "专家"]
+        let d = difficulty.flatMap { level.indices.contains($0) ? level[$0] : nil } ?? ""
+        return [source, "约\u{a0}\(max(1, minutes ?? 1))\u{a0}分钟", d].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+struct DailyArticle: Codable {
+    let id: Int
+    let topic: String
+    let title: String
+    let sourceTitle: String?
+    let author: String?
+    let url: String?
+    let source: String
+    let license: String?
+    let licenseUrl: String?
+    let reason: String?
+    let minutes: Int?
+    let difficulty: Int?
+    let sections: [Section]
+    let termNotes: [TermNote]
+    var read: Bool
+
+    struct Section: Codable, Hashable {
+        let zh: String
+        let en: String
+        var isSame: Bool { zh.trimmed == en.trimmed }
+    }
+}
+
+struct TermNote: Codable, Hashable {
+    var en: String
+    var zh: String
+    var note: String
+    var origin: String?
+}
+
+// MARK: 内容复核
+
+struct ReviewList: Codable {
+    let configured: Bool
+    let pendingCount: Int
+    let items: [ReviewCard]
+}
+
+struct ReviewFlag: Codable, Hashable {
+    let code: String
+    let section: Int?
+    let label: String
+    let hint: String
+}
+
+struct ReviewDecision: Codable, Hashable {
+    let decision: String
+    let reason: String
+    let reviewer: String
+    let reviewedAt: String?
+    var allowed: Bool { decision == "allow" }
+}
+
+struct ReviewCard: Codable, Identifiable, Hashable {
+    let documentId: Int
+    let title: String
+    let sourceTitle: String
+    let translationVersion: String
+    let gateStatus: String
+    let flags: [ReviewFlag]
+    let review: ReviewDecision?
+    var id: Int { documentId }
+    var flagCount: Int { flags.count { $0.section != nil } }
+}
+
+struct ReviewItem: Codable, Identifiable {
+    let documentId: Int
+    let auditId: String?
+    let title: String
+    let sourceTitle: String
+    let sourceAuthor: String?
+    let sourceUrl: String?
+    let translationVersion: String
+    let gateStatus: String
+    let flags: [ReviewFlag]
+    let errors: [ReviewFlag]
+    let review: ReviewDecision?
+    let revisedBy: String?
+    let supersededBy: Int?
+    let termNotes: [TermNote]
+    let sections: [Section]
+    var id: Int { documentId }
+
+    struct Section: Codable, Identifiable, Hashable {
+        let no: Int
+        let source: String
+        let target: String
+        let flags: [ReviewFlag]
+        var id: Int { no }
+        var isSame: Bool { source.trimmed == target.trimmed }
+        var isCode: Bool { source.trimmed.hasPrefix("```") || source.trimmed.hasPrefix("~~~") }
+    }
+    var isPending: Bool { gateStatus == "review" && auditId != nil }
+    var isEditable: Bool { ["review", "blocked"].contains(gateStatus) && auditId != nil }
+}
+
+enum Gate {
+    static func label(_ s: String) -> String {
+        ["review": "待复核", "ready": "已通过", "rejected": "已退回", "blocked": "检查未通过", "stale_source": "原文已更新", "audit_required": "正在自动检查", "superseded": "已被修改版取代"][s] ?? s
+    }
+}
+
+// MARK: 小工具
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    var nilIfBlank: String? { trimmed.isEmpty ? nil : self }
+    /// 外部数据里的网址只接受 http(s)。
+    var webURL: URL? {
+        guard let u = URL(string: trimmed), let s = u.scheme?.lowercased(), s == "https" || s == "http", u.host() != nil else { return nil }
+        return u
+    }
+}
+
+extension Double {
+    var points: String { formatted(.number.precision(.fractionLength(0...2)).grouping(.never)) }
+}
+
+enum When {
+    /// 服务端时间为 UTC，部分字段不带时区标记。
+    static func date(_ raw: String?) -> Date? {
+        guard var s = raw?.nilIfBlank else { return nil }
+        if s.range(of: #"(Z|[+-]\d\d:?\d\d)$"#, options: .regularExpression) == nil { s += "Z" }
+        s = s.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
+        return try? Date(s, strategy: .iso8601)
+    }
+    static func text(_ raw: String?, now: Date = .now, calendar: Calendar = .current) -> String {
+        guard let d = date(raw) else { return "" }
+        let c = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: d)
+        let time = String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+        if calendar.isDate(d, inSameDayAs: now) { return "今天 " + time }
+        if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(d, inSameDayAs: y) { return "昨天 " + time }
+        let year = c.year == calendar.component(.year, from: now) ? "" : "\(c.year ?? 0)年"
+        return "\(year)\(c.month ?? 0)月\(c.day ?? 0)日"
+    }
+    /// 每日文章的日期是北京时间的日历日，只比较日期，不换算时区。
+    static func day(_ day: String, today: String?) -> String {
+        let p = day.split(separator: "-").compactMap { Int($0) }
+        guard p.count == 3 else { return day }
+        if let today, let a = try? Date(day + "T00:00:00Z", strategy: .iso8601), let b = try? Date(today + "T00:00:00Z", strategy: .iso8601) {
+            let gap = Int((b.timeIntervalSince(a) / 86400).rounded())
+            if gap == 0 { return "今天" }
+            if gap == 1 { return "昨天" }
+        }
+        return (today?.hasPrefix("\(p[0])-") == true ? "" : "\(p[0])年") + "\(p[1])月\(p[2])日"
+    }
+}
