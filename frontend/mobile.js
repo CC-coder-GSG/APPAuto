@@ -4,6 +4,8 @@
  * - 地址栏 #/… 即页面，安卓返回键按浏览历史逐级返回。
  * - 所有数据先转义再拼 HTML；正文一律走 MdLite。
  * - 复核入口只对管理员显示，真正的权限判断在服务端。
+ * - 页面一直铺到状态栏、挖孔和手势条下面，安全距离见 mobile.css 的 --safe-*。
+ * - 停在前台时每 30 秒、从后台回来时立刻取一次最新内容，有变化才重画。
  */
 (function () {
   "use strict";
@@ -18,7 +20,13 @@
     del(k) { try { localStorage.removeItem(k); } catch { /* 同上 */ } },
   };
   const S = { token: null, user: null, quizzes: null, contents: null, review: null, daily: null, reviewTab: "pending", readMode: "zh", dailyTopic: 0, learnTab: "all", learnQ: "", examTab: "todo", mode: "pair" };
+  S.fs = Math.min(4, Math.max(0, store.get("fs", 1) | 0));
   try { S.token = localStorage.getItem("mobile_token"); } catch { /* 无存储时每次登录 */ }
+  const still = matchMedia("(prefers-reduced-motion: reduce)"), dark = matchMedia("(prefers-color-scheme: dark)");
+  const shell = window.AndroidApp || {}; // 旧版外壳缺少的能力按没有处理
+  /** 外壳告知状态栏、挖孔和手势条占的尺寸（上、右、下、左）。旧外壳已经自己让开，按 0 处理。 */
+  window.onInsets = (v) => String(v).split(",").forEach((n, i) => document.documentElement.style.setProperty(["--sat", "--sar", "--sab", "--sal"][i], (parseFloat(n) || 0) + "px"));
+  if (window.AndroidApp) window.onInsets(shell.insets ? shell.insets() : "0,0,0,0");
   const isAdmin = () => S.user?.role === "admin";
   const TYPE = { single_choice: "单选题", multiple_choice: "多选题", fill_blank: "填空题", short_answer: "简答题" };
 
@@ -79,6 +87,67 @@
   let closeSheet = null;
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet?.(); });
 
+  /** 顶部是深色画面时状态栏用浅色图标。 */
+  let bars = null;
+  function setBars() {
+    const over = $(".nav.over"), art = !!$(".backdrop") || (!!over && !over.classList.contains("solid"));
+    document.body.classList.toggle("art-top", art);
+    const light = art || dark.matches;
+    if (light !== bars) { bars = light; shell.setBars?.(light); }
+    $("meta[name=theme-color]").content = dark.matches ? "#161311" : "#f4f3f1";
+  }
+  dark.addEventListener?.("change", setBars);
+
+  /* ── 术语注释 ───────────────────────────────────────── */
+  /** 在正文里给有注释的词加点线。每一段只标第一次出现，代码、链接和标题里不标。 */
+  function markTerms(el, notes, key) {
+    const words = notes.map((t, i) => [String(t[key] || "").trim(), i]).filter(([w, i]) => w.length > 1 && String(notes[i].note || "").trim()).sort((a, b) => b[0].length - a[0].length);
+    if (!words.length) return;
+    const same = key === "en" ? (w) => w.toLowerCase() : (w) => w, index = new Map(words.map(([w, i]) => [same(w), i]));
+    const body = words.map(([w]) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), re = new RegExp(key === "en" ? `(^|[^\\w-])(${body})(?=s?(?![\\w-]))` : `()(${body})`, key === "en" ? "gi" : "g");
+    const used = new Set(), walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest("code,pre,a,h1,h2,h3,h4,h5,h6,.tm") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+    const nodes = []; while (walk.nextNode()) nodes.push(walk.currentNode);
+    for (const node of nodes) {
+      const text = node.data, out = document.createDocumentFragment(); let at = 0;
+      for (const m of text.matchAll(re)) {
+        const i = index.get(same(m[2])), start = m.index + m[1].length;
+        if (used.has(i)) continue;
+        used.add(i);
+        const b = document.createElement("span");
+        Object.assign(b, { className: "tm", tabIndex: 0, textContent: m[2] });
+        b.setAttribute("role", "button"); b.setAttribute("aria-haspopup", "dialog"); b.dataset.act = "term"; b.dataset.i = i;
+        out.append(text.slice(at, start), b); at = start + m[2].length;
+      }
+      if (at) { out.append(text.slice(at)); node.replaceWith(out); }
+    }
+  }
+  let closePop = () => {};
+  function showTerm(el, t) {
+    const again = el.classList.contains("on");
+    closePop();
+    if (again || !t) return;
+    const pop = document.createElement("div"), r = el.getClientRects()[0];
+    pop.id = "pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", t.zh);
+    pop.innerHTML = `<strong>${esc(t.zh)}</strong>${t.en && t.en !== t.zh ? `<small lang="en">${esc(t.en)}</small>` : ""}<p>${esc(t.note)}</p><em>编辑加注，非原文</em>`;
+    document.body.append(pop); el.classList.add("on");
+    const w = pop.offsetWidth, h = pop.offsetHeight, mid = r.left + r.width / 2, x = Math.min(Math.max(16, mid - w / 2), innerWidth - w - 16), below = r.top - h - 14 < 64;
+    pop.style.left = x + "px"; pop.style.top = scrollY + (below ? r.bottom + 12 : r.top - h - 12) + "px";
+    pop.classList.toggle("below", below); pop.style.setProperty("--ax", Math.min(Math.max(20, mid - x), w - 20) + "px"); pop.style.setProperty("--ay", below ? "0%" : "100%");
+    const away = (e) => { if (!pop.contains(e.target) && !el.contains(e.target)) closePop(); };
+    document.addEventListener("pointerdown", away, true);
+    closePop = () => { pop.remove(); el.classList.remove("on"); document.removeEventListener("pointerdown", away, true); closePop = () => {}; };
+  }
+  // 正文图片在外部网站，加载不出来时给一个能点开的说明，不显示破图标
+  document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (img.tagName !== "IMG" || !img.closest(".md")) return;
+    const p = document.createElement(img.closest("a") ? "span" : "a");
+    p.className = "noimg"; p.textContent = "图片没有加载，点按查看原图";
+    if (p.tagName === "A") Object.assign(p, { href: img.src, target: "_blank", rel: "noopener noreferrer" });
+    img.replaceWith(p);
+  }, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePop(); else if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".tm")) { e.preventDefault(); e.target.click(); } });
+
   /* ── 路由 ───────────────────────────────────────────── */
   const routes = [
     [/^\/home$/, home, "home"], [/^\/learn$/, learn, "learn"], [/^\/exam$/, exam, "exam"], [/^\/review$/, review, "review"], [/^\/me$/, me, "me"],
@@ -93,7 +162,7 @@
   function back(parent) { if (depth > 0) history.back(); else go(parent, true); }
 
   function route() {
-    closeSheet?.();
+    closeSheet?.(); closePop(); onSync = null;
     cleanup?.(); cleanup = null;
     if (!S.token || !S.user) return login();
     const p = path(), hit = routes.map(([re, fn, tab]) => { const m = re.exec(p); return m && { fn, tab, args: m.slice(1) }; }).find(Boolean);
@@ -104,12 +173,32 @@
     drawTabs(hit.tab);
     const live = () => id === seq;
     app.innerHTML = "";
-    Promise.resolve(hit.fn({ live, args: hit.args, draw: (html) => { if (!live()) return false; const y = scrollY; app.innerHTML = html; const first = app.dataset.k !== p; if (!html.includes('class="skel"')) app.dataset.k = p; scrollTo(0, first ? scrolls[p] || 0 : y); return true; } }))
+    Promise.resolve(hit.fn({ live, args: hit.args, draw: (html) => { if (!live()) return false; const y = scrollY; closePop(); app.innerHTML = html; const first = app.dataset.k !== p; if (!html.includes('class="skel"')) app.dataset.k = p; scrollTo(0, first ? scrolls[p] || 0 : y); TopicArt.scan(app); onScroll(); return true; } }))
       .catch((e) => { if (live() && !e.auth) app.innerHTML = `${hit.tab ? "" : navbar("", parentOf(p))}<div class="empty" style="margin-top:24px"><strong>没有加载成功</strong><p>${esc(e.message)}</p><button class="btn quiet" data-act="reload">重新加载</button></div>`; });
   }
   const parentOf = (p) => (/^\/daily\/\d/.test(p) ? "/daily" : p.startsWith("/daily") || p.startsWith("/learn") || p.startsWith("/file") ? "/learn" : p.startsWith("/review") ? "/review" : p === "/health" ? "/home" : "/exam");
-  addEventListener("scroll", () => { if (current && app.dataset.k === current) scrolls[current] = scrollY; $(".nav")?.classList.toggle("line", scrollY > 4); }, { passive: true });
-  addEventListener("hashchange", () => { app.dataset.k = ""; route(); });
+  function onScroll() {
+    if (current && app.dataset.k === current) scrolls[current] = scrollY;
+    const nav = $(".nav");
+    if (nav?.classList.contains("over")) {
+      const hero = $(".hero"), room = document.documentElement.scrollHeight - innerHeight;
+      nav.classList.toggle("solid", scrollY > hero.offsetHeight - nav.offsetHeight - 26);
+      nav.style.setProperty("--p", room > 0 ? Math.min(1, scrollY / room).toFixed(3) : 1);
+    } else nav?.classList.toggle("line", scrollY > 4);
+    setBars();
+  }
+  addEventListener("scroll", onScroll, { passive: true });
+  /** 从推荐卡片进出文章时，卡片展开成文章页的顶部画面。不支持的系统直接切换。 */
+  const heroOf = (p) => /^\/(daily|learn)\/\d+$/.exec(p)?.[0];
+  addEventListener("hashchange", () => {
+    const from = current, to = path(), run = () => { app.dataset.k = ""; route(); };
+    const key = heroOf(to) || heroOf(from), find = () => key && $$("[data-hero]").find((x) => x.dataset.hero === key);
+    const before = find(), box = before?.getBoundingClientRect();
+    if (!before || still.matches || !document.startViewTransition || box.bottom < 0 || box.top > innerHeight) return run();
+    before.style.viewTransitionName = "hero";
+    document.startViewTransition(() => { run(); const el = find(); if (el) el.style.viewTransitionName = "hero"; })
+      .finished.finally(() => { for (const x of $$("[data-hero]")) x.style.viewTransitionName = ""; });
+  });
   addEventListener("popstate", (e) => {
     // history.state 记录在应用内走了多少步，决定“返回”是后退还是去上级页面
     if (e.state && typeof e.state.d === "number") depth = e.state.d;
@@ -121,11 +210,12 @@
   function drawTabs(active) {
     tabbar.hidden = !active;
     if (!active) return;
-    const tabs = [["home", "首页", "home"], ["learn", "学习", "book"], ["exam", "考试", "exam"], ...(isAdmin() ? [["review", "复核", "review"]] : []), ["me", "我的", "me"]];
+    const tabs = [["home", "今日", "home"], ["learn", "学习", "book"], ["exam", "考试", "exam"], ...(isAdmin() ? [["review", "复核", "review"]] : []), ["me", "我的", "me"]];
     const n = { learn: unreadToday().length, exam: todoQuizzes().length, review: S.review?.pending_count || 0 };
     tabbar.innerHTML = tabs.map(([k, t, i]) => `<a href="#/${k}" ${k === active ? 'aria-current="page"' : ""}>${ic(i)}${t}${n[k] ? `<b aria-label="${n[k]} 项待处理">${n[k] > 99 ? "99+" : n[k]}</b>` : ""}</a>`).join("");
   }
   const activeTab = () => routes.find(([re]) => re.test(path()))?.[2];
+  const heroNav = (title, parent) => `<div class="nav over"><button data-act="back" data-to="${parent}" aria-label="返回">${ic("back")}</button><span class="t">${esc(title)}</span></div>`;
   const navbar = (title, parent, right = "") => `<div class="nav"><button data-act="back" data-to="${parent}" aria-label="返回">${ic("back")}</button><span class="t">${esc(title)}</span>${right}</div>`;
   const skeleton = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
   const empty = (t, d = "") => `<div class="empty"><strong>${esc(t)}</strong>${d ? `<p>${esc(d)}</p>` : ""}</div>`;
@@ -138,8 +228,51 @@
       isAdmin() ? getJson("/content-review/items?status=pending").catch((e) => { if (e.auth) throw e; return { configured: true, pending_count: 0, items: [], error: e.message }; }) : null,
       getJson("/daily-articles").catch((e) => { if (e.auth) throw e; return { configured: false, items: [] }; }),
     ]);
+    if (!S.user) return;
     S.daily = d; S.quizzes = q; S.contents = c.filter((x) => x.published); S.review = r;
+    synced = Date.now();
   }
+  /** 后台取一次最新内容，有变化才更新角标和当前页面；正在输入、看弹层或读文章时只更新角标。 */
+  const EVERY = 30000;
+  let synced = 0, syncing = null, onSync = null;
+  const snapshot = () => JSON.stringify([S.quizzes, S.contents, S.daily, S.review && [S.review.pending_count, S.review.items]]);
+  const arrivals = () => ({ day: unreadToday().map((x) => x.id), review: S.review?.pending_count || 0 });
+  function sync() {
+    if (syncing) return syncing;
+    if (!S.user || !S.quizzes) return Promise.resolve();
+    const user = S.user, before = snapshot(), had = arrivals();
+    return (syncing = loadAll().then(async () => {
+      if (S.user !== user || snapshot() === before) return;
+      const now = arrivals(), fresh_ = now.day.filter((x) => !had.day.includes(x)).length;
+      if (fresh_) toast(fresh_ > 1 ? `新到 ${fresh_} 篇今日文章` : "今日文章到了"); else if (now.review > had.review) toast(`新到 ${now.review - had.review} 篇译文待复核`);
+      if (activeTab()) drawTabs(activeTab());
+      if (onSync && !closeSheet && !document.activeElement?.matches("input,textarea")) await onSync();
+    }).finally(() => { syncing = null; }));
+  }
+  const autoSync = () => { if (!document.hidden && Date.now() - synced > EVERY - 500) sync().catch(() => { /* 断网时保留现有内容，下次再试 */ }); };
+  setInterval(autoSync, EVERY);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - synced > 3000) sync().catch(() => {}); });
+  addEventListener("online", () => sync().catch(() => {}));
+
+  /* 下拉刷新：只在能自动刷新的页面顶部生效 */
+  const pull = document.createElement("div"); pull.id = "pull"; pull.innerHTML = ic("refresh"); document.body.append(pull);
+  let from = null, dist = 0;
+  addEventListener("touchstart", (e) => { from = scrollY <= 0 && onSync && !closeSheet && !pull.className && e.touches.length === 1 && !e.target.closest("input,textarea,#pop") ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; dist = 0; }, { passive: true });
+  addEventListener("touchmove", (e) => {
+    if (!from) return;
+    const dy = e.touches[0].clientY - from.y;
+    if (scrollY > 0 || dy < 0 || Math.abs(e.touches[0].clientX - from.x) > Math.max(24, dy)) { from = null; pull.style = ""; return; }
+    dist = Math.min(96, dy * 0.45); pull.style.opacity = Math.min(1, dist / 50); pull.style.transform = `translateY(${dist}px) rotate(${dist * 4}deg)`;
+  }, { passive: true });
+  const release = async () => {
+    if (!from) return;
+    from = null;
+    if (dist < 56) { pull.style = ""; return; }
+    pull.className = "busy"; pull.style.transform = "translateY(60px)";
+    try { await Promise.all([sync(), new Promise((r) => setTimeout(r, 450))]); } catch (e) { if (!e.auth) toast(e.message); }
+    pull.className = ""; pull.style = "";
+  };
+  addEventListener("touchend", release); addEventListener("touchcancel", () => { from = null; pull.style = ""; });
   const todoQuizzes = () => (S.quizzes || []).filter((q) => q.status === "open" && !q.is_creator && !q.my_submission);
   const seenKey = () => `seen:${S.user.id}`;
   const newResults = () => { const seen = store.get(seenKey(), []); return (S.quizzes || []).filter((q) => q.my_submission && q.results_released && !seen.includes(q.id)); };
@@ -148,18 +281,19 @@
     ctx.draw(S.quizzes ? view() : skeleton);
     const cached = !!S.quizzes;
     try { await loadAll(); } catch (e) { if (e.auth || !cached) throw e; if (ctx.live()) toast(e.message); return; }
-    if (ctx.live()) { ctx.draw(view()); drawTabs(activeTab()); }
+    if (ctx.live()) { ctx.draw(view()); drawTabs(activeTab()); onSync = () => { if (ctx.live()) ctx.draw(view()); }; }
   }
 
   /* ── 登录 ───────────────────────────────────────────── */
   function login(msg = "") {
     seq++; current = ""; app.className = "no-tabs"; tabbar.hidden = true; app.dataset.k = "";
-    app.innerHTML = `<form class="login" id="loginForm"><svg class="brand" viewBox="0 0 563 398" aria-hidden="true"><use href="#i-brand"/></svg>
-      <h1>登录</h1><p>使用测试管理平台的账号</p>
+    app.innerHTML = `<div class="backdrop"><canvas data-art="1" data-seed="8"></canvas></div><form class="login" id="loginForm"><svg class="brand" viewBox="0 0 563 398" aria-hidden="true"><use href="#i-brand"/></svg>
+      <h1>QA 学习</h1><p>使用测试管理平台的账号登录</p>
       <label class="field">用户名<input id="u" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
       <label class="field">密码<input id="p" type="password" autocomplete="current-password" required></label>
       <p class="err" role="alert">${esc(msg)}</p><button class="btn wide">登录</button>
-      ${window.AndroidApp ? '<button type="button" class="btn text wide" data-act="server">更换服务器地址</button>' : ""}</form>`;
+      ${window.AndroidApp ? `<button type="button" class="btn text wide" data-act="server">${ic("server")}${esc(location.host)}</button>` : ""}</form>`;
+    TopicArt.scan(app); setBars();
     $("#loginForm").onsubmit = async (e) => {
       e.preventDefault();
       const err = $(".err"), btn = $("button.btn", e.target);
@@ -169,6 +303,7 @@
         if (!r.ok) throw new Error(r.status < 500 ? await failText(r) : "服务器暂时不可用，请稍后重试");
         S.token = (await r.json()).access_token;
         try { localStorage.setItem("mobile_token", S.token); } catch { /* 本次会话仍可用 */ }
+        shell.session?.(S.token);
         await boot();
       } catch (x) { if (err.isConnected) { err.textContent = x.message; btn.disabled = false; btn.textContent = "登录"; } }
     };
@@ -176,6 +311,7 @@
   function signOut(msg) {
     S.token = S.user = S.quizzes = S.contents = S.review = S.daily = S.health = null;
     try { localStorage.removeItem("mobile_token"); } catch { /* 无存储 */ }
+    shell.session?.("");
     cleanup?.(); cleanup = null; closeSheet?.();
     login(msg);
   }
@@ -187,6 +323,7 @@
       return;
     }
     if (history.state?.d === undefined) history.replaceState({ d: 0 }, ""); else depth = history.state.d;
+    shell.session?.(S.token);
     route();
   }
 
@@ -207,9 +344,9 @@
         ...(n ? [`<a class="row" href="#/review"><span class="lead">${ic("review")}</span><span class="m"><span class="h">${n} 篇译文等你复核</span><span class="s">通过后才能发布给团队</span></span><span class="go">去复核</span></a>`] : []),
         ...results.map((q) => `<a class="row" href="#/result/${q.id}"><span class="lead ok">${ic("check")}</span><span class="m"><span class="h">${esc(q.title)}</span><span class="s">成绩已发布</span></span><span class="go quiet">看成绩</span></a>`),
       ];
-      const total = todo.length + (n ? 1 : 0) + results.length + (urgent ? 1 : 0);
-      return `<header class="top"><div class="eyebrow">${d.getMonth() + 1}月${d.getDate()}日 星期${"日一二三四五六"[d.getDay()]}</div><h1>${esc(S.user.display_name || S.user.username)}，${total ? `有 ${total} 件事待办` : "今天没有待办"}</h1></header>
-        ${rows.length ? `<div class="list">${rows.join("")}</div>` : ""}${dailyToday()}
+      const name = S.user.display_name || S.user.username;
+      return `<header class="top"><div class="eyebrow">${d.getMonth() + 1}月${d.getDate()}日 星期${"日一二三四五六"[d.getDay()]}</div><h1>今日</h1><a class="avatar" href="#/me" aria-label="我的">${esc([...name][0] || "")}</a></header>
+        ${featured()}${rows.length ? `<div class="sec"><h2>待办</h2></div><div class="list">${rows.join("")}</div>` : ""}
         <div class="sec"><h2>最近更新</h2>${S.contents.length > 5 ? '<a href="#/learn">全部内容</a>' : ""}</div>
         ${S.contents.length ? `<div class="list">${S.contents.slice(0, 5).map(contentRow).join("")}</div>` : empty("还没有学习内容", "有人在网页端发布课程或资料后，会显示在这里")}`;
     };
@@ -220,6 +357,7 @@
   /* ── 每日文章 ───────────────────────────────────────── */
   const todayItems = () => (S.daily?.items || []).filter((x) => x.day === S.daily.today);
   const unreadToday = () => todayItems().filter((x) => !x.read);
+  const FS = [0.88, 1, 1.12, 1.26, 1.42];
   const DIFF = ["", "入门", "初级", "中级", "高级", "专家"];
   /** 服务端给的是北京时间的日期，不经过时区换算。 */
   function dayName(day, today) {
@@ -227,13 +365,21 @@
     return gap === 0 ? "今天" : gap === 1 ? "昨天" : `${today && String(today).startsWith(y + "-") ? "" : y + "年"}${m}月${d}日`;
   }
   const dailyMeta = (x) => [x.source, `约 ${Number(x.minutes) || 1} 分钟`, DIFF[x.difficulty]].filter(Boolean).join(" · ");
-  function dailyToday() {
-    const d = S.daily;
-    if (!d?.configured) return "";
-    const xs = todayItems(), more = d.items.length ? '<a href="#/daily">往期文章</a>' : "";
-    if (xs.length) return `<div class="sec"><h2>今日文章</h2>${more}</div>${xs.map((x) => `<a class="today ${x.read ? "done" : ""}" href="#/daily/${x.id}"><span class="tags"><span class="tag hot">${esc(x.topic)}</span>${x.read ? '<span class="tag ok">已读</span>' : ""}</span><strong>${esc(x.title)}</strong><span class="s">${esc(dailyMeta(x))}</span></a>`).join("")}`;
-    const note = d.state === "waiting" ? `今日文章 ${esc(d.publish_at)} 发布` : d.state === "rest_day" ? "今天休息，可以看看往期文章" : "";
-    return note || more ? `<div class="sec"><h2>今日文章</h2>${more}</div>${note ? `<p class="hint">${note}</p>` : ""}` : "";
+  const heroCard = (x) => `<a class="hero-card a${x.art} ${x.small ? "small" : ""}" href="#${x.to}" data-hero="${x.to}"><canvas data-art="${x.art}" data-seed="${x.id * 13}" aria-hidden="true"></canvas><span class="hc-tag"><span>${esc(x.tag)}</span>${x.read ? "<span>已读</span>" : ""}</span>
+    <span class="hc-text"><span class="k">${esc(x.kind)}</span><strong>${esc(x.title)}</strong>${x.intro ? `<span class="intro">${esc(x.intro)}</span>` : ""}<span class="hc-foot"><span>${esc(x.meta)}</span><i>${x.read ? "再读" : "阅读"}</i></span></span></a>`;
+  const artOf = (topic) => (topic >= 1 && topic <= 6 ? topic : 0);
+  const dailyCard = (x, tag) => ({ id: x.id, art: artOf(x.topic_id), to: `/daily/${x.id}`, tag, kind: x.topic, title: x.title, intro: x.reason, meta: dailyMeta(x), read: x.read });
+  const contentCard = (c, tag) => ({ id: c.id, art: 0, to: `/learn/${c.id}`, tag, kind: c.kind === "course" ? "课程" : "资料", title: c.title, intro: c.description, meta: [c.creator_name, c.files?.length ? `${c.files.length} 个附件` : ""].filter(Boolean).join(" · ") });
+  /** 首页的推荐：今天的文章优先（没读的放大图），没有时推荐往期没读过的，再没有就推荐最新的课程或资料。 */
+  function featured() {
+    const d = S.daily, on = d?.configured, xs = [...todayItems()].sort((a, b) => a.read - b.read);
+    const note = !on || xs.length ? "" : d.state === "waiting" ? `今日文章 ${esc(d.publish_at)} 发布` : d.state === "rest_day" ? "今天休息，可以看看往期文章" : "";
+    let cards = xs.map((x, i) => ({ ...dailyCard(x, "今日文章"), small: i > 0 }));
+    if (!cards.length) {
+      const old = on && d.items.find((x) => !x.read), c = S.contents[0];
+      cards = old ? [dailyCard(old, "往期推荐")] : c ? [contentCard(c, "最新内容")] : [];
+    }
+    return `${note ? `<p class="hint" style="margin:0 0 12px">${note}</p>` : ""}${cards.map(heroCard).join("")}${on && d.items.length ? '<div class="sec"><h2>更多文章</h2><a href="#/daily">按主题看往期</a></div>' + (d.items.some((x) => x.day !== d.today) ? `<div class="list">${d.items.filter((x) => x.day !== d.today && !cards.some((c) => c.to === `/daily/${x.id}`)).slice(0, 3).map((x) => dailyRow(x, d.today)).join("")}</div>` : "") : ""}`;
   }
   const dailyRow = (x, today) => `<a class="row" href="#/daily/${x.id}"><span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc([dayName(x.day, today), x.topic, dailyMeta(x)].join(" · "))}</span></span>${x.read ? '<span class="tag ok">已读</span>' : ""}${ic("next")}</a>`;
   async function daily(ctx) {
@@ -250,11 +396,15 @@
     };
     cleanup = () => { acts = {}; };
     await load();
+    onSync = () => (items.length <= 20 && ctx.live() ? load() : null);
   }
   const link = (u, text) => (/^https:\/\//i.test(u || "") ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text);
   async function dailyItem(ctx) {
-    const id = Number(ctx.args[0]);
-    ctx.draw(navbar("", "/daily") + skeleton);
+    const id = Number(ctx.args[0]), key = `/daily/${id}`;
+    app.className = "no-tabs reader";
+    const top = (x) => `${heroNav(x.title, "/daily")}<div class="hero a${artOf(x.topic_id)}" data-hero="${key}"><canvas data-art="${artOf(x.topic_id)}" data-seed="${id * 13}" aria-hidden="true"></canvas><div><span class="k">${esc(x.topic)}</span><h1>${esc(x.title)}</h1><p>${esc(dailyMeta(x))}</p></div></div>`;
+    const known = S.daily?.items.find((i) => i.id === id);
+    ctx.draw((known ? top(known) + '<div class="leaf">' : navbar("", "/daily") + "<div>") + skeleton + "</div>");
     const x = await getJson(`/daily-articles/${id}`);
     if (!ctx.live()) return;
     let watch = null;
@@ -267,18 +417,25 @@
       if (ctx.live()) $("#readState").textContent = "已读完";
     };
     const paint = () => {
-      ctx.draw(`${navbar("", "/daily")}<article class="art"><span class="tag hot">${esc(x.topic)}</span><h1>${esc(x.title)}</h1><p class="by">${esc(dailyMeta(x))}</p>
-        ${x.reason ? `<details class="why-read"><summary>${x.original && !x.reposted ? "这一课讲什么" : "为什么推荐这篇<small>AI 生成</small>"}</summary><p>${esc(x.reason)}</p></details>` : ""}</article>
-        ${x.original ? "" : segs("readMode", [["zh", "译文"], ["pair", "对照原文"]])}
-        <div class="body-card read">${x.sections.filter((s, i) => !(x.original && !i && s.zh.trim() === `# ${x.title}`)).map((s) => { const same = String(s.en).trim() === String(s.zh).trim(); return `<div class="md">${MdLite.render(s.zh)}</div>${!x.original && S.readMode === "pair" && !same ? `<div class="src"><div class="md" lang="en">${MdLite.render(s.en)}</div></div>` : ""}`; }).join("")}</div>
+      const next = S.daily?.items.find((i) => !i.read && i.id !== id);
+      ctx.draw(`${top(x)}<div class="leaf">
+        ${x.reason ? `<details class="why-read"><summary>${x.original && !x.reposted ? "这一课讲什么" : "为什么推荐这篇<small>AI 生成</small>"}</summary><p>${esc(x.reason)}</p></details>` : ""}
+        <div class="read" style="--fs:${FS[S.fs]}">${x.sections.filter((s, i) => !(x.original && !i && s.zh.trim() === `# ${x.title}`)).map((s) => { const same = String(s.en).trim() === String(s.zh).trim(); return `<div class="md zh">${MdLite.render(s.zh)}</div>${!x.original && S.readMode === "pair" && !same ? `<div class="src"><div class="md en" lang="en">${MdLite.render(s.en)}</div></div>` : ""}`; }).join("")}</div>
         ${x.term_notes?.length ? `<div class="sec"><h2>术语注释</h2><span>编辑加注，非原文</span></div><div class="list">${x.term_notes.map((t) => `<div class="row term"><span class="m"><span class="h">${esc(t.zh)}<small lang="en">${esc(t.en)}</small></span>${t.note ? `<span class="s">${esc(t.note)}</span>` : ""}</span></div>`).join("")}</div>` : ""}
         <p class="credit">${x.original && !x.reposted ? "团队整理的课程，参考资料和许可见文中说明。" : `原文 ${link(x.url, `<span${x.reposted ? "" : ' lang="en"'}>${esc(x.source_title)}</span>`)}${x.author ? `，作者 ${esc(x.author)}` : ""}，来自 ${esc(x.source)}。<br>${x.reposted ? "本文为中文原文，未作改动。" : x.reviewed === false ? "本文为机器翻译，已通过自动检查，还没有人工复核，有疑问请对照原文。" : "本文为机器翻译并经人工复核，有改动。"}${x.license ? `许可：${link(x.license_url, esc(x.license))}。` : ""}`}</p>
-        <p class="hint" id="readState" role="status">${x.read ? "已读完" : ""}</p>`);
+        <p class="hint" id="readState" role="status">${x.read ? "已读完" : ""}</p>
+        ${next ? `<div class="sec"><h2>接着看</h2></div>${heroCard({ ...dailyCard(next, dayName(next.day, S.daily.today)), small: true })}` : ""}</div>
+        <div class="dock" role="group" aria-label="阅读设置">${x.original ? "" : `<button data-act="pair" aria-pressed="${S.readMode === "pair"}">对照原文</button>`}<button data-act="size" data-d="-1" aria-label="缩小文字" ${S.fs ? "" : "disabled"}>A−</button><button data-act="size" data-d="1" aria-label="放大文字" ${S.fs < FS.length - 1 ? "" : "disabled"}>A+</button></div>`);
+      if (x.term_notes?.length) for (const el of $$(".read .md")) markTerms(el, x.term_notes, el.classList.contains("en") ? "en" : "zh");
       watch?.disconnect();
       watch = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { watch.disconnect(); markRead(); } });
       watch.observe($(".credit"));
     };
-    acts = { seg: (b) => { S.readMode = b.dataset.v; paint(); } };
+    acts = {
+      pair: () => { S.readMode = S.readMode === "pair" ? "zh" : "pair"; paint(); },
+      size: (b) => { S.fs = Math.min(FS.length - 1, Math.max(0, S.fs + Number(b.dataset.d))); store.set("fs", S.fs); $(".read").style.setProperty("--fs", FS[S.fs]); $$("[data-act=size]").forEach((x) => { x.disabled = x.dataset.d < 0 ? !S.fs : S.fs === FS.length - 1; }); },
+      term: (b) => showTerm(b, x.term_notes[b.dataset.i]),
+    };
     cleanup = () => { acts = {}; watch?.disconnect(); };
     paint();
   }
@@ -306,20 +463,23 @@
   }
   const segs = (key, items) => `<div class="seg" role="group">${items.map(([k, t, n]) => `<button data-act="seg" data-key="${key}" data-v="${k}" aria-pressed="${S[key] === k}">${t}${n === undefined ? "" : `<i>${n}</i>`}</button>`).join("")}</div>`;
 
+  /** 附件怎么看：服务端能给 PDF 或 Markdown 的在线看，图片和文本直接看，其余交给手机上的其他应用。 */
+  const viewOf = (f) => (f.preview_kind && f.preview_kind !== "none" ? f.preview_kind : /\.(png|jpe?g|gif|webp)$/i.test(f.original_name) ? "image" : /\.(txt|csv)$/i.test(f.original_name) ? "text" : "none");
   async function article(ctx) {
     const id = Number(ctx.args[0]);
     if (!S.contents) { ctx.draw(navbar("", "/learn") + skeleton); await loadAll(); }
     const c = S.contents.find((x) => x.id === id);
     if (!c) return ctx.draw(navbar("", "/learn") + empty("内容不存在", "可能已被删除或取消发布"));
+    app.className = "no-tabs reader";
     const size = (n) => (n > 1048576 ? `${num(n / 1048576)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-    ctx.draw(`${navbar("", "/learn")}<article class="art"><span class="tag">${c.kind === "course" ? "课程" : "资料"}</span><h1>${esc(c.title)}</h1>
-      <p class="by">${esc(c.creator_name)} · ${when(c.created_at)}</p>${c.description ? `<p class="lede">${esc(c.description)}</p>` : ""}
-      ${c.body ? `<div class="body-card md">${MdLite.render(c.body, { breaks: true })}</div>` : ""}</article>
-      ${c.files?.length || c.resource_url ? `<div class="sec"><h2>附件与链接</h2></div><div class="list">${(c.files || []).map((f) => `<${f.previewable ? `a href="#/file/${f.id}"` : `button data-act="download" data-id="${f.id}" data-name="${esc(f.original_name)}"`} class="row"><span class="lead mute">${ic("file")}</span><span class="m"><span class="h">${esc(f.original_name)}</span><span class="s">${size(f.file_size)}，${f.previewable ? "点按预览" : "点按下载"}</span></span>${ic("next")}</${f.previewable ? "a" : "button"}>`).join("")}${c.resource_url && /^https?:\/\//i.test(c.resource_url) ? `<a class="row" href="${esc(c.resource_url)}" target="_blank" rel="noopener noreferrer"><span class="lead mute">${ic("link")}</span><span class="m"><span class="h">外部资源</span><span class="s">${esc(c.resource_url)}</span></span>${ic("next")}</a>` : ""}</div>` : ""}
-      ${quizzesOf(id).length ? `<div class="sec"><h2>随课答题</h2></div><div class="list">${quizzesOf(id).map(quizRow).join("")}</div>` : ""}`);
+    ctx.draw(`${heroNav(c.title, "/learn")}<div class="hero a0" data-hero="/learn/${id}"><canvas data-art="0" data-seed="${id * 13}" aria-hidden="true"></canvas><div><span class="k">${c.kind === "course" ? "课程" : "资料"}</span><h1>${esc(c.title)}</h1><p>${esc(c.creator_name)} · ${when(c.created_at)}</p></div></div>
+      <div class="leaf">${c.description ? `<p class="lede" style="margin:0">${esc(c.description)}</p>` : ""}${c.body ? `<div class="body-card md">${MdLite.render(c.body, { breaks: true })}</div>` : ""}
+      ${c.files?.length || c.resource_url ? `<div class="sec"><h2>附件与链接</h2></div><div class="list">${(c.files || []).map((f) => { const v = viewOf(f) !== "none"; return `<${v ? `a href="#/file/${f.id}"` : `button data-act="download" data-id="${f.id}" data-name="${esc(f.original_name)}"`} class="row"><span class="lead mute">${ic("file")}</span><span class="m"><span class="h">${esc(f.original_name)}</span><span class="s">${size(f.file_size)}，${v ? "点按查看" : shell.openAttachment ? "用其他应用打开" : "点按下载"}</span></span>${ic("next")}</${v ? "a" : "button"}>`; }).join("")}${c.resource_url && /^https?:\/\//i.test(c.resource_url) ? `<a class="row" href="${esc(c.resource_url)}" target="_blank" rel="noopener noreferrer"><span class="lead mute">${ic("link")}</span><span class="m"><span class="h">外部资源</span><span class="s">${esc(c.resource_url)}</span></span>${ic("next")}</a>` : ""}</div>` : ""}
+      ${quizzesOf(id).length ? `<div class="sec"><h2>随课答题</h2></div><div class="list">${quizzesOf(id).map(quizRow).join("")}</div>` : ""}</div>`);
   }
   async function download(id, name) {
     if (window.AndroidApp) {
+      if (shell.openAttachment) return toast(shell.openAttachment(Number(id), name, S.token) ? "正在下载，完成后自动打开" : "没有下载成功，请稍后重试");
       // WebView 不处理网页下载，由外壳交给系统；1.1.0 以前的外壳没有这个能力
       if (!AndroidApp.downloadAttachment) return toast("请安装新版 App 后下载，或在网页端下载");
       return toast(AndroidApp.downloadAttachment(Number(id), name || "", S.token) ? "已开始下载，完成后在通知栏打开" : "下载没有开始，请在网页端下载");
@@ -334,15 +494,78 @@
     if (!S.contents) { ctx.draw(navbar("", "/learn") + skeleton); await loadAll(); }
     const f = S.contents.flatMap((c) => c.files || []).find((x) => x.id === id);
     if (!f) return ctx.draw(navbar("", "/learn") + empty("附件不存在"));
-    const bar = navbar(f.original_name, "/learn", `<button data-act="download" data-id="${id}" data-name="${esc(f.original_name)}" style="padding:0 12px;font-size:15px;color:var(--accent-ink)">下载</button>`);
-    if (window.AndroidApp && f.preview_kind !== "markdown") return ctx.draw(`${bar}<div class="empty"><strong>${esc(f.original_name)}</strong><p>App 内不能直接显示这类文件，下载后用手机上的阅读软件打开。</p><button class="btn" data-act="download" data-id="${id}" data-name="${esc(f.original_name)}">下载</button></div>`);
-    ctx.draw(bar + skeleton);
-    const r = await api(`/learning/content-files/${id}/preview`);
-    if (f.preview_kind === "markdown") return ctx.draw(`${bar}<div class="body-card md">${MdLite.render(await r.text())}</div>`);
-    const url = URL.createObjectURL(await r.blob());
-    if (!ctx.live()) return URL.revokeObjectURL(url);
-    cleanup = () => URL.revokeObjectURL(url);
-    ctx.draw(`${bar}<div class="viewer"><iframe src="${url}" title="${esc(f.original_name)}"></iframe></div>`);
+    const kind = viewOf(f), get = (what) => api(`/learning/content-files/${id}/${what}`), office = /\.(pptx?|docx?|xlsx?)$/i.test(f.original_name);
+    const bar = navbar(f.original_name, "/learn", `<button data-act="download" data-id="${id}" data-name="${esc(f.original_name)}" style="padding:0 12px;font-size:15px;color:var(--accent-ink)">${shell.openAttachment ? "其他应用" : "下载"}</button>`);
+    const other = (why) => ctx.draw(`${bar}<div class="empty"><strong>${esc(f.original_name)}</strong><p>${esc(why)}</p><button class="btn" data-act="download" data-id="${id}" data-name="${esc(f.original_name)}">${shell.openAttachment ? "用其他应用打开" : "下载"}</button></div>`);
+    if (kind === "none") return other("这类文件不能直接显示，可以用手机上的阅读软件打开。");
+    app.className = "no-tabs";
+    ctx.draw(`${bar}<p class="hint" role="status">${office ? "正在打开。第一次查看要先转换格式，可能需要半分钟。" : "正在打开"}</p>${skeleton}`);
+    try {
+      if (kind === "markdown") return void ctx.draw(`${bar}<div class="body-card md">${MdLite.render(await (await get("preview")).text())}</div>`);
+      if (kind === "text") return void ctx.draw(`${bar}<div class="body-card"><pre class="plain">${esc((await (await get("download")).text()).slice(0, 500000))}</pre></div>`);
+      if (kind === "image") {
+        const url = URL.createObjectURL(await (await get("download")).blob());
+        if (!ctx.live()) return URL.revokeObjectURL(url);
+        cleanup = () => URL.revokeObjectURL(url);
+        return void ctx.draw(`${bar}<img class="shot" src="${url}" alt="${esc(f.original_name)}">`);
+      }
+      await pdf(ctx, bar, await (await get("preview")).arrayBuffer());
+    } catch (e) {
+      if (e.auth || !ctx.live()) return;
+      if (!e.status && !e.pdf) throw e; // 断网时给“重新加载”
+      other(e.pdf ? "文件损坏或加了密码，不能直接显示。" : e.message);
+    }
+  }
+  /** PDF 逐页画，只保留附近几页的画面；双指或按钮缩放，双击放大。 */
+  async function pdf(ctx, bar, data) {
+    const at = "/static/vendor/pdfjs/", lib = await import(at + "pdf.min.js");
+    lib.GlobalWorkerOptions.workerSrc = at + "pdf.worker.min.js";
+    const task = lib.getDocument({ data, cMapUrl: at + "cmaps/", cMapPacked: true, standardFontDataUrl: at + "standard_fonts/", isEvalSupported: false });
+    let doc, z = 1, timer = 0;
+    try { doc = await task.promise; } catch { throw Object.assign(new Error("PDF"), { pdf: true }); }
+    if (!ctx.live()) return task.destroy();
+    const first = (await doc.getPage(1)).getViewport({ scale: 1 });
+    if (!ctx.live()) return task.destroy();
+    ctx.draw(`${bar}<div class="pdf"><div>${Array.from({ length: doc.numPages }, (_, i) => `<div class="pg" data-n="${i + 1}" role="img" aria-label="第 ${i + 1} 页" style="aspect-ratio:${first.width}/${first.height}"></div>`).join("")}</div></div>
+      <div class="dock" role="group" aria-label="页码与缩放"><span id="pageNo" role="status">1 / ${doc.numPages}</span><button data-act="zoom" data-k="0.8" aria-label="缩小">−</button><button data-act="zoom" data-k="1.25" aria-label="放大">＋</button></div>`);
+    app.className = "no-tabs reader";
+    const box = $(".pdf"), inner = box.firstElementChild, near = new Set(), done = new Map();
+    async function render(el) {
+      const n = Number(el.dataset.n), w = Math.min(2600, Math.round(el.clientWidth * Math.min(devicePixelRatio || 1, 2.5)));
+      if (!w || Math.abs((done.get(n) || 0) - w) < 8) return;
+      done.set(n, w);
+      try {
+        const page = await doc.getPage(n), base = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: w / base.width });
+        if (!near.has(el) || !el.isConnected) return done.delete(n);
+        el.style.aspectRatio = `${base.width}/${base.height}`;
+        const c = document.createElement("canvas"); c.width = Math.round(v.width); c.height = Math.round(v.height);
+        await page.render({ canvasContext: c.getContext("2d"), viewport: v }).promise;
+        if (near.has(el) && done.get(n) === w) el.replaceChildren(c); else c.width = 0;
+      } catch { done.delete(n); }
+    }
+    const io = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { near.add(e.target); render(e.target); } else { near.delete(e.target); done.delete(Number(e.target.dataset.n)); for (const c of $$("canvas", e.target)) c.width = 0; e.target.replaceChildren(); } }, { rootMargin: "900px 600px" });
+    $$(".pg", box).forEach((el) => io.observe(el));
+    const count = () => { const mid = innerHeight / 2, all = $$(".pg", box), end = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 4, el = end ? all.at(-1) : all.find((p) => p.getBoundingClientRect().bottom > mid); if (el) $("#pageNo").textContent = `${el.dataset.n} / ${doc.numPages}`; };
+    /** 以 (x, y) 为中心缩放，手指下的内容不跑。 */
+    function zoom(next, x = innerWidth / 2, y = innerHeight / 2) {
+      next = Math.min(5, Math.max(1, next));
+      const r = inner.getBoundingClientRect(), k = next / z, dx = x - r.left, dy = y - r.top;
+      z = next; inner.style.setProperty("--z", z);
+      const top = inner.getBoundingClientRect().top;
+      box.scrollLeft += dx * (k - 1); scrollBy(0, dy * (k - 1) + (top - r.top));
+      clearTimeout(timer); timer = setTimeout(() => near.forEach(render), 180);
+    }
+    let pinch = null, tap = 0;
+    const span = (e) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    box.addEventListener("touchstart", (e) => { if (e.touches.length === 2) pinch = { d: span(e), z }; }, { passive: true });
+    box.addEventListener("touchmove", (e) => { if (!pinch || e.touches.length !== 2) return; e.preventDefault(); zoom((pinch.z * span(e)) / pinch.d, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2); }, { passive: false });
+    box.addEventListener("touchend", (e) => { if (e.touches.length < 2) pinch = null; });
+    box.addEventListener("click", (e) => { if (e.timeStamp - tap < 300) { zoom(z > 1.05 ? 1 : 2.2, e.clientX, e.clientY); tap = 0; } else tap = e.timeStamp; });
+    const turned = () => { clearTimeout(timer); timer = setTimeout(() => near.forEach(render), 200); }; // 横竖屏切换后按新宽度重画
+    addEventListener("resize", turned);
+    addEventListener("scroll", count, { passive: true });
+    acts = { zoom: (b) => zoom(z * Number(b.dataset.k)) };
+    cleanup = () => { acts = {}; clearTimeout(timer); io.disconnect(); removeEventListener("scroll", count); removeEventListener("resize", turned); task.destroy(); };
   }
 
   /* ── 考试 ───────────────────────────────────────────── */
@@ -468,8 +691,10 @@
     ctx.draw(view(null));
     const tab = S.reviewTab, d = await getJson(`/content-review/items?status=${tab}`);
     if (!ctx.live()) return;
-    S.review = { ...d, items: [] };
+    S.review = { ...S.review, ...d, items: tab === "pending" ? d.items : S.review?.items || [] };
     ctx.draw(view(d)); drawTabs("review");
+    // 待复核的列表 sync 时已经取到，直接用；“已处理”再取一次
+    onSync = async () => { const now = tab === "pending" ? S.review : await getJson(`/content-review/items?status=${tab}`); if (ctx.live() && now && !now.error) ctx.draw(view(now)); };
   }
   const cache = {};
   async function loadItem(id) { return (cache[id] = await getJson(`/content-review/items/${id}`)); }
@@ -504,6 +729,7 @@
         <div style="height:6px"></div>${segs("mode", [["pair", "对照"], ["zh", "只看译文"], ["en", "只看原文"]])}<div>${x.sections.map(pair).join("")}</div>
         ${x.term_notes?.length ? `<div class="sec"><h2>术语注释</h2><span>编辑加注，非原文</span></div><div class="list">${x.term_notes.map((t, i) => { const v = { ...t, ...rev.notes[i] }, inner = `<span class="m"><span class="h">${esc(v.zh)}<small lang="en">${esc(t.en)}</small></span><span class="s">${esc(v.note) || "暂无注释"}</span>${rev.notes[i] ? '<span class="tags"><span class="tag ok">已修改</span></span>' : ORIGIN[t.origin] ? `<span class="tags"><span class="tag">${ORIGIN[t.origin]}</span></span>` : ""}</span>`; return can ? `<a class="row term" href="#/review/${id}/note/${i}">${inner}${ic("next")}</a>` : `<div class="row term">${inner}</div>`; }).join("")}</div>` : ""}
         ${n ? `<div class="actions"><div><button class="btn line" data-act="drop">放弃修改</button><button class="btn" data-act="saveRev">保存 ${n} 处修改</button></div></div>` : pending ? `<div class="actions"><div><a class="btn line" href="#/review/${id}/reject">退回</a><a class="btn" href="#/review/${id}/allow">通过</a></div></div>` : ""}`);
+      if (x.term_notes?.length) { const notes = x.term_notes.map((t, i) => ({ ...t, ...rev.notes[i] })); for (const el of $$(".pair .md")) markTerms(el, notes, el.lang === "en" ? "en" : "zh"); }
     };
     acts = {
       flag: () => { cursor = (cursor + 1) % flagged.length; $("#s" + flagged[cursor])?.scrollIntoView({ block: "start" }); },
@@ -521,6 +747,7 @@
         } catch (e) { if (!e.auth) { toast(e.message); b.disabled = false; } }
       },
     };
+    acts.term = (b) => showTerm(b, { ...x.term_notes[b.dataset.i], ...rev.notes[b.dataset.i] });
     cleanup = () => { acts = {}; clearTimeout(timer); };
     paint();
     if (x.gate_status === "audit_required") timer = setTimeout(() => ctx.live() && route(), 8000);
@@ -599,14 +826,15 @@
       const name = S.user.display_name || S.user.username;
       return `<header class="top"><h1>${esc(name)}</h1><div class="eyebrow">${name !== S.user.username ? esc(S.user.username) + "，" : ""}${isAdmin() ? "管理员" : "组员"}</div></header>
         <div class="list"><div class="row"><span class="m"><span class="h">参加过的考试</span></span><span class="val">${done.length} 场</span></div><div class="row"><span class="m"><span class="h">平均得分率</span></span><span class="val">${avg === null ? "暂无成绩" : avg + "%"}</span></div></div>
-        <div class="sec"><h2>设置</h2></div><div class="list">${window.AndroidApp ? `<button class="row" data-act="server"><span class="lead mute">${ic("server")}</span><span class="m"><span class="h">服务器地址</span><span class="s">${esc(location.host)}</span></span>${ic("next")}</button>` : ""}<button class="row" data-act="logout"><span class="lead mute">${ic("exit")}</span><span class="m"><span class="h">退出登录</span></span></button></div>`;
+        <div class="sec"><h2>设置</h2></div><div class="list">${shell.setReminder ? `<button class="row" role="switch" aria-checked="${!!shell.reminderOn()}" data-act="remind"><span class="lead mute">${ic("bell")}</span><span class="m"><span class="h">每日文章提醒</span><span class="s">有新文章时在本机提醒，每天最多一次</span></span><span class="switch" aria-hidden="true"></span></button>` : ""}${window.AndroidApp ? `<button class="row" data-act="server"><span class="lead mute">${ic("server")}</span><span class="m"><span class="h">服务器地址</span><span class="s">${esc(location.host)}</span></span>${ic("next")}</button>` : ""}<button class="row" data-act="logout"><span class="lead mute">${ic("exit")}</span><span class="m"><span class="h">退出登录</span></span></button></div>${shell.version ? `<p class="hint" style="text-align:center;margin-top:20px">版本 ${esc(shell.version())}</p>` : ""}`;
     });
   }
 
   /* ── 点击分发 ───────────────────────────────────────── */
   let acts = {};
   const common = {
-    back: (b) => back(b.dataset.to), reload: () => route(), boot: () => boot(), server: () => window.AndroidApp?.openSettings(),
+    back: (b) => back(b.dataset.to), reload: () => route(),
+    remind: (b) => { const on = b.getAttribute("aria-checked") !== "true"; b.setAttribute("aria-checked", on); shell.setReminder(on, S.token); }, boot: () => boot(), server: () => window.AndroidApp?.openSettings(),
     seg: (b) => { S[b.dataset.key] = b.dataset.v; app.dataset.k = path(); if (b.dataset.key === "learnTab" || b.dataset.key === "examTab" || b.dataset.key === "reviewTab") route(); },
     download: (b) => download(b.dataset.id, b.dataset.name).catch((e) => { if (!e.auth) toast(e.message); }),
     // 只清本机登录：/auth/logout 会连网页端会话一起注销
@@ -616,5 +844,7 @@
   // 软键盘弹出时外壳不一定会缩小页面，把输入框移到上半屏
   app.addEventListener("focusin", (e) => { if (e.target.matches("textarea")) setTimeout(() => e.target.isConnected && e.target.getBoundingClientRect().top > innerHeight * 0.4 && scrollBy(0, e.target.getBoundingClientRect().top - innerHeight * 0.25), 250); });
 
+  /** 外壳回报通知权限的结果。 */
+  window.onReminder = (on) => { $("[data-act=remind]")?.setAttribute("aria-checked", !!on); toast(on ? "有新文章时会提醒你" : "通知权限没有打开，请在系统设置里允许"); };
   boot();
 })();

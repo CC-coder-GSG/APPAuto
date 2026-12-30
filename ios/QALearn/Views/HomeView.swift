@@ -2,7 +2,6 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(AppModel.self) private var model
-    @Namespace private var zoom
     @State private var showMe = false
 
     var body: some View {
@@ -20,28 +19,35 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var daily: some View {
-        let d = model.daily
-        if d.configured, !(d.items.isEmpty && d.state != "waiting" && d.state != "rest_day") {
+        let d = model.daily, cards = Feature.pick(d, model.contents)
+        VStack(alignment: .leading, spacing: 14) {
+            if d.configured, d.todayItems.isEmpty, d.state == "waiting" || d.state == "rest_day" {
+                Text(d.state == "waiting" ? "今日文章 \(d.publishAt ?? "") 发布" : "今天休息，可以看看往期文章").font(.subheadline).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
+            }
+            ForEach(cards) { x in
+                NavigationLink(value: x.route) { FeatureCard(item: x, small: x.id != cards.first?.id) }.buttonStyle(PressStyle()).zoomSource(x.route).shadow(color: .black.opacity(0.16), radius: 18, y: 8)
+            }
+        }
+        let more = d.items.filter { x in x.day != d.today && !cards.contains { $0.route == .daily(x.id) } }
+        if d.configured, !d.items.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(d.todayItems) { x in
-                    NavigationLink(value: Route.daily(x.id)) { DailyHero(card: x) }.buttonStyle(.plain).matchedTransitionSource(id: x.id, in: zoom)
-                }
-                if d.todayItems.isEmpty {
-                    Notice(icon: d.state == "rest_day" ? "cup.and.saucer" : "clock", text: d.state == "waiting" ? "今日文章 \(d.publishAt ?? "") 发布" : d.state == "rest_day" ? "今天休息，可以看看往期文章" : "今天没有新文章")
-                }
-                if !d.items.isEmpty {
-                    NavigationLink(value: Route.archive) { Label("往期文章", systemImage: "books.vertical").font(.subheadline.weight(.medium)).padding(.horizontal, 6).frame(minHeight: 30) }
-                        .buttonStyle(.glass)
-                }
+                SectionTitle("更多文章") { NavigationLink("往期文章", value: Route.archive) }
+                if !more.isEmpty { RowList(data: Array(more.prefix(3))) { DailyRow(card: $0, today: d.today) } }
             }
         }
     }
 
     @ViewBuilder private var todo: some View {
         let results = model.newResults
-        if !model.todo.isEmpty || model.pendingReviews > 0 || !results.isEmpty {
+        if !model.todo.isEmpty || model.pendingReviews > 0 || !results.isEmpty || !model.alerts.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle("待办")
+                if let first = model.alerts.first {
+                    NavigationLink(value: Route.health) {
+                        HStack(spacing: 14) { Lead(icon: "flag", tint: model.alerts.contains(where: \.isError) ? .bad : .accentColor); RowText(title: first.title, note: model.alerts.count > 1 ? "还有 \(model.alerts.count - 1) 项运行异常" : "运行异常"); Chevron() }.padding(16)
+                    }
+                    .buttonStyle(.plain).card()
+                }
                 if !model.todo.isEmpty { RowList(data: model.todo) { q in QuizRow(quiz: q, icon: true) } }
                 if model.pendingReviews > 0 {
                     Button { model.tab = .review } label: {
@@ -64,26 +70,41 @@ struct HomeView: View {
     }
 }
 
-struct DailyHero: View {
-    let card: DailyCard
+/// 按下时整张卡片轻微缩小。
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed ? 0.97 : 1).animation(.smooth(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
+private struct ZoomSource: ViewModifier {
+    let id: Route
+    @Environment(\.zoomSpace) private var space
+    func body(content: Content) -> some View { if let space { content.matchedTransitionSource(id: id, in: space) { $0.clipShape(.rect(cornerRadius: 30, style: .continuous)) } } else { content } }
+}
+private extension View { func zoomSource(_ id: Route) -> some View { modifier(ZoomSource(id: id)) } }
+
+/// 采集、翻译等环节的异常，只对管理员显示。
+struct HealthView: View {
+    @Environment(AppModel.self) private var model
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(card.topic).font(.footnote.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 6).glassEffect(.regular, in: .capsule)
-                Spacer()
-                if card.read { Label("已读", systemImage: "checkmark").font(.footnote.weight(.semibold)) }
+        Page {
+            if model.alerts.isEmpty { ContentUnavailableView("一切正常", systemImage: "checkmark.circle", description: Text("采集、评估、翻译和备份都在运行")) } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(model.alerts.enumerated()), id: \.offset) { i, x in
+                        HStack(alignment: .top, spacing: 14) {
+                            Lead(icon: "flag", tint: x.isError ? .bad : .accentColor)
+                            RowText(title: x.title, note: x.since.map { "从 \(When.text($0)) 开始" } ?? "")
+                        }
+                        .padding(16)
+                        if let d = x.detail?.nilIfBlank { Text(d).font(.subheadline).foregroundStyle(Color.inkSoft).frame(maxWidth: .infinity, alignment: .leading).padding([.horizontal, .bottom], 16) }
+                        if i < model.alerts.count - 1 { Divider().padding(.leading, 16) }
+                    }
+                }
+                .card()
             }
-            Text(card.title).font(.title.bold()).lineSpacing(3).multilineTextAlignment(.leading).padding(.top, 44)
-            Text(card.meta).font(.subheadline).opacity(0.85).padding(.top, 8)
-            HStack {
-                Text(card.read ? "再读一遍" : "开始阅读").font(.headline)
-                Image(systemName: "arrow.right").font(.subheadline.bold())
-            }
-            .padding(.horizontal, 20).frame(minHeight: 46).glassEffect(.regular.interactive(), in: .capsule).padding(.top, 22)
         }
-        .foregroundStyle(.white).padding(22).frame(maxWidth: .infinity, alignment: .leading)
-        .background(BrandMesh()).clipShape(.rect(cornerRadius: 32, style: .continuous)).contentShape(.rect(cornerRadius: 32))
-        .environment(\.colorScheme, .dark).accessibilityElement(children: .combine)
+        .navigationTitle("运行异常").refreshable { await model.loadHealth() }
     }
 }
 
@@ -102,7 +123,7 @@ struct MeView: View {
             Form {
                 Section {
                     HStack(spacing: 16) {
-                        Text(String(model.user?.name.prefix(1) ?? "")).font(.title2.bold()).foregroundStyle(.white).frame(width: 58, height: 58).background(BrandMesh()).clipShape(.circle).accessibilityHidden(true)
+                        Text(String(model.user?.name.prefix(1) ?? "")).font(.title2.bold()).foregroundStyle(.white).frame(width: 58, height: 58).background(Color.accentColor).clipShape(.circle).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(model.user?.name ?? "").font(.title3.bold())
                             Text([model.user?.username == model.user?.name ? nil : model.user?.username, model.user?.isAdmin == true ? "管理员" : "组员"].compactMap(\.self).joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)

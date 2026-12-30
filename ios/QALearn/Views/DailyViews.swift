@@ -81,7 +81,6 @@ private struct DailyReader: View {
     @AppStorage("readerPair") private var pair = false
     @AppStorage("readerSize") private var size = 0
     @State private var saving = false
-    @State private var titleGone = false
     @State private var reminder = Reminder.isOn
 
     private var textSize: DynamicTypeSize {
@@ -90,34 +89,38 @@ private struct DailyReader: View {
     }
 
     var body: some View {
-        ScrollView {
+        ArtPage(topic: ArtView.scene(article.topicId), seed: article.id * 13, kind: article.topic, title: article.title, meta: article.card.meta) {
             LazyVStack(alignment: .leading, spacing: 14) {
-                header
-                ForEach(Array(article.sections.enumerated()), id: \.offset) { _, s in
-                    MarkdownView(s.zh)
-                    if pair, !s.isSame {
-                        MarkdownView(s.en, soft: true).font(.subheadline).padding(.leading, 14)
+                if let reason = article.reason?.nilIfBlank { why(reason) }
+                ForEach(Array(article.shownSections.enumerated()), id: \.offset) { _, s in
+                    MarkdownView(s.zh, notes: article.termNotes)
+                    if pair, article.original != true, !s.isSame {
+                        MarkdownView(s.en, soft: true, notes: article.termNotes, english: true).font(.subheadline).padding(.leading, 14)
                             .overlay(alignment: .leading) { Capsule().fill(Color.accentColor.opacity(0.4)).frame(width: 3) }
                             .environment(\.locale, Locale(identifier: "en")).padding(.bottom, 6)
                     }
                 }
                 TermNotes(notes: article.termNotes).padding(.top, 18)
                 credit
+                if let next = model.daily.items.first(where: { !$0.read && $0.id != article.id }) {
+                    SectionTitle("接着看").padding(.top, 14)
+                    NavigationLink(value: Route.daily(next.id)) { FeatureCard(item: Feature(next, tag: When.day(next.day, today: model.daily.today)), small: true) }.buttonStyle(.plain)
+                }
             }
-            .dynamicTypeSize(textSize).page()
+            .dynamicTypeSize(textSize)
         }
-        .background(Backdrop())
-        .navigationTitle(titleGone ? article.title : "")
         .toolbar {
-            ToolbarItem(placement: .bottomBar) {
-                Toggle(isOn: $pair.animation(.smooth)) { Label("对照原文", systemImage: "character.book.closed") }.accessibilityIdentifier("pair")
+            if article.original != true {
+                ToolbarItem(placement: .bottomBar) {
+                    Toggle(isOn: $pair.animation(.smooth)) { Label("对照原文", systemImage: "character.book.closed") }.accessibilityIdentifier("pair")
+                }
+                ToolbarSpacer(.flexible, placement: .bottomBar)
             }
-            ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItemGroup(placement: .bottomBar) {
                 Button("缩小文字", systemImage: "textformat.size.smaller") { size = max(-3, size - 1) }.disabled(size <= -3)
                 Button("放大文字", systemImage: "textformat.size.larger") { size = min(4, size + 1) }.disabled(size >= 4)
             }
-            if let url = article.url?.webURL {
+            if !article.isLesson, let url = article.url?.webURL {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) { ShareLink("分享原文链接", item: url) }
             }
@@ -125,31 +128,30 @@ private struct DailyReader: View {
         .sensoryFeedback(.success, trigger: article.read) { !$0 && $1 }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Tag(article.topic, .accentColor)
-            Text(article.title).font(.largeTitle.bold()).lineSpacing(3).textSelection(.enabled).accessibilityAddTraits(.isHeader)
-                .onScrollVisibilityChange(threshold: 0.1) { titleGone = !$0 }
-            Text(DailyCard(id: article.id, day: "", topicId: nil, topic: "", title: "", source: article.source, minutes: article.minutes, difficulty: article.difficulty, read: false).meta).font(.subheadline).foregroundStyle(Color.inkSoft)
-            if let reason = article.reason?.nilIfBlank {
-                DisclosureGroup {
-                    Text(reason).font(.subheadline).foregroundStyle(Color.inkSoft).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
-                } label: { HStack { Text("为什么推荐这篇"); Text("AI 生成").font(.footnote).foregroundStyle(.secondary) }.font(.subheadline.weight(.medium)) }
-                .padding(14).background(Color.surface, in: .rect(cornerRadius: 18, style: .continuous))
+    private func why(_ reason: String) -> some View {
+        DisclosureGroup {
+            Text(reason).font(.subheadline).foregroundStyle(Color.inkSoft).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+        } label: {
+            HStack {
+                Text(article.isLesson ? "这一课讲什么" : "为什么推荐这篇")
+                if !article.isLesson { Text("AI 生成").font(.footnote).foregroundStyle(.secondary) }
             }
+            .font(.subheadline.weight(.medium)).foregroundStyle(Color.primary)
         }
-        .padding(.bottom, 10)
+        .padding(14).background(Color.sunken, in: .rect(cornerRadius: 18, style: .continuous)).padding(.bottom, 4)
     }
 
     private var credit: some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider().padding(.vertical, 8)
-            if let t = article.sourceTitle?.nilIfBlank {
-                if let u = article.url?.webURL { Link(destination: u) { Text("原文：\(t)").multilineTextAlignment(.leading) } } else { Text("原文：\(t)") }
+            if !article.isLesson {
+                if let t = article.sourceTitle?.nilIfBlank {
+                    if let u = article.url?.webURL { Link(destination: u) { Text("原文：\(t)").multilineTextAlignment(.leading) } } else { Text("原文：\(t)") }
+                }
+                Text([article.author?.nilIfBlank.map { "作者 \($0)" }, "来自 \(article.source)"].compactMap(\.self).joined(separator: "，"))
             }
-            Text([article.author?.nilIfBlank.map { "作者 \($0)" }, "来自 \(article.source)"].compactMap(\.self).joined(separator: "，"))
-            Text("本文为机器翻译并经人工复核，有改动。")
-            if let l = article.license?.nilIfBlank {
+            Text(article.statement)
+            if !article.isLesson, let l = article.license?.nilIfBlank {
                 if let u = article.licenseUrl?.webURL { Link("许可：\(l)", destination: u) } else { Text("许可：\(l)") }
             }
             if article.read { Label("已读完", systemImage: "checkmark.circle.fill").foregroundStyle(Color.good).font(.subheadline.weight(.semibold)).padding(.top, 8) }

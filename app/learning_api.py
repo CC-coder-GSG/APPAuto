@@ -1,6 +1,7 @@
 import json
 import mimetypes
 import re
+import threading
 import unicodedata
 import uuid
 from datetime import datetime
@@ -28,7 +29,7 @@ from app.models import (
     User,
 )
 from app.services.staff_scope import present_since_clause
-from app.utils.office_convert import convert_to_pdf
+from app.utils.office_convert import CONVERTIBLE_EXTS, convert_to_pdf, soffice_available
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -254,7 +255,7 @@ def _attachment_dict(item: LearningContentAttachment) -> dict:
     ext = (item.file_ext or "").lower()
     preview_kind = (
         "pdf"
-        if item.preview_pdf_path or ext == ".pdf"
+        if item.preview_pdf_path or ext == ".pdf" or (ext in CONVERTIBLE_EXTS and soffice_available())
         else "markdown"
         if ext in {".md", ".markdown"}
         else "none"
@@ -294,6 +295,29 @@ def _resolve_stored_path(relative_path: str) -> Path:
     if path != root and root not in path.parents:
         raise HTTPException(status_code=404, detail="文件路径无效")
     return path
+
+
+# 转不出来的文件（损坏、加密）本次运行内不再反复尝试
+_unconvertible: set[int] = set()
+_convert_lock = threading.Lock()
+
+
+def _ensure_office_preview(db: Session, item: LearningContentAttachment) -> bool:
+    """首次预览时才转换：上传时没装 LibreOffice 的旧附件也能看。结果存盘，只转一次。"""
+    with _convert_lock:
+        db.refresh(item)  # 等锁期间别的请求可能已经转好
+        if item.preview_pdf_path:
+            return True
+        source = _resolve_stored_path(item.file_path)
+        if item.id in _unconvertible or not source.is_file() or not soffice_available():
+            return False
+        pdf = convert_to_pdf(source, source.parent)
+        if pdf is None:
+            _unconvertible.add(item.id)
+            return False
+        item.preview_pdf_path = str(pdf.relative_to(PROJECT_ROOT)).replace("\\", "/")
+        db.commit()
+        return True
 
 
 def _remove_attachment_files(item: LearningContentAttachment) -> None:
@@ -506,6 +530,8 @@ def create_learning_router(current_user_dependency: Callable) -> APIRouter:
         attachment = get_attachment(db, file_id)
         require_content_access(attachment.content, current_user)
         ext = (attachment.file_ext or "").lower()
+        if not attachment.preview_pdf_path and ext in CONVERTIBLE_EXTS and not _ensure_office_preview(db, attachment):
+            raise HTTPException(status_code=409, detail="这个文件暂时不能在线预览，请下载查看")
         if attachment.preview_pdf_path:
             relative_path = attachment.preview_pdf_path
             media_type = "application/pdf"

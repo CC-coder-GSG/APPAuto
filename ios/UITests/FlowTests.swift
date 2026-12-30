@@ -46,7 +46,7 @@ import XCTest
         XCTAssertTrue(find(app.descendants(matching: .any)["loginError"].firstMatch).label.count > 0)
         app.secureTextFields["密码"].tap()
         app.secureTextFields["密码"].typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + "admin\n")
-        find(text("开始阅读"), 15)
+        find(button("今日文章"), 15)
         shot("02-home")
         app.swipeUp(); shot("03-home-scrolled"); app.swipeDown(); app.swipeDown()
 
@@ -76,6 +76,41 @@ import XCTest
         app.searchFields.firstMatch.typeText("RTK")
         find(button("RTK 外业"))
         shot("16-search")
+    }
+
+    /// 卡片展开成文章 → 点术语弹注释 → 学习资料里打开 PPT → 新文章不用手动刷新
+    func testArticleExtras() async throws {
+        login("wangmin", "pass1234")
+        find(button("确定性模拟测试"), 15).tap()
+        find(text("分布式系统出了名地难以测试"))
+        shot("30-art")
+        let term = app.links["网络分区"].firstMatch
+        for _ in 0..<14 where !(term.exists && term.isHittable && term.frame.maxY < app.frame.height * 0.8) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(term.isHittable, "正文里没有可点的术语")
+        term.tap()
+        find(app.descendants(matching: .any)["termBubble"].firstMatch, 4)
+        shot("31-bubble")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        app.navigationBars.buttons.firstMatch.tap()
+
+        find(app.tabBars.buttons["学习"]).tap()
+        find(button("新人培训课件与参考资料")).tap()
+        find(button("测试基础培训.pptx"))
+        shot("32-files")
+        button("测试基础培训.pptx").tap()
+        find(app.navigationBars.containing(NSPredicate(format: "identifier CONTAINS 'pptx'")).firstMatch, 60)
+        shot("33-ppt")
+
+        guard let push = env["PUSH"], let url = URL(string: push) else { return }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.904, dy: 0.097)).tap() // 系统预览的关闭按钮
+        find(text("附件与链接"))
+        find(app.tabBars.buttons["今日"]).tap()
+        let title = "自动出现的文章\(Int.random(in: 100...999))"
+        var r = URLRequest(url: url); r.httpMethod = "POST"; r.httpBody = try JSONSerialization.data(withJSONObject: ["title": title, "topic": 4])
+        _ = try await URLSession.shared.data(for: r)
+        let arrived = button(title).waitForExistence(timeout: 110)
+        shot("34-pushed")
+        XCTAssertTrue(arrived, "新文章没有自动出现")
     }
 
     func testExam() {
@@ -123,7 +158,7 @@ import XCTest
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         app.launch()
         login("wangmin", "pass1234")
-        find(text("开始阅读"), 15)
+        find(button("今日文章"), 15)
         shot("17-large-home")
         app.tabBars.buttons["考试"].tap()
         find(app.segmentedControls.buttons["我出的"]).tap()

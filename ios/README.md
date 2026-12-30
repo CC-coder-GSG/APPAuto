@@ -2,7 +2,7 @@
 
 原生 SwiftUI，最低 iOS 26，界面使用系统的液态玻璃（Liquid Glass）。与安卓 App、手机网页使用同一套平台接口和账号。
 
-功能：今日文章与往期、课程与资料（含附件预览）、考试答题与成绩、出题人统计、译文复核（仅管理员）、搜索、每日文章提醒。出题、批阅和发布成绩仍在网页端。
+功能：今日文章与往期、课程与资料（含附件预览）、考试答题与成绩、出题人统计、译文复核与运行异常（仅管理员）、搜索、每日文章提醒、正文术语注释。出题、批阅和发布成绩仍在网页端。
 
 ## 装到自己的 iPhone
 
@@ -10,10 +10,10 @@
 
 1. 拉取代码并打开工程：
 
-       git clone -b feat/ios-app git@github.com:CC-coder-GSG/APPAuto.git
+       git clone -b feat/postgresql-adaptation git@github.com:CC-coder-GSG/APPAuto.git
        open APPAuto/ios/QALearn.xcodeproj
 
-   已有仓库时，在仓库目录执行 `git fetch && git switch feat/ios-app && git pull`。
+   已有仓库时，在仓库目录执行 `git fetch && git switch feat/postgresql-adaptation && git pull`。
 2. iPhone 用数据线连接 Mac，在手机上点“信任”；在“设置 → 隐私与安全性 → 开发者模式”中打开开发者模式（会重启）。
 3. Xcode 左侧选中 QALearn 工程 → 目标 QALearn → Signing & Capabilities，确认 Team 是自己的账号。提示标识符已被占用时，把 Bundle Identifier 改成别的名字。
 4. 顶部选择自己的 iPhone，按 Command + R。
@@ -36,6 +36,7 @@
 |---|---|
 | `QALearn/Core` | 接口、数据模型、草稿与登录保存、Markdown、提醒 |
 | `QALearn/Views` | 各页面；`Components.swift` 是共用控件 |
+| `tools` | `topic-art.cjs` 从网页的画面代码生成 `Views/TopicArt.swift`；改画面只改 `frontend/js/topic-art.js`，再运行 `node ios/tools/topic-art.cjs` |
 | `QALearn/Resources` | 颜色（明暗两套）和 Icon Composer 图标 |
 | `Tests` / `UITests` | 单元测试 / 端到端流程 |
 

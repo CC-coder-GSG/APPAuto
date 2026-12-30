@@ -21,6 +21,7 @@ struct ReviewListView: View {
         .onChange(of: tab) { list = nil }
         .task(id: tab) { await load() }
         .onAppear { if list != nil { Task { await load() } } }
+        .onChange(of: model.reviewVersion) { Task { await load() } }
         .refreshable { await load() }
     }
 
@@ -138,6 +139,8 @@ struct ReviewDetailView: View {
         ForEach((x.errors + x.flags).filter { $0.section == nil }, id: \.self) { Notice(icon: "flag", text: "\($0.label)：\($0.hint)") }
     }
 
+    private func terms(_ x: ReviewItem) -> [TermNote] { x.termNotes.enumerated().map { draft.notes[$0] ?? $1 } }
+
     private func section(_ x: ReviewItem, _ s: ReviewItem.Section) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
@@ -147,8 +150,8 @@ struct ReviewDetailView: View {
                 ForEach(Array(Set(s.flags.map(\.label))).sorted(), id: \.self) { Tag($0, .accentColor) }
             }
             .font(.footnote).foregroundStyle(Color.inkSoft)
-            if mode != "en" || s.isSame { MarkdownView(draft.sections[s.no] ?? s.target) }
-            if mode != "zh", !s.isSame { if mode == "pair" { Divider() }; MarkdownView(s.source, soft: mode == "pair") }
+            if mode != "en" || s.isSame { MarkdownView(draft.sections[s.no] ?? s.target, notes: terms(x)) }
+            if mode != "zh", !s.isSame { if mode == "pair" { Divider() }; MarkdownView(s.source, soft: mode == "pair", notes: terms(x), english: true) }
             ForEach(s.flags, id: \.self) { Text($0.hint).font(.footnote).foregroundStyle(Color.accentColor) }
             if x.isEditable, mode != "en", !(s.isSame && s.isCode) { Button("修改这一段", systemImage: "pencil") { editing = .section(s.no) }.font(.subheadline) }
         }

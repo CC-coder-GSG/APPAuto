@@ -1,291 +1,415 @@
 package com.omniqa.learning;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.os.Environment;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.InputType;
-import android.view.Gravity;
+import android.os.Environment;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
-import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 import android.widget.Toast;
 
-public class MainActivity extends Activity {
-    private static final String PREFS = "omniqa_settings";
-    private static final String SERVER_URL = "server_url";
-    // 与页面 mobile.css 的配色一致
-    private static final int CANVAS = Color.rgb(244, 243, 241);
-    private static final int INK = Color.rgb(28, 25, 23);
-    private static final int ACCENT = Color.rgb(204, 78, 11);
-    private WebView webView;
-    private String configuredBase;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
 
+/**
+ * 学习 App 的外壳：全屏显示平台的 /mobile 页面。
+ *
+ * 页面一直铺到状态栏、挖孔和手势条下面，外壳只把这些区域的尺寸告诉页面（window.onInsets），
+ * 由页面决定哪些内容要避开；软键盘由外壳让出位置。服务器设置和连接失败页见 ServerPanel。
+ */
+public class MainActivity extends Activity {
+    static final String PREFS = "omniqa_settings";
+    static final String SERVER_URL = "server_url";
+    static final String DEFAULT_SERVER = "https://qa.geonest.site";
+    private static final int ASK_NOTIFY = 7;
+
+    private FrameLayout root;
+    private FrameLayout webHolder;
+    private WebView webView;
+    private ServerPanel panel;
+    private View cover;
+    private volatile String base;
+    private volatile String insetText = "0,0,0,0";
+    private volatile String pendingToken = "";
+    /** 服务器上的页面还是旧版、不认识安全距离时，由外壳留出边距。 */
+    private boolean oldPage;
+    private boolean lightBars;
+    private int[] insets = {0, 0, 0, 0, 0};
+    private final Set<Long> opening = new HashSet<>();
+
+    @SuppressLint("UnspecifiedRegisterReceiverFlag") // 收的是系统下载广播，13 以下没有这个参数
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            getWindow().setDecorFitsSystemWindows(false);
+        fillScreen();
+        base = prefs().getString(SERVER_URL, "");
+        if (base.isEmpty()) base = DEFAULT_SERVER;
+
+        root = new FrameLayout(this);
+        root.setBackgroundColor(getColor(R.color.canvas));
+        webHolder = new FrameLayout(this);
+        root.addView(webHolder, fill());
+        root.setOnApplyWindowInsetsListener((v, w) -> onInsets(w));
+        setContentView(root);
+
+        IntentFilter done = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(downloads, done, Context.RECEIVER_EXPORTED);
+        else registerReceiver(downloads, done);
+
+        String page = state != null ? state.getString("page") : pageOf(getIntent());
+        openWeb(page);
+        Reminder.schedule(this);
+    }
+
+    private SharedPreferences prefs() { return getSharedPreferences(PREFS, MODE_PRIVATE); }
+
+    static FrameLayout.LayoutParams fill() { return new FrameLayout.LayoutParams(-1, -1); }
+
+    /* ── 全屏与安全区 ── */
+
+    private void fillScreen() {
+        Window w = getWindow();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams p = w.getAttributes();
+            p.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            w.setAttributes(p);
         }
-        configuredBase = getSharedPreferences(PREFS, MODE_PRIVATE).getString(SERVER_URL, "");
-        if (configuredBase.isEmpty()) showServerSettings(); else showWebApp();
+        w.setStatusBarColor(Color.TRANSPARENT);
+        // 8.0 以前导航栏图标只能是白色，垫一层半透明底色
+        w.setNavigationBarColor(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? Color.TRANSPARENT : 0x66000000);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            w.setNavigationBarContrastEnforced(false);
+            w.setStatusBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) w.setDecorFitsSystemWindows(false);
+        setBars(isDark());
     }
 
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+    private boolean isDark() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    private TextView text(String value, int size) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(INK);
-        return view;
+    /** light 为真时状态栏用浅色图标（顶部是深色画面或深色模式）。底部图标只跟随深浅色模式。 */
+    private void setBars(boolean light) {
+        lightBars = light;
+        boolean top = light || panel != null || cover != null;
+        View decor = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController c = decor.getWindowInsetsController();
+            if (c == null) return;
+            int s = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS, n = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            c.setSystemBarsAppearance((top ? 0 : s) | (isDark() || panel != null || cover != null ? 0 : n), s | n);
+        } else {
+            int f = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            if (!top) f |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isDark() && panel == null && cover == null) f |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility(f);
+        }
     }
 
-    private GradientDrawable rounded(int color, int strokeColor) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(color);
-        shape.setCornerRadius(dp(12));
-        if (strokeColor != 0) shape.setStroke(dp(1), strokeColor);
-        return shape;
+    private WindowInsets onInsets(WindowInsets w) {
+        int keyboard;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Insets b = w.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            keyboard = w.getInsets(WindowInsets.Type.ime()).bottom;
+            insets = new int[] {b.left, b.top, b.right, b.bottom, keyboard};
+        } else {
+            int bottom = w.getSystemWindowInsetBottom(), stable = w.getStableInsetBottom();
+            keyboard = bottom > stable ? bottom : 0;
+            insets = new int[] {w.getSystemWindowInsetLeft(), w.getSystemWindowInsetTop(), w.getSystemWindowInsetRight(), Math.min(bottom, stable), keyboard};
+        }
+        applyInsets();
+        // 已经处理完，不再传给 WebView，避免新版 WebView 再让一次键盘
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? WindowInsets.CONSUMED : w.consumeSystemWindowInsets();
     }
 
-    private Button button(String label, boolean primary) {
-        Button view = new Button(this);
-        view.setText(label);
-        view.setTextSize(16);
-        view.setAllCaps(false);
-        view.setTypeface(null, android.graphics.Typeface.BOLD);
-        view.setStateListAnimator(null);
-        view.setTextColor(primary ? Color.WHITE : INK);
-        view.setBackground(rounded(primary ? ACCENT : Color.rgb(236, 234, 230), 0));
-        return view;
+    private void applyInsets() {
+        boolean typing = insets[4] > 0;
+        float d = getResources().getDisplayMetrics().density;
+        insetText = String.format(Locale.ROOT, "%.2f,%.2f,%.2f,%.2f", insets[1] / d, insets[2] / d, typing ? 0 : insets[3] / d, insets[0] / d);
+        if (oldPage) webHolder.setPadding(insets[0], insets[1], insets[2], Math.max(insets[3], insets[4]));
+        else webHolder.setPadding(0, 0, 0, insets[4]);
+        if (panel != null) panel.setInsets(insets[1], Math.max(insets[3], insets[4]));
+        js("window.onInsets&&onInsets('" + insetText + "')");
     }
 
-    private void applySystemBarInsets(View root, int horizontalDp, int verticalDp) {
-        int horizontal = dp(horizontalDp);
-        int vertical = dp(verticalDp);
-        root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
-            int left;
-            int top;
-            int right;
-            int bottom;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Insets bars = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                left = bars.left;
-                top = bars.top;
-                right = bars.right;
-                bottom = bars.bottom;
-            } else {
-                left = windowInsets.getSystemWindowInsetLeft();
-                top = windowInsets.getSystemWindowInsetTop();
-                right = windowInsets.getSystemWindowInsetRight();
-                bottom = windowInsets.getSystemWindowInsetBottom();
-            }
-            view.setPadding(horizontal + left, vertical + top, horizontal + right, vertical + bottom);
-            return windowInsets;
-        });
-        root.requestApplyInsets();
+    private void js(String code) { if (webView != null) webView.evaluateJavascript(code, null); }
+
+    /* ── 页面 ── */
+
+    private static String pageOf(Intent intent) {
+        String p = intent == null ? null : intent.getStringExtra("page");
+        return p != null && p.matches("/daily/\\d{1,9}") ? p : null;
     }
 
-    private void disposeWebView() {
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String page = pageOf(intent);
+        if (page != null) js("location.hash='" + page + "'");
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        String url = webView == null ? null : webView.getUrl();
+        String page = url == null ? null : Uri.parse(url).getFragment();
+        if (page != null && page.matches("[/a-z0-9]{1,60}")) out.putString("page", page);
+    }
+
+    private void dropWebView() {
         if (webView == null) return;
         webView.stopLoading();
         webView.removeJavascriptInterface("AndroidApp");
+        webHolder.removeAllViews();
         webView.destroy();
         webView = null;
     }
 
-    private LinearLayout baseMessageLayout() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER_VERTICAL);
-        root.setBackgroundColor(CANVAS);
-        applySystemBarInsets(root, 24, 24);
-        return root;
+    private void dropCover() {
+        if (cover == null) return;
+        View old = cover;
+        cover = null;
+        old.animate().alpha(0).setDuration(260).withEndAction(() -> root.removeView(old));
+        setBars(lightBars);
     }
 
-    private void showServerSettings() {
-        disposeWebView();
-        LinearLayout root = baseMessageLayout();
+    private void closePanel() {
+        if (panel == null) return;
+        ServerPanel old = panel;
+        panel = null;
+        old.close(() -> root.removeView(old));
+        setBars(lightBars);
+    }
 
-        TextView title = text("连接 OmniQA 服务器", 26);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
-        root.addView(title);
-        TextView tip = text("请输入手机能够访问的系统地址。使用 FRP 时应填写外网映射地址，而不是内网地址或 FRP 控制端口。", 15);
-        tip.setPadding(0, dp(10), 0, dp(18));
-        root.addView(tip);
-
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setHint("例如 https://qa.example.com");
-        input.setText(configuredBase);
-        input.setTextSize(16);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        input.setPadding(dp(14), 0, dp(14), 0);
-        input.setBackground(rounded(Color.WHITE, Color.rgb(214, 211, 209)));
-        root.addView(input, new LinearLayout.LayoutParams(-1, dp(56)));
-
-        Button save = button("保存并连接", true);
-        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(-1, dp(54));
-        buttonParams.topMargin = dp(16);
-        root.addView(save, buttonParams);
-        save.setOnClickListener(v -> {
-            String value = input.getText().toString().trim();
-            while (value.endsWith("/")) value = value.substring(0, value.length() - 1);
-            Uri parsed = Uri.parse(value);
-            boolean validScheme = "http".equalsIgnoreCase(parsed.getScheme()) || "https".equalsIgnoreCase(parsed.getScheme());
-            String path = parsed.getPath();
-            boolean rootPath = path == null || path.isEmpty();
-            if (!validScheme || parsed.getHost() == null || !rootPath || parsed.getQuery() != null || parsed.getFragment() != null) {
-                Toast.makeText(this, "请输入完整的服务器根地址，例如 https://qa.example.com，不要附加 /mobile", Toast.LENGTH_LONG).show();
-                return;
+    /** error 不为空时是连接失败页，为空时是从“我的”或登录页打开的设置。 */
+    private void openPanel(String error) {
+        if (panel != null) { panel.showError(error); return; }
+        panel = new ServerPanel(this, base, error, error == null ? this::closePanel : null, url -> {
+            if (!url.equals(base)) {
+                Reminder.setToken(this, "");
+                prefs().edit().putString(SERVER_URL, url).apply();
+                base = url;
             }
-            configuredBase = value;
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(SERVER_URL, value).apply();
-            showWebApp();
+            openWeb(null);
         });
-        setContentView(root);
-    }
-
-    private void showConnectionError(String detail) {
-        disposeWebView();
-        LinearLayout root = baseMessageLayout();
-
-        TextView title = text("无法连接服务器", 26);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
-        root.addView(title);
-        TextView address = text(configuredBase, 16);
-        address.setTextColor(ACCENT);
-        address.setPadding(0, dp(12), 0, dp(8));
-        root.addView(address);
-        TextView tip = text("请检查外网映射、端口、防火墙和服务器地址。" + (detail.isEmpty() ? "" : "\n\n" + detail), 14);
-        tip.setPadding(0, 0, 0, dp(18));
-        root.addView(tip);
-
-        Button retry = button("重新连接", true);
-        root.addView(retry, new LinearLayout.LayoutParams(-1, dp(54)));
-        retry.setOnClickListener(v -> showWebApp());
-
-        Button change = button("修改服务器地址", false);
-        LinearLayout.LayoutParams changeParams = new LinearLayout.LayoutParams(-1, dp(54));
-        changeParams.topMargin = dp(12);
-        root.addView(change, changeParams);
-        change.setOnClickListener(v -> showServerSettings());
-        setContentView(root);
+        root.addView(panel, fill());
+        panel.setInsets(insets[1], Math.max(insets[3], insets[4]));
+        setBars(lightBars);
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
-    private void showWebApp() {
-        disposeWebView();
-        FrameLayout safeArea = new FrameLayout(this);
-        safeArea.setBackgroundColor(CANVAS);
-        applySystemBarInsets(safeArea, 0, 0);
-
+    private void openWeb(String page) {
+        dropWebView();
+        oldPage = false;
+        if (cover == null && panel == null) {
+            cover = ServerPanel.cover(this);
+            root.addView(cover, fill());
+        }
+        setBars(isDark());
+        applyInsets();
         webView = new WebView(this);
-        WebView loadingView = webView;
-        webView.setBackgroundColor(CANVAS);
+        WebView loading = webView;
+        webView.setBackgroundColor(getColor(R.color.canvas));
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
-        webView.getSettings().setDatabaseEnabled(true);
         webView.setWebChromeClient(new WebChromeClient());
         webView.addJavascriptInterface(new AppBridge(), "AndroidApp");
         webView.setWebViewClient(new WebViewClient() {
-            private boolean mainFrameFailed = false;
+            private boolean failed;
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri target = request.getUrl();
-                Uri server = Uri.parse(configuredBase);
+                Uri server = Uri.parse(base);
                 boolean sameOrigin = target.getScheme() != null && target.getScheme().equalsIgnoreCase(server.getScheme())
                     && target.getHost() != null && target.getHost().equalsIgnoreCase(server.getHost())
                     && target.getPort() == server.getPort();
                 if (sameOrigin) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, target)); }
-                catch (Exception error) { Toast.makeText(MainActivity.this, "无法打开外部链接", Toast.LENGTH_SHORT).show(); }
+                catch (Exception error) { toast("没有能打开这个链接的应用"); }
                 return true;
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (!request.isForMainFrame() || mainFrameFailed) return;
-                mainFrameFailed = true;
-                String detail = error.getDescription() == null ? "" : error.getDescription().toString();
+                if (request.isForMainFrame()) fail(view, ServerCheck.explain(error.getErrorCode()));
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                if (request.isForMainFrame() && response.getStatusCode() >= 400) fail(view, ServerCheck.httpText(response.getStatusCode()));
+            }
+
+            private void fail(WebView view, String text) {
+                if (failed) return;
+                failed = true;
                 view.post(() -> {
-                    if (loadingView == webView) showConnectionError(detail);
+                    if (loading != webView) return;
+                    dropWebView();
+                    openPanel(text);
+                    dropCover();
                 });
             }
 
             @Override
-            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
-                if (!request.isForMainFrame() || mainFrameFailed || errorResponse.getStatusCode() < 400) return;
-                mainFrameFailed = true;
-                String detail = "服务器返回 HTTP " + errorResponse.getStatusCode() + "，请确认该地址能够访问 /mobile。";
-                view.post(() -> {
-                    if (loadingView == webView) showConnectionError(detail);
+            public void onPageFinished(WebView view, String url) {
+                if (failed || loading != webView) return;
+                view.evaluateJavascript("typeof window.onInsets", kind -> {
+                    if (loading != webView) return;
+                    oldPage = !"\"function\"".equals(kind);
+                    applyInsets();
+                    closePanel();
+                    dropCover();
                 });
             }
         });
-        safeArea.addView(webView, new FrameLayout.LayoutParams(-1, -1));
-        setContentView(safeArea);
-        webView.loadUrl(configuredBase + "/mobile");
+        webHolder.addView(webView, fill());
+        webView.loadUrl(base + "/mobile" + (page == null ? "" : "#" + page));
     }
+
+    void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
+
+    /* ── 附件 ── */
+
+    private long download(int fileId, String name, String token) {
+        if (fileId <= 0 || token == null || !token.matches("[A-Za-z0-9._-]{1,4096}")) return -1;
+        String safe = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+        if (safe.isEmpty() || safe.startsWith(".")) safe = "附件" + fileId + safe;
+        try {
+            // 只接受附件编号，地址固定为已配置的服务器
+            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(base + "/learning/content-files/" + fileId + "/download"));
+            request.addRequestHeader("Authorization", "Bearer " + token);
+            request.setTitle(safe);
+            String type = typeOf(safe);
+            if (type != null) request.setMimeType(type);
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safe);
+            else request.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, safe);
+            return ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(request);
+        } catch (RuntimeException error) {
+            return -1;
+        }
+    }
+
+    private static String typeOf(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(Locale.ROOT));
+    }
+
+    private final BroadcastReceiver downloads = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+            if (!opening.remove(id)) return;
+            DownloadManager m = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            Uri uri = m.getUriForDownloadedFile(id);
+            if (uri == null) { toast("附件没有下载成功，请稍后重试"); return; }
+            Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, m.getMimeTypeForDownloadedFile(id)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try { startActivity(view); } catch (RuntimeException error) { toast("手机上没有能打开这类文件的应用，文件已保存到“下载”"); }
+        }
+    };
+
+    /* ── 给页面用的接口。只有已配置的服务器页面能调用 ── */
 
     public class AppBridge {
         @JavascriptInterface
-        public void openSettings() {
-            runOnUiThread(() -> showServerSettings());
+        public String insets() { return insetText; }
+
+        @JavascriptInterface
+        public String version() { return BuildInfo.version(MainActivity.this); }
+
+        @JavascriptInterface
+        public void setBars(boolean light) { runOnUiThread(() -> MainActivity.this.setBars(light)); }
+
+        @JavascriptInterface
+        public void openSettings() { runOnUiThread(() -> openPanel(null)); }
+
+        @JavascriptInterface
+        public boolean downloadAttachment(int fileId, String name, String token) { return download(fileId, name, token) >= 0; }
+
+        /** 下载后交给手机上能打开它的应用。 */
+        @JavascriptInterface
+        public boolean openAttachment(int fileId, String name, String token) {
+            long id = download(fileId, name, token);
+            if (id >= 0) runOnUiThread(() -> opening.add(id));
+            return id >= 0;
         }
 
-        /** 学习附件交给系统下载，完成后在通知栏点开。只接受附件接口的编号，地址固定为已配置的服务器。 */
         @JavascriptInterface
-        public boolean downloadAttachment(int fileId, String name, String token) {
-            if (fileId <= 0 || token == null || !token.matches("[A-Za-z0-9._-]{1,4096}")) return false;
-            String safe = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
-            if (safe.isEmpty() || safe.startsWith(".")) safe = "附件" + fileId + safe;
-            try {
-                DownloadManager.Request request = new DownloadManager.Request(Uri.parse(configuredBase + "/learning/content-files/" + fileId + "/download"));
-                request.addRequestHeader("Authorization", "Bearer " + token);
-                request.setTitle(safe);
-                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safe);
-                else request.setDestinationInExternalFilesDir(MainActivity.this, Environment.DIRECTORY_DOWNLOADS, safe);
-                ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(request);
-                return true;
-            } catch (RuntimeException error) {
-                return false;
-            }
+        public boolean reminderOn() { return Reminder.isOn(MainActivity.this); }
+
+        /** 登录或退出后更新后台检查用的登录凭据；没有打开提醒时不保存。 */
+        @JavascriptInterface
+        public void session(String token) { Reminder.setToken(MainActivity.this, token); }
+
+        @JavascriptInterface
+        public void setReminder(boolean on, String token) {
+            runOnUiThread(() -> {
+                if (!on) { Reminder.turnOff(MainActivity.this); return; }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    pendingToken = token;
+                    requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFY);
+                } else reminderResult(Reminder.turnOn(MainActivity.this, token));
+            });
         }
+    }
+
+    private void reminderResult(boolean on) { js("window.onReminder&&onReminder(" + on + ")"); }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        if (code != ASK_NOTIFY) return;
+        boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        reminderResult(ok && Reminder.turnOn(this, pendingToken));
+        pendingToken = "";
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        root.requestApplyInsets();
     }
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) webView.goBack();
+        if (panel != null && panel.canClose()) closePanel();
+        else if (panel == null && webView != null && webView.canGoBack()) webView.goBack();
         else super.onBackPressed();
     }
 
     @Override
     protected void onDestroy() {
-        disposeWebView();
+        unregisterReceiver(downloads);
+        dropWebView();
         super.onDestroy();
     }
 }

@@ -63,13 +63,9 @@ struct ContentDetailView: View {
 
     var body: some View {
         if let c = model.contents.first(where: { $0.id == id }) {
-            Page {
-                VStack(alignment: .leading, spacing: 10) {
-                    Tag(c.isCourse ? "课程" : "资料", .accentColor)
-                    Text(c.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
-                    Text([c.creatorName, When.text(c.createdAt)].filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(Color.inkSoft)
-                    if let d = c.description?.nilIfBlank { Text(d).foregroundStyle(Color.inkSoft).lineSpacing(5).padding(.top, 4) }
-                }
+            ArtPage(topic: 0, seed: c.id * 13, kind: c.isCourse ? "课程" : "资料", title: c.title, meta: [c.creatorName, When.text(c.createdAt)].filter { !$0.isEmpty }.joined(separator: " · ")) {
+                VStack(alignment: .leading, spacing: 26) {
+                if let d = c.description?.nilIfBlank { Text(d).foregroundStyle(Color.inkSoft).lineSpacing(5) }
                 if let b = c.body?.nilIfBlank { MarkdownView(b).card(padding: 20) }
                 if !c.files.isEmpty || c.resourceUrl?.webURL != nil {
                     VStack(alignment: .leading, spacing: 12) {
@@ -82,8 +78,8 @@ struct ContentDetailView: View {
                 }
                 let quizzes = model.quizzes(of: id)
                 if !quizzes.isEmpty { VStack(alignment: .leading, spacing: 12) { SectionTitle("随课答题"); RowList(data: quizzes) { QuizRow(quiz: $0) } } }
+                }
             }
-            .navigationBarTitleDisplayMode(.inline)
             .quickLookPreview($preview)
             .sheet(item: $note) { n in
                 NavigationStack {
@@ -117,7 +113,10 @@ struct ContentDetailView: View {
         do {
             let pdf = f.previewKind == "pdf"
             let name = pdf && !f.originalName.lowercased().hasSuffix(".pdf") ? f.originalName + ".pdf" : f.originalName
-            let url = try await model.api.download("/learning/content-files/\(f.id)/\(pdf ? "preview" : "download")", as: name)
+            let path = "/learning/content-files/\(f.id)"
+            let url: URL
+            do { url = try await model.api.download(path + (pdf ? "/preview" : "/download"), as: name) }
+            catch let e as APIError where pdf && !e.isAuth { url = try await model.api.download(path + "/download", as: f.originalName) } // 转换不了时看原文件
             if f.previewKind == "markdown", let t = try? String(contentsOf: url, encoding: .utf8) { note = MarkdownFile(id: f.id, name: f.originalName, text: t, url: url) } else { preview = url }
         } catch { model.handle(error) }
     }

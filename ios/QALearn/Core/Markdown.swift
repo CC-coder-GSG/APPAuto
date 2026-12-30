@@ -124,6 +124,49 @@ enum Markdown {
         return out.map(\.trimmed)
     }
 
+    /// 给正文里的术语加上注释标记，规则与网页端一致：每段文章里每个词只标第一次，长的词优先，
+    /// 标题、代码和链接里不标；英文按整词匹配，允许复数。返回值以原始文本为键。
+    static func mark(_ blocks: [MDBlock], _ notes: [TermNote], english: Bool = false) -> [String: AttributedString] {
+        let words = notes.enumerated().compactMap { i, t -> (word: String, index: Int)? in
+            let w = (english ? t.en : t.zh).trimmed
+            return w.count > 1 && t.note.nilIfBlank != nil ? (w, i) : nil
+        }.sorted { $0.word.count > $1.word.count }
+        guard !words.isEmpty else { return [:] }
+        let body = words.map { NSRegularExpression.escapedPattern(for: $0.word) }.joined(separator: "|")
+        guard let re = try? NSRegularExpression(pattern: english ? "(?<![\\w-])(?:\(body))(?=s?(?![\\w-]))" : body, options: english ? .caseInsensitive : []) else { return [:] }
+        var out: [String: AttributedString] = [:], used: Set<Int> = []
+
+        func one(_ s: String) {
+            guard out[s] == nil else { return }
+            var a = inline(s)
+            let runs = a.runs.filter { $0.link == nil && $0.inlinePresentationIntent?.contains(.code) != true }.map(\.range)
+            var hits: [(Range<AttributedString.Index>, Int)] = []
+            for range in runs {
+                let text = String(a[range].characters)
+                for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                    guard let r = Range(m.range, in: text), let k = words.first(where: { english ? $0.word.lowercased() == text[r].lowercased() : $0.word == text[r] })?.index, used.insert(k).inserted else { continue }
+                    let from = a.characters.index(range.lowerBound, offsetBy: text.distance(from: text.startIndex, to: r.lowerBound))
+                    hits.append((from..<a.characters.index(from, offsetBy: text.distance(from: r.lowerBound, to: r.upperBound)), k))
+                }
+            }
+            for (r, k) in hits { a[r].link = TermNote.url(k) }
+            if !hits.isEmpty { out[s] = a }
+        }
+        func walk(_ blocks: [MDBlock]) {
+            for b in blocks {
+                switch b {
+                case .paragraph(let t): one(t)
+                case .quote(let inner): walk(inner)
+                case .list(_, _, let items): items.forEach(walk)
+                case .table(let rows): rows.joined().forEach(one)
+                case .heading, .code, .image, .rule: break
+                }
+            }
+        }
+        walk(blocks)
+        return out
+    }
+
     /// 行内样式交给系统解析；去掉不安全的链接和行内图片地址。
     static func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)

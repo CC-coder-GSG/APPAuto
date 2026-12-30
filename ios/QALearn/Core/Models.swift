@@ -145,7 +145,7 @@ struct QuizStats: Codable {
 
 // MARK: 每日文章
 
-struct DailyList: Codable {
+struct DailyList: Codable, Equatable {
     let configured: Bool
     let stale: Bool?
     let today: String?
@@ -169,6 +169,7 @@ struct DailyCard: Codable, Identifiable, Hashable {
     let source: String
     let minutes: Int?
     let difficulty: Int?
+    var reason: String?
     var read: Bool
     var meta: String {
         let level = ["", "入门", "初级", "中级", "高级", "专家"]
@@ -179,6 +180,7 @@ struct DailyCard: Codable, Identifiable, Hashable {
 
 struct DailyArticle: Codable {
     let id: Int
+    let topicId: Int?
     let topic: String
     let title: String
     let sourceTitle: String?
@@ -192,7 +194,19 @@ struct DailyArticle: Codable {
     let difficulty: Int?
     let sections: [Section]
     let termNotes: [TermNote]
+    let original: Bool?
+    let reposted: Bool?
+    let reviewed: Bool?
     var read: Bool
+    /// 团队自己写的课程，没有外部原文。
+    var isLesson: Bool { original == true && reposted != true }
+    var card: DailyCard { DailyCard(id: id, day: "", topicId: topicId, topic: topic, title: title, source: source, minutes: minutes, difficulty: difficulty, reason: reason, read: read) }
+    /// 署名说明：转载、机器翻译、是否经过人工复核要如实区分。
+    var statement: String {
+        isLesson ? "团队整理的课程，参考资料和许可见文中说明。" : reposted == true ? "本文为中文原文，未作改动。" : reviewed == false ? "本文为机器翻译，已通过自动检查，还没有人工复核，有疑问请对照原文。" : "本文为机器翻译并经人工复核，有改动。"
+    }
+    /// 课程第一段如果只是标题，页面顶部已经有了，不重复显示。
+    var shownSections: [Section] { original == true && sections.first?.zh.trimmed == "# \(title)" ? Array(sections.dropFirst()) : sections }
 
     struct Section: Codable, Hashable {
         let zh: String
@@ -201,16 +215,33 @@ struct DailyArticle: Codable {
     }
 }
 
-struct TermNote: Codable, Hashable {
+struct TermNote: Codable, Hashable, Identifiable {
     var en: String
     var zh: String
     var note: String
     var origin: String?
+
+    var id: String { zh + "\n" + en }
+    static func url(_ i: Int) -> URL { URL(string: "qalearn-term://\(i)")! }
+    static func index(_ url: URL) -> Int? { url.scheme == "qalearn-term" ? url.host().flatMap { Int($0) } : nil }
+}
+
+// MARK: 运行异常
+
+struct Health: Codable, Equatable {
+    let alerts: [Alert]
+    struct Alert: Codable, Hashable {
+        let level: String?
+        let title: String
+        let detail: String?
+        let since: String?
+        var isError: Bool { level == "error" }
+    }
 }
 
 // MARK: 内容复核
 
-struct ReviewList: Codable {
+struct ReviewList: Codable, Equatable {
     let configured: Bool
     let pendingCount: Int
     let items: [ReviewCard]

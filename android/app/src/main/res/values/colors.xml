@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="brand">#CC4E0B</color>
+    <!-- 与页面 mobile.css 的底色一致 -->
+    <color name="canvas">#F4F3F1</color>
 </resources>

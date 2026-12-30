@@ -26,6 +26,35 @@ import XCTest
         XCTAssertNil("javascript:alert(1)".webURL)
     }
 
+    /// 与网页端 mobile_app.spec.cjs 的术语用例一致
+    func testTermMarks() {
+        let notes = [TermNote(en: "test case", zh: "用例", note: "短的"), TermNote(en: "boundary value", zh: "测试用例", note: "长的优先"), TermNote(en: "x", zh: "无注释词", note: "")]
+        func marks(_ text: String, english: Bool = false) -> [String] {
+            let m = Markdown.mark(Markdown.parse(text), notes, english: english)
+            return m.values.flatMap { a in a.runs.filter { $0.link.flatMap(TermNote.index) != nil }.map { String(a[$0.range].characters) } }.sorted()
+        }
+        XCTAssertEqual(marks("写测试用例，再写测试用例，最后改用例。`测试用例` [测试用例](https://e.com/a) 无注释词\n\n```\n测试用例\n```"), ["测试用例", "用例"].sorted())
+        XCTAssertEqual(marks("# 测试用例\n\n又一段**测试用例**"), ["测试用例"])
+        XCTAssertEqual(marks("- 测试用例\n- 测试用例二"), ["测试用例"], "同一段文章只标第一次")
+        XCTAssertEqual(marks("Boundary Values matter; subtest cases do not. A test case runs.", english: true), ["Boundary Value", "test case"])
+        XCTAssertEqual(marks("没有"), [])
+        XCTAssertNil(TermNote.index(URL(string: "https://e.com/1")!)); XCTAssertEqual(TermNote.index(TermNote.url(12)), 12)
+        // 链接地址保持不变
+        let kept = Markdown.mark(Markdown.parse("用例见 [用例](https://e.com/a)"), notes).values.first!
+        XCTAssertTrue(kept.runs.contains { $0.link?.absoluteString == "https://e.com/a" })
+    }
+
+    func testFeaturePick() {
+        func card(_ id: Int, _ day: String, _ read: Bool) -> DailyCard { DailyCard(id: id, day: day, topicId: 9, topic: "t", title: "a", source: "s", minutes: 1, difficulty: 1, reason: nil, read: read) }
+        func list(_ x: [DailyCard]) -> DailyList { DailyList(configured: true, stale: nil, today: "2026-12-30", state: "published", publishAt: nil, topics: nil, items: x, more: nil) }
+        let c = LearnContent(id: 4, kind: "course", title: "课", description: nil, body: nil, resourceUrl: nil, published: true, creatorName: "a", createdAt: nil, files: [])
+        XCTAssertEqual(Feature.pick(list([card(9, "2026-12-30", true), card(8, "2026-12-30", false)]), [c]).map(\.route), [.daily(8), .daily(9)])
+        XCTAssertEqual(Feature.pick(list([card(7, "2026-12-29", true), card(6, "2026-12-28", false)]), [c]).map(\.route), [.daily(6)])
+        XCTAssertEqual(Feature.pick(list([card(7, "2026-12-29", true)]), [c]).map(\.route), [.content(4)])
+        XCTAssertEqual(Feature.pick(.empty, []), [])
+        XCTAssertEqual([nil, 0, 1, 6, 7].map(ArtView.scene), [0, 0, 1, 6, 0])
+    }
+
     func testServerAddress() {
         XCTAssertEqual(API.normalize("qa.example.com/mobile?x=1")?.absoluteString, "https://qa.example.com")
         XCTAssertEqual(API.normalize(" 192.168.2.229:8000 ")?.absoluteString, "http://192.168.2.229:8000")

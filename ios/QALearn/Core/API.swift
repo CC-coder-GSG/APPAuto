@@ -50,7 +50,9 @@ struct API: Sendable {
     /// 下载附件到临时目录，保留原文件名，供系统预览和分享。
     func download(_ path: String, as name: String) async throws -> URL {
         let (tmp, response): (URL, URLResponse)
-        do { (tmp, response) = try await Self.session.download(for: request(path)) } catch { throw Self.wrap(error) }
+        var r = request(path)
+        r.timeoutInterval = 90 // 首次打开 PPT 时服务端要先转换
+        do { (tmp, response) = try await Self.session.download(for: r) } catch { throw Self.wrap(error) }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw APIError(status: status, message: status == 401 ? "登录已过期，请重新登录" : "附件下载失败（\(status)）") }
         let dir = FileManager.default.temporaryDirectory.appending(path: "attachments/\(UUID().uuidString)")

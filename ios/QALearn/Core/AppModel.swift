@@ -3,7 +3,7 @@ import SwiftUI
 enum AppTab: Hashable { case today, learn, exam, review, search }
 
 enum Route: Hashable {
-    case daily(Int), archive, content(Int), result(Int), stats(Int), review(Int)
+    case daily(Int), archive, content(Int), result(Int), stats(Int), review(Int), health
 }
 
 @Observable final class AppModel {
@@ -17,6 +17,11 @@ enum Route: Hashable {
     private(set) var contents: [LearnContent] = []
     private(set) var daily = DailyList.empty
     var pendingReviews = 0
+    private(set) var alerts: [Health.Alert] = []
+    /// 复核列表有变化时加一，正在看的列表据此重新加载。
+    private(set) var reviewVersion = 0
+    private var reviewSeen: ReviewList?
+    private var syncing = false
     private(set) var seenResults: Set<Int> = []
     private(set) var draftIDs: Set<Int> = []
 
@@ -66,7 +71,7 @@ enum Route: Hashable {
     func signOut(_ message: String? = nil) {
         token = nil
         Keychain.token = nil
-        user = nil; quizzes = nil; contents = []; daily = .empty; pendingReviews = 0
+        user = nil; quizzes = nil; contents = []; daily = .empty; pendingReviews = 0; alerts = []; reviewSeen = nil
         paths = [:]; tab = .today; taking = nil; draftIDs = []
         phase = .signedOut(message)
     }
@@ -88,30 +93,59 @@ enum Route: Hashable {
 
     // MARK: 数据
 
-    func refresh() async {
-        guard user != nil else { return }
+    /// 后台取一次最新内容：断网时不打扰，保留现有内容；有新文章或新译文时提示一句。
+    func sync() async {
+        guard phase == .ready, quizzes != nil, !syncing else { return }
+        let had = Set(unreadToday.map(\.id)), reviews = pendingReviews
+        await refresh(quiet: true)
+        guard phase == .ready else { return }
+        let fresh = unreadToday.count { !had.contains($0.id) }
+        if fresh > 0 { toast = fresh > 1 ? "新到 \(fresh) 篇今日文章" : "今日文章到了" }
+        else if pendingReviews > reviews { toast = "新到 \(pendingReviews - reviews) 篇译文待复核" }
+    }
+
+    /// 单独加载：文章服务连不上时要等几秒，不能拖住首页。
+    func loadHealth() async {
+        guard user?.isAdmin == true else { return }
+        if let h: Health = try? await api.get("/daily-articles/health"), user != nil { alerts = h.alerts }
+    }
+
+    func refresh(quiet: Bool = false) async {
+        guard let me = user else { return }
+        syncing = true
+        defer { syncing = false }
+        Task { await loadHealth() }
         do {
             async let q: [Quiz] = api.get("/learning/quizzes")
             async let c: [LearnContent] = api.get("/learning/contents")
             async let d = loadDaily()
             async let r = loadPending()
             let (nq, nc) = try await (q, c)
+            guard user == me else { return } // 等待期间退出或换了账号
             quizzes = nq
             contents = nc.filter(\.published)
             draftIDs = Set(nq.filter { $0.isTodo && UserDefaults.standard.data(forKey: draftKey($0.id)) != nil }.map(\.id))
-            if let d = await d { daily = d }
-            if let r = await r { pendingReviews = r }
+            if var d = await d {
+                // 请求发出后刚读完的，不要被旧数据改回未读
+                let read = Set(daily.items.filter(\.read).map(\.id))
+                for i in d.items.indices where read.contains(d.items[i].id) { d.items[i].read = true }
+                if d != daily { daily = d }
+            }
+            if let r = await r {
+                pendingReviews = r.pendingCount
+                if let old = reviewSeen, old != r { reviewVersion += 1 }
+                reviewSeen = r
+            }
         } catch {
-            handle(error)
+            handle(error, quiet: quiet)
             if quizzes == nil, phase == .ready { quizzes = [] }
         }
     }
     // 每日文章和复核出问题时不影响其他内容
     private func loadDaily() async -> DailyList? { try? await api.get("/daily-articles") }
-    private func loadPending() async -> Int? {
-        guard user?.isAdmin == true else { return 0 }
-        let r: ReviewList? = try? await api.get("/content-review/items", query: ["status": "pending"])
-        return r?.pendingCount
+    private func loadPending() async -> ReviewList? {
+        guard user?.isAdmin == true else { return nil }
+        return try? await api.get("/content-review/items", query: ["status": "pending"])
     }
 
     var todo: [Quiz] { (quizzes ?? []).filter(\.isTodo) }

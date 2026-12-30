@@ -274,6 +274,52 @@ def test_ppt_is_converted_to_pdf_preview(learning_client, monkeypatch, tmp_path)
     assert preview.content.startswith(b"%PDF")
 
 
+def test_old_office_files_are_converted_on_first_preview(learning_client, monkeypatch, tmp_path):
+    """上传时服务器还没装 LibreOffice 的附件，装好后第一次预览时转换，之后直接用结果。"""
+    import app.learning_api as learning_api
+
+    monkeypatch.setattr(learning_api, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(learning_api, "LEARNING_CONTENT_UPLOAD_ROOT", tmp_path / "uploads" / "learning-content")
+    monkeypatch.setattr(learning_api, "_unconvertible", set())
+    monkeypatch.setattr(learning_api, "soffice_available", lambda: False)
+    calls = []
+
+    def convert(source, output_dir):
+        calls.append(source.suffix)
+        if not learning_api.soffice_available() or source.read_bytes() == b"broken":
+            return None
+        pdf = output_dir / f"{source.stem}.pdf"
+        pdf.write_bytes(b"%PDF-1.4 late")
+        return pdf
+
+    monkeypatch.setattr(learning_api, "convert_to_pdf", convert)
+    headers = _login(learning_client, "quiz_author")
+    content = _create_content(learning_client, headers)
+
+    def upload(name, body):
+        r = learning_client.post(f"/learning/contents/{content['id']}/files", headers=headers, files={"file": (name, body, "application/octet-stream")})
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    ppt, doc, broken = upload("a.pptx", b"deck"), upload("b.docx", b"text"), upload("c.ppt", b"broken")
+    assert [x["preview_kind"] for x in (ppt, doc, broken)] == ["none"] * 3
+    assert learning_client.get(f"/learning/content-files/{ppt['id']}/preview", headers=headers).status_code == 409
+
+    monkeypatch.setattr(learning_api, "soffice_available", lambda: True)
+    calls.clear()
+    listed = next(x for x in learning_client.get("/learning/contents", headers=headers).json() if x["id"] == content["id"])
+    assert {x["preview_kind"] for x in listed["files"]} == {"pdf"}
+    for _ in range(2):
+        for x in (ppt, doc):
+            r = learning_client.get(f"/learning/content-files/{x['id']}/preview", headers=headers)
+            assert r.status_code == 200 and r.content == b"%PDF-1.4 late"
+        assert learning_client.get(f"/learning/content-files/{broken['id']}/preview", headers=headers).status_code == 409
+    assert sorted(calls) == [".docx", ".ppt", ".pptx"], "每个文件只转换一次，转不出来的也不反复尝试"
+
+    assert learning_client.delete(f"/learning/contents/{content['id']}", headers=headers).status_code == 200
+    assert not any(p.is_file() for p in learning_api.LEARNING_CONTENT_UPLOAD_ROOT.rglob("*")), "删除时连同预览文件一起删"
+
+
 def test_content_file_permissions_and_validation(learning_client, monkeypatch, tmp_path):
     import app.learning_api as learning_api
 

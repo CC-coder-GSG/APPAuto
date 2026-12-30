@@ -3,8 +3,13 @@ import SwiftUI
 struct MarkdownView: View {
     let blocks: [MDBlock]
     var soft = false
-    init(_ text: String, soft: Bool = false) { blocks = Markdown.parse(text); self.soft = soft }
-    fileprivate init(blocks: [MDBlock], soft: Bool) { self.blocks = blocks; self.soft = soft }
+    private var notes: [TermNote] = []
+    private var marked: [String: AttributedString] = [:]
+    init(_ text: String, soft: Bool = false, notes: [TermNote] = [], english: Bool = false) {
+        blocks = Markdown.parse(text); self.soft = soft; self.notes = notes
+        if !notes.isEmpty { marked = Markdown.mark(blocks, notes, english: english) }
+    }
+    private init(_ blocks: [MDBlock], soft: Bool, in outer: MarkdownView) { self.blocks = blocks; self.soft = soft; notes = outer.notes; marked = outer.marked }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -16,7 +21,7 @@ struct MarkdownView: View {
     @ViewBuilder private func block(_ b: MDBlock) -> some View {
         switch b {
         case .heading(let level, let t):
-            text(t).font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline).padding(.top, 8).accessibilityAddTraits(.isHeader)
+            text(t, plain: true).font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline).padding(.top, 8).accessibilityAddTraits(.isHeader)
         case .paragraph(let t): text(t).lineSpacing(7)
         case .code(let t):
             ScrollView(.horizontal) {
@@ -24,13 +29,13 @@ struct MarkdownView: View {
             }
             .background(Color(red: 0.13, green: 0.115, blue: 0.105), in: .rect(cornerRadius: 18, style: .continuous))
         case .quote(let inner):
-            MarkdownView(blocks: inner, soft: true).padding(14).background(Color.sunken, in: .rect(cornerRadius: 16, style: .continuous))
+            MarkdownView(inner, soft: true, in: self).padding(14).background(Color.sunken, in: .rect(cornerRadius: 16, style: .continuous))
         case .list(let ordered, let start, let items):
             VStack(alignment: .leading, spacing: 9) {
                 ForEach(Array(items.enumerated()), id: \.offset) { i, item in
                     HStack(alignment: .firstTextBaseline, spacing: 9) {
                         Text(ordered ? "\(start + i)." : "•").monospacedDigit().foregroundStyle(Color.inkSoft)
-                        MarkdownView(blocks: item, soft: soft)
+                        MarkdownView(item, soft: soft, in: self)
                     }
                 }
             }
@@ -56,9 +61,17 @@ struct MarkdownView: View {
         }
     }
 
-    private func text(_ s: String) -> some View {
-        var a = Markdown.inline(s)
+    @ViewBuilder private func text(_ s: String, plain: Bool = false) -> some View {
+        if !plain, let a = marked[s] { TermText(text: styled(a), notes: notes, soft: soft) }
+        else { Text(styled(Markdown.inline(s))).foregroundStyle(soft ? Color.inkSoft : .primary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+    }
+    private func styled(_ source: AttributedString) -> AttributedString {
+        var a = source
         for run in a.runs where run.inlinePresentationIntent?.contains(.code) == true { a[run.range].backgroundColor = Color.sunken }
-        return Text(a).foregroundStyle(soft ? Color.inkSoft : .primary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        for run in source.runs where run.link.flatMap(TermNote.index) != nil {
+            a[run.range].foregroundColor = soft ? .inkSoft : .primary
+            a[run.range].underlineStyle = Text.LineStyle(pattern: .dot, color: .accentColor)
+        }
+        return a
     }
 }

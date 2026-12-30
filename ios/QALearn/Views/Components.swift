@@ -14,15 +14,6 @@ struct Backdrop: View {
     }
 }
 
-/// 品牌色渐变，用于登录页和今日文章。
-struct BrandMesh: View {
-    var body: some View {
-        MeshGradient(width: 3, height: 3, points: [[0, 0], [0.5, 0], [1, 0], [0, 0.45], [0.62, 0.38], [1, 0.6], [0, 1], [0.45, 1], [1, 1]],
-                     colors: [c(0.93, 0.45, 0.16), c(0.86, 0.33, 0.07), c(0.70, 0.20, 0.03), c(0.80, 0.29, 0.04), c(0.74, 0.24, 0.03), c(0.50, 0.12, 0.04), c(0.55, 0.15, 0.03), c(0.42, 0.10, 0.04), c(0.27, 0.07, 0.05)])
-    }
-    private func c(_ r: Double, _ g: Double, _ b: Double) -> Color { Color(red: r, green: g, blue: b) }
-}
-
 extension View {
     func card(padding: CGFloat = 0) -> some View {
         self.padding(padding).frame(maxWidth: .infinity, alignment: .leading).background(Color.surface, in: .rect(cornerRadius: 24, style: .continuous))

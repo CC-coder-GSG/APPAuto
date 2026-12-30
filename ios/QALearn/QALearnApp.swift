@@ -11,7 +11,7 @@ import SwiftUI
         }
         .onChange(of: scene) { _, now in
             if now == .background { Reminder.schedule() }
-            if now == .active, model.phase == .ready { Task { await model.refresh() } }
+            if now == .active, model.phase == .ready { Task { await model.sync() } }
         }
         .backgroundTask(.appRefresh(Reminder.task)) { await Reminder.check(AppDelegate.model) }
     }

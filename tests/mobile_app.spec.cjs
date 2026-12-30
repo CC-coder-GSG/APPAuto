@@ -26,7 +26,9 @@ const item = (over = {}) => ({
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const errors = [];
-  async function open(role, api, { hash = '', native = false } = {}) {
+  const card = (id, day, over = {}) => ({ id, day, topic_id: 1, topic: '测试设计', title: `文章${id}` + EVIL, source: 'S', minutes: 6, difficulty: 2, read: false, reason: '简介' + EVIL, ...over });
+  const list = (items) => ({ configured: true, today: '2026-12-30', state: 'published', publish_at: '09:00', topics: [{ id: 1, name: '测试设计', count: items.length }], items, more: false });
+  async function open(role, api, { hash = '', native = false, insets = null } = {}) {
     const page = await (await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true })).newPage();
     page.setDefaultTimeout(5000);
     page.on('pageerror', (e) => errors.push(e.message));
@@ -35,6 +37,7 @@ const item = (over = {}) => ({
       const req = route.request(), url = new URL(req.url()), key = `${req.method()} ${url.pathname}`;
       if (url.origin !== ORIGIN) return route.abort();
       const file = url.pathname === '/mobile' ? 'mobile.html' : url.pathname.startsWith('/static/') ? url.pathname.slice(8) : null;
+      if (typeof api.raw?.[key] === 'function') return api.raw[key](route);
       if (file) return fs.existsSync(path.join(root, file)) ? route.fulfill({ contentType: TYPES[path.extname(file)], body: fs.readFileSync(path.join(root, file)) }) : route.fulfill({ status: 404 });
       calls.push({ key, body: req.postData() });
       const base = { 'GET /auth/me': { id: 3, username: 'u', display_name: '小李' + EVIL, role }, 'GET /learning/quizzes': [], 'GET /learning/contents': [], 'GET /daily-articles': { configured: false, items: [] }, 'GET /content-review/items': { configured: true, pending_count: 1, items: [item()] } };
@@ -44,7 +47,7 @@ const item = (over = {}) => ({
       if (r === 'offline') return route.abort('internetdisconnected');
       return route.fulfill({ status: r.http || 200, json: r.http ? { detail: r.detail } : r });
     });
-    await page.addInitScript(([n]) => { localStorage.setItem('mobile_token', 'tok'); if (n) { window.saved = []; window.AndroidApp = { openSettings() {}, downloadAttachment: (...a) => { window.saved.push(a); return true; } }; } }, [native]);
+    await page.addInitScript(([n, i]) => { localStorage.setItem('mobile_token', 'tok'); if (n) { window.saved = []; window.AndroidApp = { openSettings() {}, downloadAttachment: (...a) => { window.saved.push(a); return true; } }; if (i) window.AndroidApp.insets = () => i; } }, [native, insets]);
     await page.goto(`${ORIGIN}/mobile${hash}`);
     return { page, calls };
   }
@@ -207,9 +210,9 @@ const item = (over = {}) => ({
         'GET /daily-articles/9': () => ({ ...card(9, '2026-12-30', { read }), reason: EVIL, url: 'javascript:window.pwned=1', source_title: EVIL, author: EVIL, license: 'CC BY 4.0', license_url: 'https://e.com/l', term_notes: [{ en: 'a', zh: EVIL, note: EVIL }], sections: Array.from({ length: 40 }, (_, i) => ({ zh: `第${i}段${EVIL}`, en: `part ${i}` })) }),
         'POST /daily-articles/9/read': () => (fail ? { http: 502, detail: 'x' } : ((read = true), { read: true })),
       });
-      await page.waitForSelector('.today');
+      await page.waitForSelector('.hero-card');
       assert.equal(await page.locator('#tabbar a:has-text("学习") b').textContent(), '1');
-      await page.click('.today');
+      await page.click('.hero-card');
       await page.waitForSelector('.read .md');
       const posts = () => calls.filter((c) => c.key.startsWith('POST /daily')).length;
       assert.equal(posts(), 0, '刚打开不算已读');
@@ -238,14 +241,102 @@ const item = (over = {}) => ({
     async '每日文章服务不可用时首页照常显示'() {
       const { page } = await open('user', { 'GET /daily-articles': { http: 502, detail: 'x' }, 'GET /learning/quizzes': [quiz()] });
       await page.waitForSelector('.row .go');
-      assert.equal(await page.locator('.today').count(), 0);
+      assert.equal(await page.locator('.hero-card').count(), 0);
     },
-    async '安卓外壳内附件交给系统下载'() {
-      const file = { id: 5, original_name: '讲义.pdf', file_size: 10, previewable: true, preview_kind: 'pdf' };
+    async '打不开的附件类型交给手机上的其他应用'() {
+      const file = { id: 5, original_name: '讲义.pptx', file_size: 10, previewable: false, preview_kind: 'none' };
       const { page, calls } = await open('user', { 'GET /learning/contents': [{ id: 1, kind: 'course', title: '课', published: true, creator_name: 'a', files: [file] }] }, { hash: '#/file/5', native: true });
       await page.click('.empty .btn');
-      assert.deepEqual(await page.evaluate(() => window.saved), [[5, '讲义.pdf', 'tok']]);
+      assert.deepEqual(await page.evaluate(() => window.saved), [[5, '讲义.pptx', 'tok']]);
       assert.ok(!calls.some((c) => c.key.includes('content-files')));
+    },
+    async '推荐卡片：没读的放大图，都没有时推荐往期或最新课程'() {
+      const course = { id: 4, kind: 'course', title: '课程' + EVIL, description: '说明', published: true, creator_name: 'a', files: [] };
+      const cases = [
+        [[card(9, '2026-12-30', { read: true }), card(8, '2026-12-30')], ['#/daily/8', '#/daily/9'], '今日文章'],
+        [[card(7, '2026-12-29', { read: true }), card(6, '2026-12-28')], ['#/daily/6'], '往期推荐'],
+        [[card(7, '2026-12-29', { read: true })], ['#/learn/4'], '最新内容'],
+      ];
+      for (const [items, want, tag] of cases) {
+        const { page } = await open('user', { 'GET /daily-articles': list(items), 'GET /learning/contents': [course] });
+        await page.waitForSelector('.hero-card');
+        assert.deepEqual(await page.locator('.hero-card').evaluateAll((xs) => xs.map((x) => x.getAttribute('href'))), want);
+        assert.match(await page.textContent('.hero-card >> nth=0'), new RegExp(tag));
+        assert.equal(await page.locator('.hero-card:not(.small)').count(), 1);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await clean(page);
+      }
+    },
+    async '术语注释：正文里点词弹气泡，每段只标第一次，代码和链接里不标'() {
+      const notes = [{ en: 'test case', zh: '用例', note: '短的' }, { en: 'boundary value', zh: '测试用例', note: '长的优先' + EVIL }, { en: 'x', zh: '无注释词', note: '' }];
+      const { page } = await open('user', {
+        'GET /daily-articles': list([card(9, '2026-12-30')]),
+        'GET /daily-articles/9': { ...card(9, '2026-12-30'), url: 'https://e.com', source_title: 'T', term_notes: notes, sections: [
+          { zh: '写测试用例，再写测试用例，最后改用例。`测试用例` [测试用例](https://e.com/a) 无注释词\n\n```\n测试用例\n```', en: 'Boundary Values matter; subtest cases do not. A test case runs.' }, { zh: '# 测试用例\n\n又一段测试用例\n\n![图](https://e.com/broken.png)', en: 'none' }] },
+      }, { hash: '#/daily/9' });
+      await page.waitForSelector('.tm');
+      assert.deepEqual(await page.locator('.md.zh .tm').allTextContents(), ['测试用例', '用例', '测试用例']);
+      assert.equal(await page.locator('code .tm, a .tm, h1 .tm').count(), 0);
+      await page.waitForSelector('a.noimg'); assert.equal(await page.locator('.md img').count(), 0, '加载失败的图片换成可点的说明');
+      await page.click('.md.zh .tm >> nth=0');
+      assert.match(await page.textContent('#pop'), /长的优先/);
+      const box = await page.locator('#pop').boundingBox();
+      assert.ok(box.x >= 15 && box.x + box.width <= 346, '气泡不能出屏');
+      await clean(page);
+      await page.click('.md.zh .tm >> nth=1');
+      assert.match(await page.textContent('#pop'), /短的/); assert.equal(await page.locator('#pop').count(), 1);
+      await page.click('.md.zh .tm >> nth=1'); assert.equal(await page.locator('#pop').count(), 0, '再点一次收起');
+      await page.click('.md.zh .tm >> nth=0'); await page.mouse.click(180, 700); assert.equal(await page.locator('#pop').count(), 0, '点别处收起');
+      await page.click('text=对照原文');
+      assert.deepEqual(await page.locator('.md.en .tm').allTextContents(), ['Boundary Value', 'test case'], '英文按整词匹配，允许复数');
+    },
+    async '新内容自动出现：不用切换页面，正在输入时不打断'() {
+      let items = [card(8, '2026-12-29')], pending = 1, down = false;
+      const more = () => (down ? { http: 502, detail: 'x' } : { configured: true, pending_count: pending, items: Array.from({ length: pending }, (_, i) => item({ document_id: 8 + i })) });
+      const { page, calls } = await open('admin', { 'GET /daily-articles': () => list(items), 'GET /content-review/items': more, 'GET /learning/contents': [{ id: 1, kind: 'course', title: '课', published: true, creator_name: 'a', files: [] }] });
+      const wake = () => page.evaluate(() => { const real = Date.now; Date.now = () => real() + 60000; document.dispatchEvent(new Event('visibilitychange')); Date.now = real; });
+      await page.waitForSelector('a[href="#/daily/8"]');
+      const before = calls.length; await wake(); await page.waitForTimeout(300);
+      assert.ok(calls.length > before, '回到前台时会取一次');
+      items = [card(9, '2026-12-30'), ...items]; pending = 3; await wake();
+      await page.waitForSelector('.hero-card[href="#/daily/9"]');
+      await page.waitForSelector('#toast.on:has-text("今日文章到了")');
+      assert.equal(await page.textContent('#tabbar a:has-text("复核") b'), '3');
+      await page.click('#tabbar a:has-text("复核")'); await page.waitForFunction(() => document.querySelectorAll('.row').length === 3);
+      pending = 4; await wake(); await page.waitForFunction(() => document.querySelectorAll('.row').length === 4);
+      down = true; await wake(); await page.waitForTimeout(300);
+      assert.equal(await page.locator('.row').count(), 4, '服务断开时保留现有内容'); down = false;
+      await page.click('#tabbar a:has-text("学习")'); await page.waitForSelector('#q'); await page.waitForTimeout(200); await page.fill('#q', '课');
+      items = [card(10, '2026-12-30'), ...items]; await wake(); await page.waitForFunction(() => document.querySelector('#tabbar a:nth-child(2) b')?.textContent === '2');
+      assert.equal(await page.inputValue('#q'), '课'); assert.equal(await page.evaluate(() => document.activeElement.id), 'q');
+      await clean(page);
+    },
+    async 'PPT 和 PDF 在 App 内逐页显示，坏文件给出去处'() {
+      const pdf = (pages) => { const objs = ['<</Type/Catalog/Pages 2 0 R>>', `<</Type/Pages/Count ${pages}/Kids[${Array.from({ length: pages }, (_, i) => `${3 + i} 0 R`).join(' ')}]>>`, ...Array.from({ length: pages }, () => '<</Type/Page/Parent 2 0 R/MediaBox[0 0 320 180]>>')]; let out = '%PDF-1.4\n'; const at = objs.map((o, i) => { const p = out.length; out += `${i + 1} 0 obj${o}endobj\n`; return p; }); const x = out.length; return Buffer.from(`${out}xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map((p) => `${String(p).padStart(10, '0')} 00000 n \n`).join('')}trailer<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`); };
+      const file = (id, name, kind) => ({ id, original_name: name, file_size: 2048, previewable: kind !== 'none', preview_kind: kind });
+      const { page, calls } = await open('user', {
+        'GET /learning/contents': [{ id: 1, kind: 'course', title: '课', published: true, creator_name: 'a', files: [file(5, '课件.pptx', 'pdf'), file(6, '坏.pdf', 'pdf'), file(7, '转不了.ppt', 'pdf'), file(8, '表.csv', 'none')] }],
+        'GET /learning/content-files/7/preview': { http: 409, detail: '这个文件暂时不能在线预览，请下载查看' },
+        raw: { 'GET /learning/content-files/5/preview': (r) => r.fulfill({ contentType: 'application/pdf', body: pdf(12) }), 'GET /learning/content-files/6/preview': (r) => r.fulfill({ contentType: 'application/pdf', body: 'broken' }), 'GET /learning/content-files/8/download': (r) => r.fulfill({ contentType: 'text/csv', body: `a,b\n${EVIL}` }) },
+      }, { hash: '#/learn/1', native: true });
+      await page.click('.row:has-text("课件.pptx")'); await page.waitForSelector('.pg canvas');
+      assert.equal(await page.locator('.pg').count(), 12);
+      assert.ok(await page.locator('.pg canvas').count() < 12, '只画附近几页');
+      assert.equal((await page.textContent('#pageNo')).trim(), '1 / 12');
+      await page.evaluate(() => scrollTo(0, document.body.scrollHeight)); await page.waitForFunction(() => document.querySelector('#pageNo').textContent.startsWith('12'));
+      const w = () => page.locator('.pg >> nth=0').evaluate((x) => x.clientWidth), was = await w(); await page.click('[aria-label="放大"]'); assert.ok(await w() > was * 1.2);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '放大后页面本身不横向滚动');
+      for (const [id, text] of [[6, /损坏或加了密码/], [7, /暂时不能在线预览/]]) { await page.goto(`${ORIGIN}/mobile#/file/${id}`); await page.waitForSelector('.empty .btn'); assert.match(await page.textContent('.empty'), text); }
+      await page.goto(`${ORIGIN}/mobile#/file/8`); await page.waitForSelector('.plain'); assert.match(await page.textContent('.plain'), /a,b/);
+      assert.ok(!calls.some((c) => c.key === 'GET /learning/content-files/8/preview'));
+      await clean(page);
+    },
+    async '外壳安全区：新外壳按实际尺寸避让，旧外壳不重复留边'() {
+      for (const [insets, want] of [['38.50,0.00,16.00,0.00', '38.5px'], [null, '0px']]) {
+        const { page } = await open('user', { 'GET /daily-articles': list([card(9, '2026-12-30')]) }, { native: true, insets });
+        await page.waitForSelector('.hero-card');
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#veil')).height), want);
+      }
     },
     async '登录过期回到登录页'() {
       const { page } = await open('user', { 'GET /auth/me': { http: 401, detail: 'x' } });

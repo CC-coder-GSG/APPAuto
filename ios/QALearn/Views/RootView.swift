@@ -32,6 +32,8 @@ struct RootView: View {
 
 struct MainTabs: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scene
+    @Namespace private var zoom
 
     var body: some View {
         @Bindable var model = model
@@ -49,6 +51,12 @@ struct MainTabs: View {
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .task { await model.refresh() }
+        .task(id: scene) { // 前台每 30 秒取一次，新文章和待复核的译文不用手动刷新；切到后台时停止
+            while scene == .active {
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                await model.sync()
+            }
+        }
         .fullScreenCover(item: $model.taking) { QuizView(quiz: $0) }
     }
 
@@ -56,15 +64,24 @@ struct MainTabs: View {
         NavigationStack(path: model.path(tab)) {
             root().navigationDestination(for: Route.self) { route in
                 switch route {
-                case .daily(let id): DailyArticleView(id: id)
+                case .daily(let id): expanding(route) { DailyArticleView(id: id) }
                 case .archive: DailyArchiveView()
-                case .content(let id): ContentDetailView(id: id)
+                case .content(let id): expanding(route) { ContentDetailView(id: id) }
+                case .health: HealthView()
                 case .result(let id): ResultView(id: id)
                 case .stats(let id): StatsView(id: id)
                 case .review(let id): ReviewDetailView(id: id)
                 }
             }
         }
+        .environment(\.zoomSpace, tab == .today ? zoom : nil)
+    }
+
+    /// 从首页推荐卡片进来时，由卡片展开成整页；其他入口用系统默认过渡。
+    @ViewBuilder private func expanding(_ route: Route, @ViewBuilder _ page: () -> some View) -> some View {
+        if model.tab == .today, model.paths[.today]?.count == 1, Feature.pick(model.daily, model.contents).contains(where: { $0.route == route }) {
+            page().navigationTransition(.zoom(sourceID: route, in: zoom))
+        } else { page() }
     }
 }
 
@@ -80,7 +97,7 @@ struct LoginView: View {
 
     var body: some View {
         ZStack {
-            BrandMesh().ignoresSafeArea()
+            ArtView(topic: 1).overlay(Color(red: 0.2, green: 0.05, blue: 0.02).opacity(0.28)).ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Image(.brand).resizable().scaledToFit().frame(width: 76).foregroundStyle(.white).accessibilityHidden(true)
