@@ -89,7 +89,7 @@ struct SteerView: View {
                         NavigationLink(value: Route.steerTopic(t.id)) {
                             HStack(spacing: 12) { RowText(title: t.name, note: t.way); Text(!t.active ? "已暂停" : t.total > 0 ? "\(t.fit) 篇" : "暂无").font(.subheadline).foregroundStyle(Color.inkSoft).monospacedDigit(); Chevron() }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.row)
                     }
                 }
             }
@@ -117,16 +117,16 @@ struct SteerView: View {
     private func settings(_ s: Steer) -> some View {
         Rows {
             if let auto = s.auto {
-                if let week = s.week { NavigationLink(value: Route.steerWeek) { HStack { RowText(title: "每周安排", note: PushDay.text(week) + "，节假日不推"); Chevron() } }.buttonStyle(.plain) }
-                Button { editingAuto = true } label: { HStack { RowText(title: "自动通过", note: auto.now); Chevron() } }.buttonStyle(.plain)
-                if let n = auto.unseen, n > 0 { Button { model.reviewTab = "auto"; model.paths[.review] = [] } label: { HStack { RowText(title: "\(n) 篇自动通过的还没人看过"); Chevron() } }.buttonStyle(.plain) }
+                if let week = s.week { NavigationLink(value: Route.steerWeek) { HStack { RowText(title: "每周安排", note: PushDay.text(week) + "，节假日不推"); Chevron() } }.buttonStyle(.row) }
+                Button { editingAuto = true } label: { HStack { RowText(title: "自动通过", note: auto.now); Chevron() } }.buttonStyle(.row)
+                if let n = auto.unseen, n > 0 { Button { model.reviewTab = "auto"; model.paths[.review] = [] } label: { HStack { RowText(title: "\(n) 篇自动通过的还没人看过"); Chevron() } }.buttonStyle(.row) }
             }
             if let x = s.similar {
-                NavigationLink(value: Route.steerSimilar) { HStack { RowText(title: "疑似重复", note: x.trouble ?? x.rule); if x.pending > 0 { Text("\(x.pending) 组").font(.subheadline).foregroundStyle(Color.inkSoft) }; Chevron() } }.buttonStyle(.plain)
+                NavigationLink(value: Route.steerSimilar) { HStack { RowText(title: "疑似重复", note: x.trouble ?? x.rule); if x.pending > 0 { Text("\(x.pending) 组").font(.subheadline).foregroundStyle(Color.inkSoft) }; Chevron() } }.buttonStyle(.row)
             }
             if s.gaps != nil {
-                NavigationLink(value: Route.steerPushed) { HStack { RowText(title: "推送过的文章", note: "撤下、恢复或修改"); Chevron() } }.buttonStyle(.plain)
-                NavigationLink(value: Route.quizSets) { HStack { RowText(title: "AI 出题", note: "根据学过的文章出题，挑选后再用"); Chevron() } }.buttonStyle(.plain)
+                NavigationLink(value: Route.steerPushed) { HStack { RowText(title: "推送过的文章", note: "撤下、恢复或修改"); Chevron() } }.buttonStyle(.row)
+                NavigationLink(value: Route.quizSets) { HStack { RowText(title: "AI 出题", note: "根据学过的文章出题，挑选后再用"); Chevron() } }.buttonStyle(.row)
             }
             if let g = s.grading {
                 HStack {
@@ -143,7 +143,7 @@ struct SteerView: View {
             Text("到推送时还没准备好的板块，当天就不推，其他板块照常。").font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
             RowList(data: gaps) { g in
                 let row = HStack(spacing: 12) { RowText(title: s.topic(g.topicId)?.name ?? "", note: "\(PushDay.name(g.day))，\(g.why)"); Tag(g.label, g.isReady ? .good : .bad).fixedSize(); Chevron() }
-                if g.reviewing > 0, !g.isReady { Button { model.paths[.review] = [] } label: { row }.buttonStyle(.plain) } else { NavigationLink(value: Route.steerTopic(g.topicId)) { row }.buttonStyle(.plain) }
+                if g.reviewing > 0, !g.isReady { Button { model.paths[.review] = [] } label: { row }.buttonStyle(.row) } else { NavigationLink(value: Route.steerTopic(g.topicId)) { row }.buttonStyle(.row) }
             }
         }
     }
@@ -183,7 +183,7 @@ struct SteerView: View {
                     }
                 }
             }
-            .buttonStyle(.plain).simultaneousGesture(TapGesture().onEnded { model.reading = (s.queue ?? []).compactMap(\.articleId) })
+            .buttonStyle(.rowBeside).simultaneousGesture(TapGesture().onEnded { model.reading = (s.queue ?? []).compactMap(\.articleId) })
             Menu {
                 let mine = s.mates(x), k = mine.firstIndex(of: x.id ?? 0) ?? 0, last = mine.count - 1
                 if k > 0 { Button("提前一篇", systemImage: "arrow.up") { move(s, x, to: k - 1) }; Button("这个板块里最先推", systemImage: "arrow.up.to.line") { move(s, x, to: 0) } }
@@ -315,7 +315,7 @@ struct SteerDayView: View {
             if !mine.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     SectionTitle("这天的文章") { Text("\(mine.count) 篇").foregroundStyle(Color.inkSoft) }
-                    Rows { ForEach(mine, id: \.id) { q in NavigationLink(value: Route.steerRead(q.articleId ?? 0)) { HStack { RowText(title: q.name, note: s.facts(q, topic: true)); Chevron() } }.buttonStyle(.plain) } }
+                    Rows { ForEach(mine, id: \.id) { q in NavigationLink(value: Route.steerRead(q.articleId ?? 0)) { HStack { RowText(title: q.name, note: s.facts(q, topic: true)); Chevron() } }.buttonStyle(.row) } }
                 }
             }
         }
@@ -458,7 +458,7 @@ struct SteerSimilarView: View {
             LazyVStack(alignment: .leading, spacing: 16) {
                 Text("讲同一件事的留一篇就够。判断之前，系统不会把两篇都推出去。").font(.subheadline).foregroundStyle(Color.inkSoft)
                 Rows {
-                    Button { editing = true } label: { HStack { RowText(title: "门槛", note: x.rule); Chevron() } }.buttonStyle(.plain)
+                    Button { editing = true } label: { HStack { RowText(title: "门槛", note: x.rule); Chevron() } }.buttonStyle(.row)
                     if let bad = x.trouble { HStack { RowText(title: bad); Button("重新计算", action: retry).buttonStyle(.bordered).buttonBorderShape(.capsule).disabled(model.steerBusy) } } else if let p = x.progress { Text(p).font(.footnote).foregroundStyle(Color.inkSoft) }
                 }
                 Picker("疑似重复", selection: $view) { ForEach(x.views, id: \.key) { Text($0.name).tag($0.key) } }.pickerStyle(.segmented)
@@ -606,7 +606,7 @@ struct SteerTopicView: View {
             if let t = s.topic(id) {
                 Page(spacing: 18) {
                     Button { editing = true } label: {
-                        HStack(spacing: 14) { Lead(icon: "safari"); RowText(title: "调整方向", note: t.way + (t.steeredBy.map { "，\($0) 设定" } ?? "")); Chevron() }.padding(16)
+                        HStack(spacing: 14) { Lead(icon: "safari"); RowText(title: "调整方向", note: t.way + (t.steeredBy.map { "，\($0) 设定" } ?? "")); Chevron() }.padding(16).contentShape(.rect)
                     }
                     .buttonStyle(.plain).card()
                     if let e = t.evaluation {
@@ -675,7 +675,7 @@ struct SteerTopicView: View {
                 }
                 .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain).simultaneousGesture(TapGesture().onEnded { model.reading = (found?.items ?? []).compactMap(\.articleId) })
+            .buttonStyle(.rowBeside).simultaneousGesture(TapGesture().onEnded { model.reading = (found?.items ?? []).compactMap(\.articleId) })
             Button { Task { await pin(x) } } label: {
                 Text("推这篇").font(.subheadline.weight(.semibold)).foregroundStyle(best ? .white : .accentColor).padding(.horizontal, 14).padding(.vertical, 9).background(best ? Color.accentColor : Color.accentColor.opacity(0.13), in: .capsule).fixedSize()
             }
@@ -788,7 +788,7 @@ struct SteerReadView: View {
             }
         }
         .task(id: id) { article = nil; await load() }
-        .navigationBarTitleDisplayMode(.inline).toolbarVisibility(.hidden, for: .tabBar)
+        .navigationBarTitleDisplayMode(.inline)
         .navigationTitle(at.map { "\($0 + 1) / \(model.reading.count)" } ?? "")
         .toolbar {
             if let at, model.reading.count > 1 {
@@ -821,7 +821,7 @@ struct SteerReadView: View {
                 .font(.subheadline).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Color.sunken, in: .rect(cornerRadius: 20, style: .continuous))
                 Rows {
                     PickRow(title: "更正难度", hint: "改过之后 AI 不会再动", items: Level5.all.map { ($0, Level5.name($0)) }, value: Binding(get: { x.level ?? 1 }, set: { relevel($0) })).disabled(model.steerBusy)
-                    if review, let d = x.documentId { NavigationLink(value: Route.review(d)) { HStack { RowText(title: "去复核"); Chevron() } }.buttonStyle(.plain) }
+                    if review, let d = x.documentId { NavigationLink(value: Route.review(d)) { HStack { RowText(title: "去复核"); Chevron() } }.buttonStyle(.row) }
                 }
                 if both { Picker("显示", selection: $mode) { Text("译文").tag("zh"); Text("对照").tag("pair"); Text("原文").tag("en") }.pickerStyle(.segmented) }
                 if x.sections.isEmpty {

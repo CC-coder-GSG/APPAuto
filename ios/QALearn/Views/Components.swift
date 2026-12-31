@@ -61,6 +61,28 @@ struct RowList<Data: RandomAccessCollection, Row: View>: View where Data.Element
     }
 }
 
+/// 列表行里的按钮：点击区域铺满整行，包括外层留出的边距；排版不变。
+struct RowButtonStyle: ButtonStyle {
+    /// 右侧还有别的按钮时，不向右扩大，避免抢走它的点击。
+    var beside = false
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.rowArea(beside: beside).opacity(!enabled ? 0.5 : configuration.isPressed ? 0.6 : 1)
+    }
+}
+extension ButtonStyle where Self == RowButtonStyle {
+    static var row: RowButtonStyle { RowButtonStyle() }
+    static var rowBeside: RowButtonStyle { RowButtonStyle(beside: true) }
+}
+extension View {
+    func rowArea(beside: Bool = false) -> some View {
+        let right: CGFloat = beside ? 0 : 16
+        return frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .padding(EdgeInsets(top: 13, leading: 16, bottom: 13, trailing: right)).contentShape(.rect)
+            .padding(EdgeInsets(top: -13, leading: -16, bottom: -13, trailing: -right))
+    }
+}
+
 struct RowText: View {
     let title: String
     var note = ""

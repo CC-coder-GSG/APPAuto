@@ -79,7 +79,7 @@ struct FileList: View {
             Button { Task { await open(f) } } label: {
                 HStack(spacing: 14) { Lead(icon: "paperclip", tint: .inkSoft); RowText(title: f.name, note: Int64(f.size).formatted(.byteCount(style: .file))) }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.rowBeside)
             if busy == f.id { ProgressView().frame(width: 44) } else {
                 Menu {
                     Button("用其他应用打开", systemImage: "square.and.arrow.up") { Task { await share(f) } }

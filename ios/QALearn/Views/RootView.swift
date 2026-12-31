@@ -90,6 +90,7 @@ struct MainTabs: View {
             }
         }
         .environment(\.zoomSpace, tab == .today ? zoom : nil)
+        .toolbarVisibility(model.paths[tab]?.last?.hidesTabBar == true ? .hidden : .visible, for: .tabBar) // 写在各页面里要等返回动画结束才恢复
     }
 
     /// 从首页推荐卡片进来时，由卡片展开成整页；其他入口用系统默认过渡。

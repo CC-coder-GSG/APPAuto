@@ -12,8 +12,8 @@ struct ReviewListView: View {
         let tab = model.reviewTab
         Page(spacing: 18) {
             Rows {
-                NavigationLink(value: Route.steer) { HStack(spacing: 14) { Lead(icon: "calendar.badge.clock"); RowText(title: "学习安排", note: "每天推哪些板块、推哪些、每个板块往哪个方向"); Chevron() } }.buttonStyle(.plain)
-                NavigationLink(value: Route.plan) { HStack(spacing: 14) { Lead(icon: "tray.full", tint: .inkSoft); RowText(title: "来源与备稿", note: "各网站的采集情况，准备中的文章"); Chevron() } }.buttonStyle(.plain)
+                NavigationLink(value: Route.steer) { HStack(spacing: 14) { Lead(icon: "calendar.badge.clock"); RowText(title: "学习安排", note: "每天推哪些板块、推哪些、每个板块往哪个方向"); Chevron() } }.buttonStyle(.row)
+                NavigationLink(value: Route.plan) { HStack(spacing: 14) { Lead(icon: "tray.full", tint: .inkSoft); RowText(title: "来源与备稿", note: "各网站的采集情况，准备中的文章"); Chevron() } }.buttonStyle(.row)
             }
             SectionTitle("内容复核").padding(.top, 8)
             Picker("状态", selection: $model.reviewTab) {
@@ -59,7 +59,7 @@ struct ReviewListView: View {
                 Chevron()
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.row)
     }
 }
 
@@ -88,7 +88,7 @@ struct ReviewDetailView: View {
                 if let error { ContentUnavailableView("没有打开", systemImage: "exclamationmark.triangle", description: Text(error)) } else { ProgressView().controlSize(.large) }
             }
         }
-        .navigationBarTitleDisplayMode(.inline).toolbarVisibility(.hidden, for: .tabBar)
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: id) { await load() }
         .sheet(item: $editing) { t in if let item { EditSheet(item: item, target: t, draft: $draft) } }
         .sheet(item: Binding(get: { deciding.map { Kind(id: $0) } }, set: { deciding = $0?.id })) { k in

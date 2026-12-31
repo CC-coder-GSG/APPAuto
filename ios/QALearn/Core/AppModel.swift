@@ -6,6 +6,11 @@ enum Route: Hashable {
     case daily(Int), archive, content(Int), result(Int), stats(Int), review(Int), health
     case steer, steerDay(String), steerWeek, steerSimilar, steerTopic(Int), steerRead(Int), steerPushed, quizSets, quizSet(String), plan, sheet(quiz: Int, id: Int)
     case oldTopics, oldTopic(Int), oldGrade(Int), oldRank(Int)
+
+    /// 这些页面底部有自己的操作条，不显示导航栏。
+    var hidesTabBar: Bool {
+        switch self { case .daily, .review, .stats, .sheet, .steerRead, .quizSet, .oldGrade: true; default: false }
+    }
 }
 
 @Observable final class AppModel {

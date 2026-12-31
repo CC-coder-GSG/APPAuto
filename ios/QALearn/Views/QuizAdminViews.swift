@@ -23,7 +23,7 @@ struct QuizAdminView: View {
                 if let error { ContentUnavailableView { Label("没有打开", systemImage: "exclamationmark.triangle") } description: { Text(error) } actions: { Button("重试") { Task { await load() } }.buttonStyle(.glassProminent) } } else { ProgressView().controlSize(.large) }
             }
         }
-        .navigationTitle(quiz?.title ?? "").navigationBarTitleDisplayMode(.inline).toolbarVisibility(.hidden, for: .tabBar)
+        .navigationTitle(quiz?.title ?? "").navigationBarTitleDisplayMode(.inline)
         .onAppear { Task { await load() } }
         .toolbar { if let q = quiz, q.isCreator { ToolbarItem(placement: .topBarTrailing) { menu(q) } } }
         .fullScreenCover(isPresented: $editing, onDismiss: { Task { await load() } }) { QuizEditor(target: .quiz(id, content: nil)) { _ in } }
@@ -123,7 +123,7 @@ struct QuizAdminView: View {
                         if x.isGraded { Text("\((x.totalScore ?? 0).points) 分").font(.headline).monospacedDigit(); Chevron() } else { Text("批阅").font(.subheadline.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 15).padding(.vertical, 7).background(Color.accentColor, in: .capsule) }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.row)
             }
         } else { ContentUnavailableView("还没有人交卷", systemImage: "tray").card() }
     }
@@ -218,7 +218,7 @@ struct GradeView: View {
                 if loaded { ContentUnavailableView("答卷不存在", systemImage: "questionmark.folder") } else if let error { ContentUnavailableView("没有打开", systemImage: "exclamationmark.triangle", description: Text(error)) } else { ProgressView().controlSize(.large) }
             }
         }
-        .navigationBarTitleDisplayMode(.inline).toolbarVisibility(.hidden, for: .tabBar)
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: id) { if !loaded { await load() } }
         .onChange(of: form) { if loaded { model.keep(form, form: "grade:\(id)"); error = nil } }
     }

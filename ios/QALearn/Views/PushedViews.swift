@@ -44,7 +44,7 @@ struct SteerPushedView: View {
                 }
                 .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
             }
-            .buttonStyle(.plain).simultaneousGesture(TapGesture().onEnded { model.reading = [] })
+            .buttonStyle(.rowBeside).simultaneousGesture(TapGesture().onEnded { model.reading = [] })
             Menu {
                 if let id = x.editing { Button(x.revision != nil ? "复核修改稿" : x.original == true ? "查看复核记录" : "修改", systemImage: "pencil") { model.paths[.review, default: []].append(.review(id)) } }
                 if x.canRestore { Button("恢复", systemImage: "arrow.uturn.backward") { restore(x) } }
@@ -122,7 +122,7 @@ struct QuizSetsView: View {
                         NavigationLink(value: Route.quizSet(x.id)) {
                             HStack(spacing: 12) { VStack(alignment: .leading, spacing: 8) { RowText(title: x.title, note: x.progress); Tag(x.state.text, x.state.tone.color) }; Chevron() }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.row)
                     }
                 } else if m.trouble == nil { ContentUnavailableView("还没有出过题", systemImage: "checklist", description: Text("点右上角，先选几篇大家学过的文章")).card() }
             } else if let error {
@@ -228,7 +228,7 @@ struct QuizSetView: View {
                 if let error { ContentUnavailableView { Label("没有打开", systemImage: "exclamationmark.triangle") } description: { Text(error) } actions: { Button("重试") { Task { await load() } }.buttonStyle(.glassProminent) } } else { ProgressView().controlSize(.large) }
             }
         }
-        .navigationBarTitleDisplayMode(.inline).toolbarVisibility(.hidden, for: .tabBar)
+        .navigationBarTitleDisplayMode(.inline)
         .task { // 正在出题时隔一会儿看一次
             repeat { await load(); do { try await Task.sleep(for: .seconds(10)) } catch { return } } while (item?.waiting ?? 0) > 0
         }

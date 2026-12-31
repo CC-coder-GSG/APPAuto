@@ -8,14 +8,14 @@ struct QuizRow: View {
     var body: some View {
         let q = quiz, base = "\(q.questionCount) 题，满分 \(q.totalPoints.points)"
         if q.isCreator {
-            NavigationLink(value: Route.stats(q.id)) { row("\(base) · \(q.status == "draft" ? "草稿，还没有开始" : q.status == "open" ? "答题中" : q.resultsReleased ? "成绩已发布" : "已结束，等待批阅或发布")", action: q.status == "draft" ? "编辑" : "管理") }.buttonStyle(.plain)
+            NavigationLink(value: Route.stats(q.id)) { row("\(base) · \(q.status == "draft" ? "草稿，还没有开始" : q.status == "open" ? "答题中" : q.resultsReleased ? "成绩已发布" : "已结束，等待批阅或发布")", action: q.status == "draft" ? "编辑" : "管理") }.buttonStyle(.row)
         } else if let s = q.mySubmission {
             NavigationLink(value: Route.result(q.id)) {
                 row(q.resultsReleased ? "\(base) · 成绩已发布" : "\(base) · \(When.text(s.submittedAt)) 交卷，等待成绩", value: q.resultsReleased ? s.totalScore.map { "\($0.points) 分" } : nil)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.row)
         } else if q.status == "open" {
-            Button { model.taking = q } label: { row("\(base) · 出题人 \(q.creatorName)", action: model.draftIDs.contains(q.id) ? "继续" : "答题", strong: true) }.buttonStyle(.plain)
+            Button { model.taking = q } label: { row("\(base) · 出题人 \(q.creatorName)", action: model.draftIDs.contains(q.id) ? "继续" : "答题", strong: true) }.buttonStyle(.row)
         } else { row("\(base) · 已结束，未参加") }
     }
 

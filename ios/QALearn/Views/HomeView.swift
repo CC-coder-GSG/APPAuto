@@ -48,14 +48,14 @@ struct HomeView: View {
                 SectionTitle("待办")
                 if let first = model.alerts.first {
                     NavigationLink(value: Route.health) {
-                        HStack(spacing: 14) { Lead(icon: "flag", tint: model.alerts.contains(where: \.isError) ? .bad : .accentColor); RowText(title: first.title, note: model.alerts.count > 1 ? "还有 \(model.alerts.count - 1) 项运行异常" : "运行异常"); Chevron() }.padding(16)
+                        HStack(spacing: 14) { Lead(icon: "flag", tint: model.alerts.contains(where: \.isError) ? .bad : .accentColor); RowText(title: first.title, note: model.alerts.count > 1 ? "还有 \(model.alerts.count - 1) 项运行异常" : "运行异常"); Chevron() }.padding(16).contentShape(.rect)
                     }
                     .buttonStyle(.plain).card()
                 }
                 if !model.todo.isEmpty { RowList(data: model.todo) { q in QuizRow(quiz: q, icon: true) } }
                 if model.pendingReviews > 0 {
                     Button { model.tab = .review } label: {
-                        HStack(spacing: 14) { Lead(icon: "text.badge.checkmark"); RowText(title: "\(model.pendingReviews) 篇译文等你复核", note: "通过后才能发布给团队"); Chevron() }.padding(16)
+                        HStack(spacing: 14) { Lead(icon: "text.badge.checkmark"); RowText(title: "\(model.pendingReviews) 篇译文等你复核", note: "通过后才能发布给团队"); Chevron() }.padding(16).contentShape(.rect)
                     }
                     .buttonStyle(.plain).card()
                 }

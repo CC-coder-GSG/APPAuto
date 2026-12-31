@@ -18,7 +18,7 @@ struct OldTopicsView: View {
                         NavigationLink(value: Route.oldTopic(t.id)) {
                             HStack { RowText(title: t.title, note: "\(t.createdByName ?? "")，\(t.materialCount ?? 0) 份资料", detail: t.description); if let a = t.latestAssessment { stateTag(a.status) }; Chevron() }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.row)
                     }
                 }
             } else if let error { ContentUnavailableView { Label("没有打开", systemImage: "exclamationmark.triangle") } description: { Text(error) } actions: { Button("重试") { Task { await load() } }.buttonStyle(.glassProminent) } } else { ProgressView().frame(maxWidth: .infinity, minHeight: 240) }
@@ -174,7 +174,7 @@ struct OldGradeView: View {
                 ForEach(d.items, content: card)
             } else if let error { ContentUnavailableView("没有打开", systemImage: "exclamationmark.triangle", description: Text(error)) } else { ProgressView().frame(maxWidth: .infinity, minHeight: 240) }
         }
-        .navigationTitle("批改").navigationBarTitleDisplayMode(.inline).toolbarVisibility(.hidden, for: .tabBar).scrollDismissesKeyboard(.interactively)
+        .navigationTitle("批改").navigationBarTitleDisplayMode(.inline).scrollDismissesKeyboard(.interactively)
         .task { await load() }
         .safeAreaBar(edge: .bottom) {
             Button { finishing = true } label: { Text("完成批改并公示成绩").font(.headline).frame(maxWidth: .infinity, minHeight: 30) }.buttonStyle(.glassProminent).controlSize(.large).disabled(busy || queue == nil).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: 720)

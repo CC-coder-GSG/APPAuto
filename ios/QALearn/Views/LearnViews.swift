@@ -8,7 +8,7 @@ struct ContentRow: View {
         NavigationLink(value: Route.content(content.id)) {
             HStack(spacing: 14) { Lead(icon: content.isCourse ? "book.closed" : "doc.text", tint: .inkSoft); RowText(title: content.title, note: note, detail: content.description); Chevron() }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.row)
     }
 }
 
@@ -22,13 +22,13 @@ struct LearnView: View {
         Page(spacing: 18) {
             if model.daily.configured {
                 NavigationLink(value: Route.archive) {
-                    HStack(spacing: 14) { Lead(icon: "newspaper"); RowText(title: "每日文章", note: model.unreadToday.isEmpty ? "按主题查看往期" : "今天有新文章"); Chevron() }.padding(16)
+                    HStack(spacing: 14) { Lead(icon: "newspaper"); RowText(title: "每日文章", note: model.unreadToday.isEmpty ? "按主题查看往期" : "今天有新文章"); Chevron() }.padding(16).contentShape(.rect)
                 }
                 .buttonStyle(.plain).card()
             }
             Picker("类型", selection: $kind) { Text("全部").tag("all"); Text("课程").tag("course"); Text("资料").tag("material") }.pickerStyle(.segmented)
             if shown.isEmpty { ContentUnavailableView("这里还没有内容", systemImage: "book") } else { RowList(data: shown) { ContentRow(content: $0) } }
-            NavigationLink(value: Route.oldTopics) { HStack(spacing: 14) { Lead(icon: "archivebox", tint: .inkSoft); RowText(title: "历史主题与考核", note: "旧版学习中心的资料、考核和成绩"); Chevron() }.padding(16) }.buttonStyle(.plain).card()
+            NavigationLink(value: Route.oldTopics) { HStack(spacing: 14) { Lead(icon: "archivebox", tint: .inkSoft); RowText(title: "历史主题与考核", note: "旧版学习中心的资料、考核和成绩"); Chevron() }.padding(16).contentShape(.rect) }.buttonStyle(.plain).card()
         }
         .navigationTitle("学习").refreshable { await model.refresh() }
         .toolbar {
@@ -86,7 +86,7 @@ struct ContentDetailView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             SectionTitle("附件与链接")
                             if let u = c.resourceUrl?.webURL {
-                                Link(destination: u) { HStack(spacing: 14) { Lead(icon: "link", tint: .inkSoft); RowText(title: "外部资源", note: u.absoluteString); Chevron() }.padding(16) }.buttonStyle(.plain).card()
+                                Link(destination: u) { HStack(spacing: 14) { Lead(icon: "link", tint: .inkSoft); RowText(title: "外部资源", note: u.absoluteString); Chevron() }.padding(16).contentShape(.rect) }.buttonStyle(.plain).card()
                             }
                             FileList(files: c.files.map(FileRef.init), upload: mine ? "/learning/contents/\(c.id)/files" : nil) { await model.refresh() }
                         }
@@ -113,7 +113,7 @@ struct ContentDetailView: View {
                 Button { deleting = true } label: { HStack(spacing: 14) { Lead(icon: "trash", tint: .bad); Text("删除").fontWeight(.semibold).foregroundStyle(Color.bad).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) } }
                     .confirmationDialog("删除这份内容？", isPresented: $deleting, titleVisibility: .visible) { Button("删除", role: .destructive) { Task { await remove(c) } } } message: { Text("附件会一起删除，关联的答题会变成独立答题。删除后无法恢复。") }
             }
-            .buttonStyle(.plain).disabled(busy)
+            .buttonStyle(.row).disabled(busy)
         }
     }
 
@@ -127,7 +127,7 @@ struct ContentDetailView: View {
                     else { Text(q.title); Text(q.contentId.map { id in "现在关联“\(model.contents.first { $0.id == id }?.title ?? "其他内容")”" } ?? "独立答题") }
                 }
             }
-        } label: { HStack(spacing: 14) { Lead(icon: "link", tint: .inkSoft); RowText(title: "关联已有的答题"); Chevron() } }
+        } label: { HStack(spacing: 14) { Lead(icon: "link", tint: .inkSoft); RowText(title: "关联已有的答题"); Chevron() }.rowArea() }.buttonStyle(.plain)
     }
 
     private func act(_ said: String, _ job: () async throws -> Void) async -> Bool {
