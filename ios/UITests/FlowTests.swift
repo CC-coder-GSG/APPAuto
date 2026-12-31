@@ -215,6 +215,40 @@ import XCTest
     }
 
     /// 改篇数 → 调顺序 → 设门槛 → 选文章 → 改方向 → 阅读页翻篇
+    /// 设门槛 → 判断一组 → 在已判断里改回两篇都留
+    func testSimilar() {
+        login("admin", "admin")
+        find(app.tabBars.buttons["管理"], 15).tap()
+        find(button("学习安排")).tap()
+        find(text("推送日历"))
+        reach(button("疑似重复"))
+        find(app.navigationBars["疑似重复"])
+        find(button("门槛")).tap()
+        find(app.navigationBars["疑似重复的门槛"])
+        let on = app.switches["拦下疑似重复的文章"].firstMatch
+        find(on)
+        if on.value as? String == "0" { on.switches.firstMatch.exists ? on.switches.firstMatch.tap() : on.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        find(text("现在有 4 组要你判断"))
+        shot("50-similar-rule")
+        app.buttons["保存"].tap()
+        toast("门槛已设为 88%")
+        find(app.buttons["待判断 4"])
+        find(text("94.1%"))
+        shot("51-similar")
+        let keep = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '只留这篇'"))
+        reach(keep.element(boundBy: 0))
+        toast("另一篇不会再推")
+        find(app.buttons["待判断 3"])
+        app.swipeDown(); app.swipeDown()
+        find(app.buttons["已判断"]).tap()
+        find(text("已去掉"))
+        shot("52-similar-decided")
+        reach(app.buttons["恢复，两篇都留"])
+        toast("两篇都留")
+        find(app.buttons.matching(NSPredicate(format: "label CONTAINS '分钟'")).firstMatch).tap()
+        find(app.navigationBars.containing(NSPredicate(format: "identifier BEGINSWITH '1 /'")).firstMatch)
+        shot("53-similar-read")
+    }
     func testSteering() {
         login("admin", "admin")
         find(app.tabBars.buttons["管理"], 15).tap()

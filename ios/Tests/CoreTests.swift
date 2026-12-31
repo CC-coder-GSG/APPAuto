@@ -149,6 +149,19 @@ import XCTest
         XCTAssertNil(FileRules.code("12")); XCTAssertNil(FileRules.code("../1234"))
     }
 
+    func testSimilar() throws {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+        let p = try d.decode(SimilarPage.self, from: Data(#"{"total":1,"bands":[{"from":88,"count":4}],"items":[{"similarity":94.1,"decision":null,"keep":null,"decided_by":null,"version":"","a":{"article_id":5,"title":"A","title_zh":null,"excerpt":"x","issue":"published"},"b":{"article_id":9,"title":"B","title_zh":"乙","minutes":6.4,"issue":null}}]}"#.utf8)), x = p.items[0]
+        XCTAssertEqual(p.count(88), 4); XCTAssertNil(p.count(70)); XCTAssertEqual([x.a.name, x.b.name], ["A", "乙"])
+        XCTAssertTrue(x.canKeep(x.a)); XCTAssertFalse(x.canKeep(x.b), "推送过的那篇不能去掉"); XCTAssertFalse(x.isGone(x.a))
+        let y = try d.decode(SimilarPair.self, from: Data(#"{"similarity":90,"decision":"duplicate","keep":5,"version":"7","a":{"article_id":5,"title":"A","removed":true},"b":{"article_id":9,"title":"B","removed":true}}"#.utf8))
+        XCTAssertTrue(y.isHeld && y.isGone(y.a) && !y.isKept(y.a) && !y.canKeep(y.b), "留下的那篇在别的组里去掉了"); XCTAssertFalse(x.isHeld)
+        let e = JSONEncoder(); e.keyEncodingStrategy = .convertToSnakeCase; e.outputFormatting = .sortedKeys
+        XCTAssertEqual(String(decoding: try e.encode(x.verdict(x.a)), as: UTF8.self), #"{"a":5,"b":9,"decision":"duplicate","keep":5,"version":""}"#)
+        XCTAssertEqual(String(decoding: try e.encode(x.verdict(nil)), as: UTF8.self), #"{"a":5,"b":9,"decision":"different","version":""}"#); XCTAssertTrue(x.said(x.b).contains("乙"))
+        let s = { (t: String, pending: Int, stuck: Int) in try d.decode(Steer.Similar.self, from: Data(#"{"enabled":true,"threshold":\#(t),"paused":null,"pending":\#(pending),"stuck":\#(stuck),"indexed":3,"articles":5}"#.utf8)) }
+        XCTAssertEqual(try s("88", 2, 0).views.map(\.name), ["待判断 2", "门槛以下", "已判断"]); XCTAssertEqual(try s("null", 0, 0).views.map(\.key), ["pending", "decided"]); XCTAssertEqual(try s("88", 0, 3).trouble, "3 篇没有算出结果"); XCTAssertEqual(try s("88", 0, 0).progress, "已比对 3 / 5 篇")
+    }
     func testPushPlan() throws {
         let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
         let day = { (n: String, slots: String, more: String) in #"{"day":"\#(n)","slots":\#(slots),"version":"","set_by":null,\#(more)}"# }, plain = #""own":false,"name":null,"work":false,"done":{}"#

@@ -222,6 +222,7 @@ const item = (over = {}) => ({
       assert.equal(await page.locator('a[href^="javascript"]').count(), 0);
       const bottom = () => page.evaluate(() => scrollTo(0, document.body.scrollHeight));
       await bottom();
+      for (let i = 0; i < 50 && !posts(); i++) await page.waitForTimeout(100); // 机器忙时会慢，等到发出为止
       await page.waitForTimeout(300);
       assert.equal(posts(), 1);
       assert.equal((await page.textContent('#readState')).trim(), '', '没保存成功不能显示已读');
@@ -374,6 +375,22 @@ const item = (over = {}) => ({
       assert.deepEqual(JSON.parse(calls.find((c) => c.key === 'PUT /learning-steer/queue').body), { ids: [2, 1, 3], base: [1, 2, 3] });
       assert.match((await order())[0], /乙/);
       await clean(page);
+    },
+    async '疑似重复：留一篇或都留，推送过的不能去掉；门槛带预览且不覆盖别人的设置'() {
+      const side = (id, over = {}) => ({ article_id: id, title: 'T' + id + EVIL, title_zh: '标题' + id + EVIL, summary: '简介' + EVIL, source: 'S' + EVIL, url: 'javascript:window.pwned=1', published_at: '2026-01-02', topic_id: 1, level: 1, minutes: 6, issue: null, ...over });
+      const d = { configured: true, supported: true, enabled: true, per_day: 1, version: 'v', queue: [], topics: [], grading: { graded: 5, waiting: 0, enabled: true, paused: null }, auto: { score: null, marks: 0, set_by: null, unseen: 0, pending: [] }, similar: { enabled: true, threshold: 88, paused: null, pending: 2, stuck: 0, indexed: 5, articles: 5 } };
+      let items = [{ similarity: 94.1, decision: null, keep: null, decided_by: null, version: '', a: side(1), b: side(2) }, { similarity: 90, decision: null, keep: null, decided_by: null, version: '', a: side(3, { issue: 'published' }), b: side(4, { summary: null, excerpt: 'Start' + EVIL }) }], reply = { http: 409, detail: '刚刚有别人改过' };
+      const { page, calls } = await open('admin', { 'GET /learning-steer': () => d, 'GET /learning-steer/similar': () => ({ total: items.length, items, bands: [{ from: 85, count: 16 }, { from: 88, count: 2 }] }), 'POST /learning-steer/similar/decide': () => reply, 'PUT /learning-steer/similar/threshold': () => reply }, { hash: '#/steer' }), last = () => JSON.parse(calls.filter((c) => !c.key.startsWith('GET')).at(-1).body);
+      const row = page.locator('a[href="#/steer/similar"]'); await row.waitFor(); assert.ok((await row.innerText()).includes('2 组')); await row.click(); await page.waitForSelector('.list.sim');
+      const t = (await page.innerText('#app')).replace(/\s+/g, ' '); for (const x of ['相似度 94.1%', '标题1', 'Start', '推送过', '不能去掉', '待判断']) assert.ok(t.includes(x), x); await clean(page); assert.ok(await page.isDisabled('[data-act=keep][data-id="4"]')); assert.ok(await page.isEnabled('[data-act=keep][data-id="3"]'));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '不能横向溢出');
+      const sent = (k) => page.waitForFunction(() => !document.querySelector('[disabled][data-act=both]')).then(() => { assert.equal(calls.filter((c) => !c.key.startsWith('GET')).length, k); });
+      await page.click('[data-act=keep][data-id="2"]'); await page.waitForTimeout(400); await sent(1); assert.deepEqual(last(), { a: 1, b: 2, decision: 'duplicate', keep: 2, version: '' }); assert.equal(await page.locator('.list.sim').count(), 2, '没成功就还在');
+      reply = {}; items = items.slice(1); d.similar = { ...d.similar, pending: 1 }; await page.click('[data-act=both][data-i="1"]'); await page.waitForFunction(() => document.querySelectorAll('.list.sim').length === 1); await sent(2); assert.deepEqual(last(), { a: 3, b: 4, decision: 'different', keep: null, version: '' });
+      items = [{ ...items[0], decision: 'duplicate', keep: 3, decided_by: '王敏' + EVIL, version: '7' }]; await page.click('[data-v=decided]'); await page.waitForSelector('.sim .gone'); const g = (await page.innerText('#app')).replace(/\s+/g, ' '); for (const x of ['判为重复', '王敏', '已去掉', '恢复，两篇都留']) assert.ok(g.includes(x), x); await clean(page); assert.equal(await page.locator('.sim [data-act=read]').count(), 1, '去掉的不能再打开正文');
+      await page.click('a[href="#/steer/similar/rule"]'); await page.waitForSelector('#sim'); await page.waitForFunction(() => document.querySelector('.sec h2').textContent.includes('现在有 2 组')); await page.selectOption('#sim', '85'); assert.ok((await page.innerText('.sec h2')).includes('16 组'));
+      reply = { http: 409, detail: '刚刚有别人改过' }; d.similar = { ...d.similar, threshold: 90 }; await page.click('[data-act=save]'); await page.waitForSelector('[data-act=latest]'); assert.deepEqual(last(), { threshold: 85, base: 88 }); assert.ok(await page.isDisabled('[data-act=save]')); await page.click('[data-act=latest]'); assert.equal(await page.inputValue('#sim'), '90');
+      reply = {}; await page.click('[data-act=flip]'); await page.click('[data-act=save]'); await page.waitForURL(/similar$/); assert.deepEqual(last(), { threshold: null, base: 90 });
     },
     async '推送日历：按天加减、恢复；每周安排；两边都不覆盖别人的改动'() {
       const week0 = { 1: { 1: 1, 5: 1 }, 2: { 1: 2 } }, topic = (id, name, total = 3) => ({ id, name: name + EVIL, active: true, total, fit: total, next_level: 2, level_min: 1, level_max: 5, allow_code: true, directions: [], version: 't', steered_by: null, levels: [], options: [], recommended: [] });

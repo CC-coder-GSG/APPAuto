@@ -1,4 +1,4 @@
-"""学习安排：管理员定每周每天各板块推几篇、自动通过门槛、各板块推送方向，指定文章、调整顺序。
+"""学习安排：管理员定每周每天各板块推几篇、自动通过门槛、各板块推送方向，指定文章、调整顺序，判断疑似重复的文章。
 
 规则和数据都在 QA Learn，这里只转发并记操作日志。指定文章不会绕过翻译和复核。
 """
@@ -26,6 +26,12 @@ ERRORS = {
     "bad_request": (400, "提交的内容不完整，请检查后重试"),
 }
 
+# 同一个状态在个别操作里的意思不同，说得更具体些
+SPECIFIC = {
+    ("similar_decide", "already_published"): (409, "要去掉的那篇已经推送过，只能留它，或者两篇都留"),
+    ("similar_decide", "not_found"): (404, "这一组已经不在了，可能原文有更新，请刷新后再看"),
+}
+
 
 class LearningSteerService:
     def __init__(self, db: Session, client_factory=qa_learn_client.new_client):
@@ -38,9 +44,9 @@ class LearningSteerService:
         return qa_learn_client.call(settings.qa_learn_review_url, f"steer_{op}", data, self._client_factory)
 
     @staticmethod
-    def _body(body: dict) -> dict:
+    def _body(body: dict, op: str = "") -> dict:
         if body["status"] in ERRORS:
-            code, detail = ERRORS[body["status"]]
+            code, detail = SPECIFIC.get((op, body["status"])) or ERRORS[body["status"]]
             raise HTTPException(status_code=code, detail=detail)
         if body["status"] != "ok":
             logger.warning("qa learn steer unexpected status: %s", body["status"])
@@ -78,10 +84,17 @@ class LearningSteerService:
             x["issue"] = {**x["issue"], "picked_by": _reviewer_name(x["issue"]["picked_by"])}
         return x
 
+    def similar(self, view: str, offset: int) -> dict:
+        """内容可能重复的文章，两篇一组。标题和简介来自外部，前端按不可信文本渲染。"""
+        out = self._body(self._call("similar", view=view, offset=offset))
+        for x in out.get("items") or []:
+            x["decided_by"] = _reviewer_name(x["decided_by"]) if x.get("decided_by") else None
+        return out
+
     def write(self, op: str, actor: User, target: Any, **data: Any) -> dict:
         body = self._call(op, user_id=actor.id, username=actor.username, **data)
         if op == "pin" and body["status"] == "already_pinned":  # 重复点击
             return {"status": "ok", "dropped": 0}
-        self._body(body)
+        self._body(body, op)
         audit(self.db, action=f"learning_steer.{op}", target_type="qa_learn_steer", actor_id=actor.id, target_id=str(target), detail=str(data)[:500])
         return {"status": "ok", "dropped": (body.get("plan") or {}).get("dropped") or 0}

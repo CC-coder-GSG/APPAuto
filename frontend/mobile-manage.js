@@ -22,9 +22,9 @@ window.MobileManage = function (M) {
   }
 
   /* ═══ 学习安排 ═══ */
-  const LV = (n) => DIFF[n] || "未分级", ALL = [1, 2, 3, 4, 5], P = window.PushPlan;
+  const LV = (n) => DIFF[n] || "未分级", ALL = [1, 2, 3, 4, 5], P = window.PushPlan, W = window.SimilarPairs;
   const STAGE = { ready: ["可发布", "ok"], review: ["待复核", "hot"], checking: ["自动检查中", ""], translating: ["翻译中", ""], queued: ["待翻译", ""], new: ["未翻译", ""], blocked: ["检查未通过", "bad"], original: ["中文原文", ""] };
-  const st = { d: null, topic: 0, f: null, ids: [], way: null, auto: null };
+  const st = { d: null, topic: 0, f: null, ids: [], from: "", way: null, auto: null, sim: null };
   const topicOf = (id) => st.d?.topics.find((t) => t.id === id);
   const dirOf = (tid, id) => topicOf(tid)?.options.find((o) => o.id === id)?.name;
   const label = (x) => x.title_zh || x.title;
@@ -73,6 +73,7 @@ window.MobileManage = function (M) {
         ${d.enabled ? "" : `<p class="hint" style="margin:0 0 14px">每日推送还没有开启，可以先排好顺序，系统会照常翻译。</p>`}
         <div class="list">${d.calendar ? `<a class="row" href="#/steer/week"><span class="m"><span class="h">每周安排</span><span class="s">${`${P.weekText(d.week)}，节假日不推`}</span></span>${ic("next")}</a>` : ""}${d.auto ? `<a class="row" href="#/steer/auto"><span class="m"><span class="h">自动通过</span><span class="s">${esc(autoNow(d.auto))}</span></span>${ic("next")}</a>` : ""}
           ${d.auto?.unseen ? `<button class="row" data-act="unseen"><span class="m"><span class="h">${Number(d.auto.unseen)} 篇自动通过的还没人看过</span></span>${ic("next")}</button>` : ""}
+          ${d.similar ? `<a class="row" href="#/steer/similar"><span class="m"><span class="h">疑似重复</span><span class="s">${esc(W.trouble(d.similar) || W.rule(d.similar))}</span></span>${d.similar.pending ? `<span class="val">${num(d.similar.pending)} 组</span>` : ""}${ic("next")}</a>` : ""}
           <div class="row"><span class="m"><span class="h">AI 分级</span><span class="s">${g.paused ? `已暂停：${esc(g.paused)}` : !g.waiting ? "全部完成" : g.enabled ? `还有 ${Number(g.waiting)} 篇在排队` : `还有 ${Number(g.waiting)} 篇，AI 分级未开启`}</span></span><span class="val">${Number(g.graded)} / ${g.graded + g.waiting}</span></div></div>
         ${d.calendar ? `<div class="sec"><h2>推送日历</h2><span>点某一天单独安排</span></div>${calendar(d)}` : ""}
         <div class="sec"><h2>接下来推送</h2><span>${d.queue.length} 篇</span></div>
@@ -100,7 +101,7 @@ window.MobileManage = function (M) {
         },
       },
     });
-    st.ids = [];
+    st.ids = []; st.from = "";
     if (st.d) paint();
     await again();
   }
@@ -199,11 +200,88 @@ window.MobileManage = function (M) {
     });
     paint();
   }
+  /** 疑似重复：两篇一组，留一篇或都留。 */
+  async function steerSimilar(ctx) {
+    if (!(await need(ctx, "疑似重复", "/steer"))) return;
+    if (!st.d.similar) return go("/steer", true);
+    S.simTab ||= "pending";
+    let d = st.sim?.view === S.simTab ? st.sim : null, error = "", seq = 0;
+    const same = (p) => `${p.a.article_id}-${p.b.article_id}`;
+    const side = (p, i, { x, kept, gone, ask, can, why }) => {
+      const text = x.summary || x.excerpt, inner = `<span class="m"><span class="h ${gone ? "gone" : ""}">${esc(W.name(x))}</span>${x.title_zh && x.title_zh !== x.title ? `<span class="s" lang="en">${esc(x.title)}</span>` : ""}<span class="s">${[x.level ? LV(x.level) : "", topicOf(x.topic_id)?.name, x.source, `约 ${num(x.minutes)} 分钟`, x.published_at ? `${String(x.published_at).slice(0, 10)} 发表` : ""].filter(Boolean).map(esc).join(" · ")}</span>${text ? `<span class="d" ${x.summary ? "" : 'lang="en"'}>${esc(text)}</span>` : ""}${kept || gone || x.issue ? `<span class="tags">${kept ? tagOf(["保留", "ok"]) : gone ? tagOf(["已去掉", "bad"]) : ""}${x.issue === "published" ? tagOf(["推送过", "ok"]) : x.issue === "planned" ? tagOf(["已排期", ""]) : ""}</span>` : ""}</span>`;
+      return `${gone ? `<div class="row">${inner}</div>` : `<button class="row" data-act="read" data-i="${i}" data-id="${x.article_id}">${inner}${ic("next")}</button>`}${!ask ? "" : `<div class="pick"><button class="btn quiet" data-act="keep" data-i="${i}" data-id="${x.article_id}" ${can ? "" : "disabled"} aria-label="只留这篇：${esc(W.name(x))}">${gone ? "改留这篇" : "只留这篇"}</button>${why ? `<span class="s">${why}</span>` : ""}</div>`}`;
+    };
+    const pair = (p, i) => `<div class="list sim"><div class="kind">相似度 ${W.pct(p.similarity)}${p.decision ? `<span>${p.decision === "duplicate" ? "判为重复" : "两篇都留"}，${esc(p.decided_by || "")}</span>` : ""}</div>${W.sides(p).map((x) => side(p, i, x)).join("")}${W.held(p) ? `<div class="pick"><span class="s">${W.held(p)}</span></div>` : ""}${p.decision === "different" ? "" : `<div class="pick"><button class="btn quiet" data-act="both" data-i="${i}">${p.decision ? "恢复，两篇都留" : "不是重复，两篇都留"}</button></div>`}</div>`;
+    function paint() {
+      const s = st.d.similar, tabs = W.views(s), bad = W.trouble(s), way = W.progress(s);
+      if (!tabs.some(([k]) => k === S.simTab)) { S.simTab = "pending"; d = null; load(); }
+      const none = { pending: s.threshold === null ? "还没有算出相似的文章" : "没有要判断的", below: "没有低于门槛的", decided: "还没有判断过" }[S.simTab];
+      ctx.draw(`${navbar("疑似重复", "/steer")}<p class="hint" style="margin:4px 0 14px">讲同一件事的留一篇就够。判断之前，系统不会把两篇都推出去。</p>
+        <div class="list"><a class="row" href="#/steer/similar/rule"><span class="m"><span class="h">门槛</span><span class="s">${W.rule(s)}</span></span>${ic("next")}</a>${bad ? `<div class="row"><span class="m"><span class="h">${esc(bad)}</span></span><button class="btn quiet fit" data-act="retry">重新计算</button></div>` : way ? `<div class="row"><span class="m"><span class="s">${way}</span></span></div>` : ""}</div>
+        <div style="height:16px"></div>${segs("simTab", tabs.map(([k, t, n]) => [k, t, n || undefined]))}
+        ${error ? empty(error) : !d ? skeleton : d.items.length ? `${d.items.map(pair).join("")}${d.items.length < d.total ? `<button class="btn quiet" data-act="more">再看 ${Math.min(20, d.total - d.items.length)} 组</button>` : ""}` : empty(none)}`);
+    }
+    async function load(more) {
+      const my = ++seq, view = S.simTab;
+      try {
+        const got = await getJson(`/learning-steer/similar?view=${view}${more ? `&offset=${d.items.length}` : ""}`);
+        if (my !== seq || view !== S.simTab || !ctx.live()) return;
+        if (more && got.total !== d.total) return load(); // 期间清单变过，接着取会漏，从头取
+        if (more) { const had = new Set(d.items.map(same)); got.items = d.items.concat(got.items.filter((p) => !had.has(same(p)))); }
+        d = st.sim = { ...got, view }; error = "";
+      } catch (e) { if (e.auth || my !== seq) return; error = e.message; }
+      if (ctx.live()) paint();
+    }
+    const again = async () => { await Promise.all([loadSteer().catch(() => {}), load()]); if (ctx.live()) paint(); };
+    async function judge(b, keep) {
+      const p = d.items[Number(b.dataset.i)];
+      await steerWrite(b, () => post("/learning-steer/similar/decide", W.body(p, keep)), () => W.said(p, keep));
+      await load();
+    }
+    page({
+      sync: again,
+      on: {
+        seg: (b) => { if (S.simTab === b.dataset.v) return; S.simTab = b.dataset.v; d = null; error = ""; paint(); load(); },
+        read: (b) => { const p = d.items[Number(b.dataset.i)]; st.ids = W.sides(p).filter((x) => !x.gone).map((x) => x.x.article_id); st.from = "/steer/similar"; go(`/steer/read/${b.dataset.id}`); },
+        keep: (b) => judge(b, Number(b.dataset.id)), both: (b) => judge(b, 0), more: (b) => { b.disabled = true; load(true); },
+        retry: async (b) => { await steerWrite(b, () => post("/learning-steer/similar/retry", {}), () => "已放行，几分钟内会重新计算"); if (ctx.live()) paint(); },
+      },
+    });
+    paint(); await again();
+  }
+  async function steerRule(ctx) {
+    st.d = null;
+    if (!(await need(ctx, "疑似重复的门槛", "/steer/similar"))) return;
+    if (!st.d.similar) return go("/steer", true);
+    let bands = null;
+    const draft = () => { const n = st.d.similar.threshold; return { on: n !== null, n: n ?? 88, base: n }; };
+    let e = draft();
+    function paint() {
+      const moved = e.base !== st.d.similar.threshold, n = W.count(bands, e.n);
+      app.className = "no-tabs has-actions";
+      ctx.draw(`${navbar("疑似重复的门槛", "/steer/similar")}${moved ? '<div class="notice" role="alert"><div>你填写期间，别人改过门槛。请载入最新设置后再改。</div><button class="btn quiet" data-act="latest">载入</button></div>' : ""}
+        <div class="list">${flip("on", e.on, "拦下疑似重复的文章", "已经推过或排上一篇时，另一篇先不自动选，等你判断")}${pickRow("sim", "相似度达到", W.choices(bands, e.n).map((i) => [i, `${i}%`]), e.n, !e.on)}</div>
+        <div class="sec"><h2>${!e.on ? "关闭后不再提示，照常选文" : n === null ? "保存后会列出要判断的文章" : n ? `现在有 ${n} 组要你判断` : "现在没有达到这个门槛的"}</h2></div>
+        <p class="hint">相似不等于重复：同一本手册里不同型号的说明往往也很像。门槛定得低，要判断的就多。你指定的文章不受影响。</p>
+        <div class="actions"><div><button class="btn" data-act="save" ${moved ? "disabled" : ""}>保存门槛</button></div></div>`);
+    }
+    page({
+      on: {
+        flip: () => { if (busy) return; e.on = !e.on; paint(); }, latest: () => { e = draft(); paint(); },
+        save: async (b) => { const n = e.on ? e.n : null; if (await steerWrite(b, () => send("PUT", "/learning-steer/similar/threshold", { threshold: n, base: e.base }), () => (n ? `门槛已设为 ${n}%` : "已关闭，不再拦疑似重复的文章"))) { st.sim = null; S.simTab = "pending"; if (ctx.live()) back("/steer/similar"); } else if (ctx.live()) paint(); },
+      },
+      change: (x) => { if (x.target.id === "sim") { e.n = Number(x.target.value); paint(); } },
+    });
+    paint();
+    try { bands = (await getJson("/learning-steer/similar")).bands; } catch { /* 没有预览也能保存 */ }
+    if (ctx.live()) paint();
+  }
   const blank = () => ({ level: "", direction: "", q: "", fits: false, items: null, total: 0 });
   async function steerTopic(ctx) {
     const id = Number(ctx.args[0]);
     if (!(await need(ctx, "", "/steer"))) return;
     if (!topicOf(id)) return go("/steer", true);
+    st.from = "";
     if (st.topic !== id) { st.topic = id; st.f = blank(); }
     const f = st.f; let seq = 0, timer = 0;
     const row = (x, best) => `<div class="row two"><a href="#/steer/read/${x.article_id}"><span class="m"><span class="h">${esc(label(x))}</span><span class="s">${dots(x.level)}${facts(x)}</span>${x.summary ? `<span class="d">${esc(x.summary)}</span>` : ""}<span class="tags">${best ? '<span class="tag hot">推荐</span>' : ""}${x.removed ? '<span class="tag bad">你移出过</span>' : ""}${x.fits ? "" : '<span class="tag">不符合当前方向</span>'}${(x.reasons || []).slice(0, 3).map((r) => `<span class="tag">${esc(r)}</span>`).join("")}</span></span></a><button class="go ${best ? "" : "quiet"}" data-act="pin" data-id="${x.article_id}" aria-label="推这篇：${esc(label(x))}">推这篇</button></div>`;
@@ -271,7 +349,7 @@ window.MobileManage = function (M) {
   }
   /** 排期前先读：译文、对照或原文，读完直接决定推不推。 */
   async function steerRead(ctx) {
-    const id = Number(ctx.args[0]), from = st.topic && st.ids.includes(id) ? `/steer/topic/${st.topic}` : "/steer", ids = st.ids.includes(id) ? st.ids : st.d?.queue.map((x) => x.article_id) || [];
+    const id = Number(ctx.args[0]), from = st.from && st.ids.includes(id) ? st.from : st.topic && st.ids.includes(id) ? `/steer/topic/${st.topic}` : "/steer", ids = st.ids.includes(id) ? st.ids : st.d?.queue.map((x) => x.article_id) || [];
     ctx.draw(navbar("", from) + skeleton);
     const [x0] = await Promise.all([getJson(`/learning-steer/articles/${id}`), st.d ? null : loadSteer()]);
     if (!ctx.live()) return;
@@ -800,7 +878,7 @@ window.MobileManage = function (M) {
       },
     },
     routes: [
-      [/^\/steer$/, steer], [/^\/steer\/auto$/, steerAuto], [/^\/steer\/week$/, steerWeek], [/^\/steer\/day\/(\d{4}-\d{2}-\d{2})$/, steerDay], [/^\/steer\/plan$/, steerPlan], [/^\/steer\/topic\/(\d+)$/, steerTopic], [/^\/steer\/topic\/(\d+)\/way$/, steerWay], [/^\/steer\/read\/(\d+)$/, steerRead],
+      [/^\/steer$/, steer], [/^\/steer\/auto$/, steerAuto], [/^\/steer\/similar$/, steerSimilar], [/^\/steer\/similar\/rule$/, steerRule], [/^\/steer\/week$/, steerWeek], [/^\/steer\/day\/(\d{4}-\d{2}-\d{2})$/, steerDay], [/^\/steer\/plan$/, steerPlan], [/^\/steer\/topic\/(\d+)$/, steerTopic], [/^\/steer\/topic\/(\d+)\/way$/, steerWay], [/^\/steer\/read\/(\d+)$/, steerRead],
       [/^\/learn\/new\/(course|material)$/, contentForm], [/^\/learn\/(\d+)\/edit$/, contentForm],
       [/^\/quiz\/(new|\d+)\/edit(?:\/for\/(\d+))?$/, (c) => editList(c, "quiz", num1(c.args[0]), num1(c.args[1]))], [/^\/quiz\/(new|\d+)\/edit\/(\d+)$/, (c) => editQuestion(c, "quiz", num1(c.args[0]), num1(c.args[1]))], [/^\/quiz\/(\d+)\/preview$/, preview],
       [/^\/stats\/(\d+)$/, quizAdmin], [/^\/stats\/(\d+)\/sub\/(\d+)$/, gradeSub],

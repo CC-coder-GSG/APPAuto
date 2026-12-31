@@ -53,6 +53,7 @@ struct Steer: Codable, Equatable {
     var queue: [SteerItem]?
     var topics: [Topic]?
     var grading: Grading?
+    var similar: Similar?
 
     struct Auto: Codable, Equatable {
         let score: Int?, marks: Int, setBy: String?, unseen: Int?
@@ -71,6 +72,15 @@ struct Steer: Codable, Equatable {
             if let name, !work { return "\(name)放假，不推" }
             return (work ? "\(name ?? "调休上班")，" : "") + "按每周安排" + (slots.total > 0 ? "" : "不推")
         }
+    }
+    /// 疑似重复：门槛、待判断几组、计算到哪。门槛为空表示不拦。
+    struct Similar: Codable, Equatable {
+        let enabled: Bool, threshold: Int?, paused: String?, pending: Int, stuck: Int, indexed: Int, articles: Int
+        var rule: String { threshold.map { "相似度 \($0)% 以上的要你判断" } ?? "还没有设门槛，系统不会拦" }
+        var trouble: String? { paused.map { "计算已暂停：\($0)" } ?? (stuck > 0 ? "\(stuck) 篇没有算出结果" : nil) }
+        var progress: String? { enabled && indexed < articles ? "已比对 \(indexed) / \(articles) 篇" : nil }
+        var views: [(key: String, name: String)] { threshold == nil ? [("pending", "按相似度排列"), ("decided", "已判断")] : [("pending", pending > 0 ? "待判断 \(pending)" : "待判断"), ("below", "门槛以下"), ("decided", "已判断")] }
+        func none(_ view: String) -> String { view == "decided" ? "还没有判断过" : view == "below" ? "没有低于门槛的" : threshold == nil ? "还没有算出相似的文章" : "没有要判断的" }
     }
     struct Grading: Codable, Equatable { let graded: Int, waiting: Int, enabled: Bool, paused: String? }
     struct Topic: Codable, Identifiable, Equatable {
@@ -153,6 +163,44 @@ struct SteerArticle: Codable {
         if gate == "ready" { return auto == true ? "已自动通过，还没有人看过，排入后可直接推送" : "已通过复核，排入后可直接推送" }
         return original == true ? "中文原文，复核通过才会推送" : "已译好，复核通过才会推送"
     }
+}
+
+// MARK: 疑似重复
+
+struct SimilarPage: Codable {
+    var total: Int, items: [SimilarPair]
+    let bands: [Band]?
+    struct Band: Codable { let from: Int, count: Int }
+    func count(_ n: Int) -> Int? { bands?.first { $0.from == n }?.count }
+}
+
+/// 内容可能重复的两篇。标题和简介来自外部文章，只当文字显示。
+struct SimilarPair: Codable, Identifiable {
+    let similarity: Double, decision: String?, keep: Int?, decidedBy: String?, version: String
+    let a: Side, b: Side
+    var id: String { "\(a.articleId)-\(b.articleId)" }
+    var isDuplicate: Bool { decision == "duplicate" }
+
+    struct Side: Codable, Identifiable {
+        let articleId: Int, title: String, titleZh: String?, summary: String?, excerpt: String?, source: String?, url: String?, publishedAt: String?
+        let topicId: Int?, level: Int?, minutes: Double?, issue: String?, removed: Bool?
+        var id: Int { articleId }
+        var name: String { titleZh?.nilIfBlank ?? title }
+    }
+    func other(_ x: Side) -> Side { x.articleId == a.articleId ? b : a }
+    private func chosen(_ x: Side) -> Bool { isDuplicate && keep == x.articleId }
+    func isGone(_ x: Side) -> Bool { isDuplicate && !chosen(x) || x.removed == true }
+    func isKept(_ x: Side) -> Bool { chosen(x) && !isGone(x) }
+    /// 有一篇在别的组里已去掉，这一组不能换着留（两篇都留仍可以）。
+    var isHeld: Bool { [a, b].contains { $0.removed == true && !(isDuplicate && keep != $0.articleId) } }
+    /// 要不要给“只留这篇”按钮。
+    func asks(_ x: Side) -> Bool { !isHeld && !chosen(x) }
+    /// 另一篇已经推送过就不能去掉，只能留它或两篇都留。
+    func canKeep(_ x: Side) -> Bool { asks(x) && other(x).issue != "published" }
+
+    struct Verdict: Encodable { let a: Int, b: Int, decision: String, keep: Int?, version: String }
+    func verdict(_ keep: Side?) -> Verdict { Verdict(a: a.articleId, b: b.articleId, decision: keep == nil ? "different" : "duplicate", keep: keep?.articleId, version: version) }
+    func said(_ keep: Side?) -> String { keep.map { "只留《\($0.name)》，另一篇不会再推" } ?? "两篇都留，以后不再提示" }
 }
 
 struct Plan: Codable {

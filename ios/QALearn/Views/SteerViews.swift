@@ -120,6 +120,9 @@ struct SteerView: View {
                 Button { editingAuto = true } label: { HStack { RowText(title: "自动通过", note: auto.now); Chevron() } }.buttonStyle(.plain)
                 if let n = auto.unseen, n > 0 { Button { model.reviewTab = "auto"; model.paths[.review] = [] } label: { HStack { RowText(title: "\(n) 篇自动通过的还没人看过"); Chevron() } }.buttonStyle(.plain) }
             }
+            if let x = s.similar {
+                NavigationLink(value: Route.steerSimilar) { HStack { RowText(title: "疑似重复", note: x.trouble ?? x.rule); if x.pending > 0 { Text("\(x.pending) 组").font(.subheadline).foregroundStyle(Color.inkSoft) }; Chevron() } }.buttonStyle(.plain)
+            }
             if let g = s.grading {
                 HStack {
                     RowText(title: "AI 分级", note: g.paused.map { "已暂停：\($0)" } ?? (g.waiting == 0 ? "全部完成" : g.enabled ? "还有 \(g.waiting) 篇在排队" : "还有 \(g.waiting) 篇，AI 分级未开启"))
@@ -405,6 +408,159 @@ struct SteerAutoSheet: View {
         struct Body: Encodable { let score: OrNull<Int>, marks: Int, version: String }
         let b = Body(score: OrNull(on ? score : nil), marks: marks, version: version ?? ""), on = on
         if await model.steerWrite({ try await model.api.write("PUT", "/learning-steer/auto", b); return on ? "门槛已保存，达到的译文会自动通过" : "已关闭自动通过，每篇都等你复核" }) { dismiss() }
+    }
+}
+
+// MARK: 疑似重复
+
+/// 两篇一组，留一篇或都留。
+struct SteerSimilarView: View {
+    @Environment(AppModel.self) private var model
+    @State private var view = "pending"
+    @State private var found: SimilarPage?
+    @State private var error: String?
+    @State private var editing = false
+    @State private var more = false
+    @State private var turn = 0 // 只认最后一次请求的结果
+
+    var body: some View {
+        SteerGate { s in
+            if let x = s.similar { page(s, x) } else { ContentUnavailableView("QA Learn 还没有升级到支持查重的版本", systemImage: "doc.on.doc") }
+        }
+        .navigationTitle("疑似重复").navigationBarTitleDisplayMode(.inline)
+        .task(id: view) { found = nil; error = nil; await load() }
+        .sheet(isPresented: $editing, onDismiss: { Task { await load() } }) { SteerSimilarSheet { view = "pending" } }
+    }
+
+    private func page(_ s: Steer, _ x: Steer.Similar) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                Text("讲同一件事的留一篇就够。判断之前，系统不会把两篇都推出去。").font(.subheadline).foregroundStyle(Color.inkSoft)
+                Rows {
+                    Button { editing = true } label: { HStack { RowText(title: "门槛", note: x.rule); Chevron() } }.buttonStyle(.plain)
+                    if let bad = x.trouble { HStack { RowText(title: bad); Button("重新计算", action: retry).buttonStyle(.bordered).buttonBorderShape(.capsule).disabled(model.steerBusy) } } else if let p = x.progress { Text(p).font(.footnote).foregroundStyle(Color.inkSoft) }
+                }
+                Picker("疑似重复", selection: $view) { ForEach(x.views, id: \.key) { Text($0.name).tag($0.key) } }.pickerStyle(.segmented)
+                if let error { ContentUnavailableView { Label("没有加载出来", systemImage: "exclamationmark.triangle") } description: { Text(error) } actions: { Button("重试") { Task { await load() } } } }
+                else if let f = found {
+                    if f.items.isEmpty { ContentUnavailableView(x.none(view), systemImage: "doc.on.doc").card() }
+                    ForEach(f.items) { pair(s, $0) }
+                    if f.items.count < f.total { Button { Task { await load(more: true) } } label: { Text("再看 \(min(20, f.total - f.items.count)) 组").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large).disabled(more) }
+                } else { ProgressView().frame(maxWidth: .infinity).padding(40) }
+            }
+            .page()
+        }
+        .background(Backdrop())
+        .refreshable { try? await model.loadSteer(); await load() }
+        .onChange(of: x.threshold) { if !x.views.contains(where: { $0.key == view }) { view = "pending" } }
+    }
+
+    private func pair(_ s: Steer, _ p: SimilarPair) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("相似度 \(p.similarity, format: .number.precision(.fractionLength(1)))%").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Color.accentColor)
+                Spacer()
+                if p.decision != nil { Text((p.isDuplicate ? "判为重复" : "两篇都留") + (p.decidedBy.map { "，\($0)" } ?? "")).font(.footnote).foregroundStyle(Color.inkSoft) }
+            }
+            side(s, p, p.a)
+            Divider()
+            side(s, p, p.b)
+            if p.isHeld { Text("有一篇在另一组里去掉了，要换着留先改那一组").font(.footnote).foregroundStyle(Color.inkSoft) }
+            if p.decision != "different" {
+                Divider()
+                Button { judge(p, nil) } label: { Text(p.decision == nil ? "不是重复，两篇都留" : "恢复，两篇都留").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large).disabled(model.steerBusy)
+            }
+        }
+        .card(padding: 16)
+    }
+
+    @ViewBuilder private func side(_ s: Steer, _ p: SimilarPair, _ x: SimilarPair.Side) -> some View {
+        let gone = p.isGone(x)
+        VStack(alignment: .leading, spacing: 10) {
+            if gone { info(s, x, gone: true) } else {
+                NavigationLink(value: Route.steerRead(x.articleId)) { HStack { info(s, x, gone: false); Chevron() } }.buttonStyle(.plain)
+                    .simultaneousGesture(TapGesture().onEnded { model.reading = [p.a, p.b].filter { !p.isGone($0) }.map(\.articleId) })
+            }
+            if p.isDuplicate || gone || x.issue != nil {
+                FlowTags {
+                    if p.isKept(x) { Tag("保留", .good) } else if gone { Tag("已去掉", .bad) }
+                    if x.issue == "published" { Tag("推送过", .good) } else if x.issue == "planned" { Tag("已排期") }
+                }
+            }
+            if p.asks(x) {
+                Button { judge(p, x) } label: { Text(gone ? "改留这篇" : "只留这篇").frame(maxWidth: .infinity) }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+                    .disabled(!p.canKeep(x) || model.steerBusy).accessibilityLabel("只留这篇：\(x.name)")
+                if p.other(x).issue == "published" { Text("另一篇已经推送过，不能去掉").font(.footnote).foregroundStyle(Color.inkSoft) }
+            }
+        }
+    }
+    private func info(_ s: Steer, _ x: SimilarPair.Side, gone: Bool) -> some View {
+        let facts = [x.level.map { Level5.name($0) }, s.topic(x.topicId)?.name, x.source, x.minutes.map { "约 \(Int($0)) 分钟" }, x.publishedAt.map { "\($0.prefix(10)) 发表" }].compactMap { $0?.nilIfBlank }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(x.name).font(.headline).strikethrough(gone).foregroundStyle(gone ? Color.inkSoft : .primary)
+            if x.titleZh?.nilIfBlank != nil, x.titleZh != x.title { Text(x.title).font(.footnote).foregroundStyle(Color.inkSoft) }
+            Text(facts).font(.footnote).foregroundStyle(Color.inkSoft)
+            if let t = x.summary?.nilIfBlank ?? x.excerpt?.nilIfBlank { Text(t).font(.subheadline).foregroundStyle(Color.inkSoft).lineLimit(4) }
+        }
+        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+    }
+
+    private func load(more next: Bool = false) async {
+        turn += 1
+        let v = view, my = turn, from = next ? found?.items.count ?? 0 : 0
+        more = next; defer { if my == turn { more = false } }
+        do {
+            var got: SimilarPage = try await model.api.get("/learning-steer/similar", query: ["view": v, "offset": "\(from)"])
+            guard my == turn, v == view, !Task.isCancelled else { return }
+            if next, got.total != found?.total { return await load() } // 期间清单变过，接着取会漏，从头取
+            if next, let old = found?.items { let had = Set(old.map(\.id)); got.items = old + got.items.filter { !had.contains($0.id) } }
+            found = got; error = nil
+        } catch { if my == turn, v == view, !Task.isCancelled, !(error is CancellationError) { let said = model.handle(error, quiet: found == nil); if found == nil { self.error = said } } }
+    }
+    private func judge(_ p: SimilarPair, _ keep: SimilarPair.Side?) {
+        Task { await model.steerWrite { try await model.api.write("POST", "/learning-steer/similar/decide", p.verdict(keep)); return p.said(keep) }; await load() }
+    }
+    private func retry() { Task { await model.steerWrite { try await model.api.write("POST", "/learning-steer/similar/retry", [String: Int]()); return "已放行，几分钟内会重新计算" } } }
+}
+
+struct SteerSimilarSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let saved: () -> Void
+    @State private var on = false
+    @State private var level = 88
+    @State private var base: Int?
+    @State private var ready = false
+    @State private var page: SimilarPage?
+
+    var body: some View {
+        let now = model.steer?.similar?.threshold, moved = ready && now != base, n = page?.count(level)
+        NavigationStack {
+            Form {
+                if moved { Section { Text("你填写期间，别人改过门槛。请载入最新设置后再改。").foregroundStyle(Color.bad); Button("载入最新设置", action: load) } }
+                Section {
+                    Toggle("拦下疑似重复的文章", isOn: $on)
+                    Picker("相似度达到", selection: $level) { ForEach(Array(Set((page?.bands ?? []).map(\.from) + [level])).sorted(), id: \.self) { Text("\($0)%").tag($0) } }.disabled(!on)
+                } footer: { Text("已经推过或排上一篇时，另一篇先不自动选，等你判断。") }
+                Section { Text(!on ? "关闭后不再提示，照常选文" : n.map { $0 > 0 ? "现在有 \($0) 组要你判断" : "现在没有达到这个门槛的" } ?? "保存后会列出要判断的文章") } footer: {
+                    Text("相似不等于重复：同一本手册里不同型号的说明往往也很像。门槛定得低，要判断的就多。你指定的文章不受影响。")
+                }
+            }
+            .paper()
+            .navigationTitle("疑似重复的门槛").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消", systemImage: "xmark") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("保存", systemImage: "checkmark") { Task { await save() } }.disabled(!ready || moved || model.steerBusy) }
+            }
+        }
+        .onAppear { if !ready { load() } }
+        .task { page = try? await model.api.get("/learning-steer/similar") } // 没有预览也能保存
+    }
+    private func load() { guard let s = model.steer?.similar else { return }; on = s.threshold != nil; level = s.threshold ?? 88; base = s.threshold; ready = true }
+    private func save() async {
+        struct Body: Encodable { let threshold: OrNull<Int>, base: OrNull<Int> }
+        let n = on ? level : nil, b = Body(threshold: OrNull(n), base: OrNull(base))
+        if await model.steerWrite({ try await model.api.write("PUT", "/learning-steer/similar/threshold", b); return n.map { "门槛已设为 \($0)%" } ?? "已关闭，不再拦疑似重复的文章" }) { saved(); dismiss() }
     }
 }
 

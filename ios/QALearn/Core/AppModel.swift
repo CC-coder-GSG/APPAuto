@@ -4,7 +4,7 @@ enum AppTab: Hashable { case today, learn, exam, review, search }
 
 enum Route: Hashable {
     case daily(Int), archive, content(Int), result(Int), stats(Int), review(Int), health
-    case steer, steerDay(String), steerWeek, steerTopic(Int), steerRead(Int), plan, sheet(quiz: Int, id: Int)
+    case steer, steerDay(String), steerWeek, steerSimilar, steerTopic(Int), steerRead(Int), plan, sheet(quiz: Int, id: Int)
     case oldTopics, oldTopic(Int), oldGrade(Int), oldRank(Int)
 }
 

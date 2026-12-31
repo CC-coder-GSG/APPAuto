@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field, model_validator
@@ -85,6 +85,27 @@ class AutoPayload(BaseModel):
     version: Version
 
 
+class SimilarRulePayload(BaseModel):
+    threshold: Optional[int] = Field(ge=50, le=100)  # 空表示不拦
+    base: Optional[int] = Field(ge=50, le=100)  # 打开表单时的门槛，别人先改过则拒绝
+
+
+class SimilarDecidePayload(BaseModel):
+    a: int = Field(ge=1, le=MAX_ID)
+    b: int = Field(ge=1, le=MAX_ID)
+    decision: Literal["duplicate", "different"]
+    keep: Optional[int] = None  # 判为重复时留哪篇
+    version: Version
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.a == self.b:
+            raise ValueError("请选择两篇不同的文章")
+        if (self.decision == "duplicate") != (self.keep is not None) or self.keep not in (None, self.a, self.b):
+            raise ValueError("请选择要保留的那一篇")
+        return self
+
+
 @router.get("")
 def overview(_: User = Depends(admin), db: Session = Depends(get_db)):
     if not is_configured():
@@ -109,6 +130,32 @@ def candidates(
 @router.get("/articles/{article_id}")
 def article(article_id: int = Path(ge=1, le=MAX_ID), _: User = Depends(admin), db: Session = Depends(get_db)):
     return LearningSteerService(db).article(article_id)
+
+
+@router.get("/similar")
+def similar(
+    view: Literal["pending", "below", "decided"] = "pending",
+    offset: int = Query(default=0, ge=0, le=100000),
+    _: User = Depends(admin),
+    db: Session = Depends(get_db),
+):
+    return LearningSteerService(db).similar(view, offset)
+
+
+@router.put("/similar/threshold")
+def set_similar(payload: SimilarRulePayload, user: User = Depends(admin), db: Session = Depends(get_db)):
+    return LearningSteerService(db).write("similar_set", user, "similar", threshold=payload.threshold, base=payload.base)
+
+
+@router.post("/similar/decide")
+def decide_similar(payload: SimilarDecidePayload, user: User = Depends(admin), db: Session = Depends(get_db)):
+    data = payload.model_dump(exclude_none=True)
+    return LearningSteerService(db).write("similar_decide", user, f"{payload.a}-{payload.b}", **data)
+
+
+@router.post("/similar/retry")
+def retry_similar(user: User = Depends(admin), db: Session = Depends(get_db)):
+    return LearningSteerService(db).write("similar_retry", user, "similar")
 
 
 @router.put("/topics/{topic_id}")

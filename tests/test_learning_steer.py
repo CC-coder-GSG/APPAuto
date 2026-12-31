@@ -24,6 +24,11 @@ WRITES = [
     ("put", "/learning-steer/days/2027-01-05", {"slots": {}, "version": ""}, "steer_day"),
     ("put", "/learning-steer/days/2027-01-06", {"slots": None, "version": "18"}, "steer_day"),
     ("put", "/learning-steer/auto", {"score": None, "marks": 0, "version": ""}, "steer_auto"),
+    ("put", "/learning-steer/similar/threshold", {"threshold": 88, "base": None}, "steer_similar_set"),
+    ("put", "/learning-steer/similar/threshold", {"threshold": None, "base": 88}, "steer_similar_set"),
+    ("post", "/learning-steer/similar/decide", {"a": 5, "b": 9, "decision": "duplicate", "keep": 9, "version": ""}, "steer_similar_decide"),
+    ("post", "/learning-steer/similar/decide", {"a": 5, "b": 9, "decision": "different", "version": "17"}, "steer_similar_decide"),
+    ("post", "/learning-steer/similar/retry", None, "steer_similar_retry"),
 ]
 
 
@@ -60,7 +65,7 @@ def steer(db_session, monkeypatch):
 
 
 def test_admin_only(steer):
-    for method, url, body, _ in [("get", "/learning-steer", None, ""), ("get", "/learning-steer/candidates", None, ""), ("get", "/learning-steer/articles/5", None, ""), *WRITES]:
+    for method, url, body, _ in [("get", "/learning-steer", None, ""), ("get", "/learning-steer/candidates", None, ""), ("get", "/learning-steer/articles/5", None, ""), ("get", "/learning-steer/similar", None, ""), *WRITES]:
         assert steer.client.request(method, url, **({"json": body} if body else {})).status_code == 401
         assert steer.send(method, url, body, "member").status_code == 403
     assert steer.calls == []
@@ -151,3 +156,33 @@ def test_qa_learn_client_reuses_certificates(monkeypatch):
         assert a is not b
     assert loads == [1]
     qa_learn_client._tls.cache_clear()
+
+
+def test_similar_list(steer):
+    steer.state["reply"] = {"status": "ok", "total": 2, "threshold": 88, "items": [{"decided_by": "omniqa:7:boss", "a": {"title": "<b>x"}}, {"decided_by": None}], "bands": [{"from": 88, "count": 4}]}
+    r = steer.send("get", "/learning-steer/similar?view=decided&offset=20")
+    assert r.status_code == 200 and [x["decided_by"] for x in r.json()["items"]] == ["boss", None]
+    assert (steer.calls[-1]["op"], steer.calls[-1]["view"], steer.calls[-1]["offset"]) == ("steer_similar", "decided", 20)
+    n = len(steer.calls)
+    assert [steer.send("get", f"/learning-steer/similar?{q}").status_code for q in ("view=all", "offset=-1", "offset=x")] == [422] * 3
+    assert len(steer.calls) == n
+
+
+def test_similar_writes(steer):
+    url, base = "/learning-steer/similar/decide", {"a": 5, "b": 9, "decision": "duplicate", "keep": 9, "version": ""}
+    bad = [{"keep": 7}, {"keep": None}, {"b": 5, "keep": 5}, {"decision": "different"}, {"decision": "maybe"}, {"version": "1;x"}, {"a": 0}]
+    assert [steer.send("post", url, {**base, **x}).status_code for x in bad] == [422] * len(bad)
+    rule = "/learning-steer/similar/threshold"
+    assert [steer.send("put", rule, x).status_code for x in ({"threshold": 49, "base": None}, {"threshold": 101, "base": None}, {"threshold": 88}, {"threshold": 88.5, "base": None})] == [422] * 4
+    assert steer.calls == []
+    assert steer.send("post", url, base).status_code == 200
+    sent = steer.calls[-1]
+    assert (sent["a"], sent["b"], sent["decision"], sent["keep"], sent["version"]) == (5, 9, "duplicate", 9, "")
+    steer.send("post", url, {**base, "decision": "different", "keep": None})
+    assert "keep" not in steer.calls[-1]
+    steer.send("put", rule, {"threshold": None, "base": 88})
+    assert (steer.calls[-1]["threshold"], steer.calls[-1]["base"]) == (None, 88)
+    for status, code, word in (("stale", 409, "别人改过"), ("already_published", 409, "已经推送过"), ("not_found", 404, "不在了")):
+        steer.state["reply"] = {"status": status}
+        r = steer.send("post", url, base)
+        assert r.status_code == code and word in r.json()["detail"], (status, r.text)

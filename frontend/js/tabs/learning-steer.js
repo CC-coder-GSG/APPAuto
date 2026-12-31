@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import '../md-lite.js?v=20261229-1';
 import '../push-plan.js?v=20261231-1';
+import '../similar-pairs.js?v=20261231-2';
 
 // 学习安排（仅管理员）：先读再选，排好接下来推哪些、每个板块往哪个方向推。
 // 标题、简介和正文来自外部文章与模型，一律转义或经 MdLite 渲染。
@@ -9,7 +10,7 @@ const LEVEL = ['', '入门', '初级', '中级', '高级', '专家'], ALL = [1, 
 const STAGE = { ready: ['可发布', 'ok'], review: ['待复核', 'hot'], checking: ['自动检查中', ''], translating: ['翻译中', ''], queued: ['待翻译', ''], new: ['未翻译', ''], blocked: ['检查未通过', 'bad'], original: ['中文原文', ''] };
 const SCORES = [70, 75, 80, 85, 90, 95], MARKS = [0, 1, 2, 3, 5, 10];
 const blank = () => ({ level: '', direction: '', q: '', fits: false, items: null, total: 0, error: '' });
-const st = { d: null, error: '', busy: false, topic: 0, edit: false, draft: null, ver: '', f: blank(), seq: 0, fseq: 0, timer: 0, r: null, rseq: 0, mode: '', auto: null, day: '', dayDraft: null, week: null };
+const st = { d: null, error: '', busy: false, topic: 0, edit: false, draft: null, ver: '', f: blank(), seq: 0, fseq: 0, timer: 0, r: null, rseq: 0, mode: '', auto: null, day: '', dayDraft: null, week: null, s: { view: 'pending', d: null, error: '', seq: 0, show: 4 }, rule: null };
 const root = () => document.getElementById('learningSteerRoot');
 const json = async (url, opt) => (await api(url, opt)).json();
 const send = (method, url, body) => json(url, { method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
@@ -32,7 +33,7 @@ export async function activate() {
     el.addEventListener('click', onClick); el.addEventListener('change', onChange); el.addEventListener('submit', onSubmit); el.addEventListener('input', onInput);
   }
   window.OmniQADailyArticles?.plan(document.getElementById('learningPlan'), document.getElementById('learningAlerts'));
-  await Promise.all([load(), st.topic ? find(true) : null]);
+  await Promise.all([load(), st.topic ? find(true) : null, pairs()]);
 }
 async function load() {
   const seq = ++st.seq;
@@ -54,7 +55,7 @@ async function act(job, done) {
   let ok = false;
   try { const r = await job(); ok = true; say(done(r)); } catch (e) { say(e.message, 'error'); }
   // 刷新完才放开，避免按旧的排期再提交一次
-  try { await Promise.all([load(), find(true), st.r ? read(st.r.id, true) : null]); } finally { st.busy = false; root().removeAttribute('aria-busy'); reader()?.removeAttribute('aria-busy'); }
+  try { await Promise.all([load(), find(true), pairs(), st.r ? read(st.r.id, true) : null]); } finally { st.busy = false; root().removeAttribute('aria-busy'); reader()?.removeAttribute('aria-busy'); }
   return ok;
 }
 
@@ -70,9 +71,10 @@ function draw() {
     ${d.calendar ? `<section class="str-sec"><header><h3>推送日历</h3><p>${d.enabled ? '点某一天，单独加减各板块的篇数' : '每日推送还没有开启，日期都是预计。点某一天可以单独安排'}</p></header>${calendarHtml(d)}${weekHtml(d)}</section>` : ''}
     <section class="str-sec"><header><h3>接下来推送</h3><p>${d.enabled ? '每个板块按顺序推已通过的，没通过的先跳过' : '现在可以先排好，系统会照常翻译，等你复核'}</p></header>${queueHtml(d.queue)}</section>
     ${d.auto ? `<section class="str-sec"><header><h3>自动通过</h3><p>达到门槛的译文不用你复核，直接可以推送</p></header>${autoHtml(d.auto)}</section>` : ''}
+    ${d.similar ? `<section class="str-sec" id="strSimilar"><header><h3>疑似重复</h3><p>讲同一件事的留一篇就够。判断之前，系统不会把两篇都推出去</p></header>${ruleHtml(d.similar)}<div id="strPairs" aria-live="polite"></div></section>` : ''}
     <section class="str-sec"><header><h3>挑选文章</h3><p>点标题先读原文，再决定推不推</p></header>
       <div class="str-pick"><nav class="str-rail" aria-label="板块">${d.topics.map(railHtml).join('')}</nav><div class="str-main">${topicHtml(topic(st.topic))}</div></div></section>`;
-  listFind();
+  listFind(); listPairs();
   if (keep && !document.activeElement?.id) document.getElementById(keep)?.focus();
 }
 function nextText(d) {
@@ -132,6 +134,57 @@ function autoHtml(a) {
       ${can.length > hit.length && e.on ? `<details><summary>没达到的 ${can.length - hit.length} 篇</summary><ul>${can.filter((x) => !hit.includes(x)).map((x) => `<li>${esc(x.title)}<small>评分 ${Number(x.score)}，标出 ${Number(x.marks)} 处</small></li>`).join('')}</ul></details>` : ''}${a.unseen && e.on ? `<p>已经自动通过、还没推送的，保存后按新门槛重新判断</p>` : ''}${rest ? `<p>另有 ${rest} 篇始终要你复核：自编课程、人工改过的和旧版本的译文</p>` : ''}</div>
     <p class="str-know">评分评的是文章值不值得读，不代表译得准。自动检查能发现数字、代码、否定词这类差错，发现不了意思译错。自动通过的文章会向读者注明没有人工复核，你随时可以在“内容复核”里撤下。</p>
     <footer><p></p><button type="button" class="secondary" data-auto>取消</button><button type="submit" ${moved ? 'disabled' : ''}>保存门槛</button></footer></form>`;
+}
+// ── 疑似重复 ───────────────────────────────────
+const W = window.SimilarPairs;
+const ruleDraft = () => { const n = st.d.similar.threshold; return { on: n !== null, n: n ?? 88, base: n }; };
+function ruleHtml(s) {
+  const e = st.rule, bad = W.trouble(s), way = W.progress(s), bands = st.s.d?.bands;
+  const head = `<div class="str-auto"><div><b>${W.rule(s)}</b>${way ? `<small>${way}</small>` : ''}${bad ? `<span class="bad">${esc(bad)} <button type="button" class="dly-link" data-sim-retry>重新计算</button></span>` : ''}</div><button type="button" class="secondary" id="strRule" data-rule aria-expanded="${!!e}">${ic('edit')}${e ? '收起' : '设定门槛'}</button></div>`;
+  if (!e) return head;
+  const moved = e.base !== s.threshold, n = W.count(bands, e.n);
+  return `${head}<form class="str-form" id="strRuleForm">${moved ? '<p class="str-warn" role="alert">你填写期间，别人改过门槛 <button type="button" class="dly-link" data-rule-reload>载入最新设置</button></p>' : ''}
+    <label class="str-switch"><input type="checkbox" id="strRuleOn" ${e.on ? 'checked' : ''}><i aria-hidden="true"></i><span>拦下疑似重复的文章<small>已经推过或排上一篇时，另一篇先不自动选，等你判断</small></span></label>
+    <div class="range"><span>相似度达到</span><select id="strRuleN" aria-label="相似度门槛" ${e.on ? '' : 'disabled'}>${W.choices(bands, e.n).map((i) => `<option value="${i}" ${i === e.n ? 'selected' : ''}>${i}%</option>`).join('')}</select><span>就要我判断</span></div>
+    <div class="str-try" aria-live="polite"><p><b>${!e.on ? '关闭后不再提示，系统按推荐顺序照常选' : n === null ? '保存后会列出要判断的文章' : n ? `现在有 ${n} 组要你判断` : '现在没有达到这个门槛的'}</b></p></div>
+    <p class="str-know">相似不等于重复：同一本手册里不同型号的说明往往也很像。门槛定得低，要判断的就多。你指定的文章不受影响。</p>
+    <footer><p></p><button type="button" class="secondary" data-rule="drop">取消</button><button type="submit" ${moved ? 'disabled' : ''}>保存门槛</button></footer></form>`;
+}
+/** 取一页；more 时接在后面。写操作后会重取第一页，判断过的那组随之消失。 */
+async function pairs(more) {
+  const s = st.s, seq = ++s.seq, view = s.view;
+  try {
+    const d = await json(`/learning-steer/similar?view=${view}${more ? `&offset=${s.d.items.length}` : ''}`);
+    if (seq !== s.seq) return;
+    if (more && d.total !== s.d.total) return pairs(); // 期间清单变过，接着取会漏，从头取
+    if (more) { const had = new Set(s.d.items.map((p) => `${p.a.article_id}-${p.b.article_id}`)); d.items = s.d.items.concat(d.items.filter((p) => !had.has(`${p.a.article_id}-${p.b.article_id}`))); }
+    s.d = d; s.error = '';
+  } catch (e) { if (seq !== s.seq) return; s.error = e.message; }
+  if (st.rule && st.d?.similar && document.getElementById('strRuleForm')) draw(); else listPairs();
+}
+function sideHtml(p, i, { x, kept, gone, ask, can, why }) {
+  const name = esc(W.name(x)), text = x.summary || x.excerpt;
+  return `<div class="side ${gone ? 'gone' : ''}">${gone ? `<b class="str-title">${name}</b>` : `<button type="button" class="str-title" data-read="${x.article_id}">${name}</button>`}${x.title_zh && x.title_zh !== x.title ? `<small class="str-en" lang="en">${esc(x.title)}</small>` : ''}
+    <div class="str-facts">${x.level ? meter(x.level) : ''}${[topic(x.topic_id)?.name, x.source, `约 ${Number(x.minutes)} 分钟`, x.published_at ? `${String(x.published_at).slice(0, 10)} 发表` : ''].filter(Boolean).map((t) => `<span>${esc(t)}</span>`).join('')}</div>
+    ${text ? `<p ${x.summary ? '' : 'lang="en"'}>${esc(text)}${x.summary ? '' : '…'}</p>` : ''}
+    <footer>${kept ? tag('保留', 'ok') : gone ? tag('已去掉', 'bad') : ''}${x.issue === 'published' ? tag('推送过', 'ok') : x.issue === 'planned' ? tag('已排期') : ''}${link(x.url, `打开网页${ic('external')}`)}${!ask ? '' : `<button type="button" class="secondary" data-keep="${x.article_id}" data-pair="${i}" ${can ? '' : 'disabled'} title="${why}" aria-label="只留这篇：${name}">${gone ? '改留这篇' : '只留这篇'}</button>`}</footer>${why ? `<small class="why">${why}</small>` : ''}</div>`;
+}
+function listPairs() {
+  const el = document.getElementById('strPairs'), s = st.s;
+  if (!el) return;
+  const all = st.d.similar, tabs = W.views(all);
+  if (!tabs.some(([k]) => k === s.view)) { Object.assign(s, { view: 'pending', show: 4, d: null, error: '' }); pairs(); } // 门槛被关掉后没有“门槛以下”
+  const d = s.d;
+  const at = el.contains(document.activeElement) ? document.activeElement.dataset : null, n = d ? Math.min(s.show, d.items.length) : 0;
+  const nav = `<div class="workbench-subnav" role="group" aria-label="疑似重复">${tabs.map(([k, t, n]) => `<button type="button" data-view="${k}" class="${s.view === k ? 'active' : ''}" aria-pressed="${s.view === k}">${t}${n ? ` ${n}` : ''}</button>`).join('')}</div>`;
+  const none = { pending: all.threshold === null ? '还没有算出相似的文章' : '没有要判断的', below: '没有低于门槛的', decided: '还没有判断过' }[s.view];
+  const row = (p, i) => `<li class="str-pair"><header><b>相似度 ${W.pct(p.similarity)}</b><span>${p.decision ? `${p.decision === 'duplicate' ? '判为重复' : '两篇都留'}，${esc(p.decided_by || '')}` : ''}${W.held(p) ? `。${W.held(p)}` : ''}</span>${p.decision === 'different' ? '' : `<button type="button" class="secondary" data-both="${i}">${p.decision ? '恢复，两篇都留' : '两篇都留'}</button>`}</header><div class="two">${W.sides(p).map((x) => sideHtml(p, i, x)).join('')}</div></li>`;
+  el.innerHTML = nav + (s.error ? `<div class="dly-none">${esc(s.error)}</div>` : !d ? '<div class="str-skel" aria-label="正在加载"><i></i></div>' : d.items.length ? `<ul class="str-pairs">${d.items.slice(0, s.show).map(row).join('')}</ul>${n < d.total ? `<button type="button" class="secondary str-more" data-more-pairs>再看 ${Math.min(20, d.total - n)} 组</button>` : ''}` : `<div class="dly-none">${none}</div>`);
+  if (at) (at.view ? el.querySelector(`[data-view="${s.view}"]`) : at.read ? el.querySelector(`[data-read="${at.read}"]`) : 'morePairs' in at ? el.querySelectorAll('.str-pair')[n - 1]?.querySelector('button') : null)?.focus({ preventScroll: true });
+}
+function decide(i, keep) {
+  const p = st.s.d.items[i];
+  act(() => send('POST', '/learning-steer/similar/decide', W.body(p, keep)), () => W.said(p, keep)).then(() => { const rows = root().querySelectorAll('#strPairs .str-pair'); (rows[Math.min(i, rows.length - 1)]?.querySelector('[data-both], [data-keep]:not(:disabled), [data-read]') || root().querySelector('#strPairs [aria-pressed=true]'))?.focus(); });
 }
 function queueHtml(q) {
   if (!q.length) return '<div class="dly-none">还没有排任何文章，从下面选一篇</div>';
@@ -269,7 +322,7 @@ function onClick(e) {
   const b = e.target.closest('button');
   if (!b || b.type === 'submit' || st.busy) return;
   const d = b.dataset, q = st.d?.queue || [];
-  if (d.read) { const id = Number(d.read), list = (b.closest('.str-queue') ? q : st.f.items || []).map((x) => x.article_id); openReader(id, list.includes(id) ? list : [id], b); }
+  if (d.read) { const id = Number(d.read), two = b.closest('.str-pair'), list = two ? [...two.querySelectorAll('[data-read]')].map((x) => Number(x.dataset.read)) : (b.closest('.str-queue') ? q : st.f.items || []).map((x) => x.article_id); openReader(id, list.includes(id) ? list : [id], b); }
   else if ('review' in d) goReview();
   else if ('unseen' in d) goReview(0, 'auto');
   else if ('auto' in d) { st.auto = st.auto ? null : autoDraft(); draw(); }
@@ -287,6 +340,13 @@ function onClick(e) {
     if (st.week && !d.week && ALL7.some((k) => !P.same(st.week.week[k], st.d.week[k]))) { say('每周安排改过还没有保存，请先保存或取消', 'error'); return; }
     st.week = st.week ? null : weekDraft(); redraw('#strWeek'); }
   else if ('weekReload' in d) { st.week = weekDraft(); redraw('#strWeek'); }
+  else if ('rule' in d) { st.rule = st.rule ? null : ruleDraft(); redraw('#strRule'); }
+  else if ('ruleReload' in d) { st.rule = ruleDraft(); redraw('#strRule'); }
+  else if ('simRetry' in d) act(() => send('POST', '/learning-steer/similar/retry'), () => '已放行，几分钟内会重新计算');
+  else if (d.view) { if (d.view !== st.s.view) { st.s.view = d.view; st.s.show = 4; st.s.d = null; st.s.error = ''; listPairs(); root().querySelector(`[data-view="${d.view}"]`)?.focus(); pairs(); } }
+  else if ('morePairs' in d) { st.s.show = Math.min(st.s.show, st.s.d.items.length) + 20; if (st.s.show > st.s.d.items.length && st.s.d.items.length < st.s.d.total) { b.disabled = true; pairs(true); } else listPairs(); }
+  else if (d.keep) decide(Number(d.pair), Number(d.keep));
+  else if (d.both) decide(Number(d.both), 0);
   else if (d.up || d.down) {
     const ids = P.move(q, Number(d.up || d.down), d.up ? -1 : 1);
     act(() => send('PUT', '/learning-steer/queue', { ids, base: q.map((x) => x.id) }), () => '顺序已更新');
@@ -315,6 +375,7 @@ function onSubmit(e) {
     act(() => send('PUT', '/learning-steer/auto', body), () => { st.auto = null; return a.on ? '门槛已保存，达到的译文会自动通过' : '已关闭自动通过，每篇都等你复核'; });
     return;
   }
+  if (e.target.id === 'strRuleForm') { const r = st.rule, n = r.on ? r.n : null; act(() => send('PUT', '/learning-steer/similar/threshold', { threshold: n, base: r.base }), () => { st.rule = null; st.s.view = 'pending'; st.s.show = 4; return n ? `门槛已设为 ${n}%` : '已关闭，不再拦疑似重复的文章'; }); return; }
   if (e.target.id === 'strWeekForm') { act(() => send('PUT', '/learning-steer/week', { week: st.week.week, version: st.week.ver }), () => { st.week = null; return '每周安排已保存'; }); return; }
   const id = st.topic, body = { ...values(e.target), version: st.ver };
   if (body.level_min > body.level_max) { say('最低难度不能高于最高难度', 'error'); return; }
@@ -324,13 +385,14 @@ function onSubmit(e) {
 function onChange(e) {
   const d = e.target.dataset, k = { strAutoOn: 'on', strScore: 'score', strMarks: 'marks' }[e.target.id];
   if (k) { st.auto[k] = k === 'on' ? e.target.checked : Number(e.target.value); draw(); return; }
+  if (e.target.id === 'strRuleOn' || e.target.id === 'strRuleN') { if (e.target.id === 'strRuleOn') st.rule.on = e.target.checked; else st.rule.n = Number(e.target.value); draw(); return; }
   if (d.weekDay) { st.week.week[d.weekDay] = P.put(st.week.week[d.weekDay], d.weekTopic, Number(e.target.value)); draw(); return; }
   if (d.level) act(() => send('PUT', `/learning-steer/articles/${d.level}/level`, { level: Number(e.target.value) }), () => '难度已更正，AI 不会再改').then((ok) => { if (!ok && st.r) drawReader(true); });
   else if (d.f) { st.f[d.f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; find(); }
 }
 function onInput(e) {
   const form = e.target.closest('.str-form');
-  if (['strAutoForm', 'strWeekForm'].includes(form?.id)) return;
+  if (['strAutoForm', 'strWeekForm', 'strRuleForm'].includes(form?.id)) return;
   if (form) { st.draft = values(form); return; } // 页面重画或保存失败时，填到一半的内容还在
   if (e.target.id !== 'strQ') return;
   st.f.q = e.target.value.trim(); clearTimeout(st.timer); st.timer = setTimeout(() => find(), 300);
