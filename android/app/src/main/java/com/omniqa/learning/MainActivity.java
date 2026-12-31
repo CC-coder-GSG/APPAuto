@@ -172,7 +172,7 @@ public class MainActivity extends Activity {
 
     private static String pageOf(Intent intent) {
         String p = intent == null ? null : intent.getStringExtra("page");
-        return p != null && p.matches("/daily/\\d{1,9}") ? p : null;
+        return p != null && p.matches("/daily/\\d{1,9}|/health") ? p : null;
     }
 
     @Override

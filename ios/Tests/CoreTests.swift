@@ -178,6 +178,36 @@ import XCTest
         let old = try d.decode(Steer.self, from: Data(#"{"configured":true,"supported":true,"per_day":1,"queue":[\#(item(1, 1, "null"))]}"#.utf8)); XCTAssertEqual(old.batches.map(\.items.count), [1], "旧版服务端也能用"); XCTAssertNil(old.calendar)
     }
 
+    func testGapsAndSkips() throws {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+        let gap = { (r: Int, v: Int, w: Int, h: Int) in Steer.Gap(topicId: 1, day: "2027-01-04", want: 2, ready: r, reviewing: v, working: w, held: h) }
+        XCTAssertEqual([gap(2, 0, 0, 0).label, gap(1, 0, 0, 0).label, gap(0, 0, 0, 0).label], ["已备好", "缺 1 篇", "没有文章"])
+        XCTAssertEqual(gap(0, 1, 2, 3).why, "1 篇等你复核，3 篇等你判断是否重复，2 篇在翻译或检查"); XCTAssertTrue(gap(0, 0, 0, 0).why.contains("还没有选出文章"))
+        let topic = { (id: Int, daily: Int) in #"{"id":\#(id),"name":"T\#(id)","active":true,"total":1,"fit":1,"level_min":1,"level_max":5,"allow_code":true,"directions":[],"version":"","levels":[],"options":[],"evaluation":{"daily":\#(daily),"used":1,"waiting":3}}"# }
+        let s = try d.decode(Steer.self, from: Data(#"{"configured":true,"supported":true,"eval_cap":30,"eval_reserve":10,"gaps":[{"topic_id":1,"day":"2027-01-04","want":1,"ready":0,"reviewing":0,"working":0,"held":0}],"calendar":[{"day":"2027-01-04","slots":{"1":2,"5":1},"own":false,"version":"","set_by":null,"name":null,"work":false,"done":{"1":1},"closed":{"1":{"want":2,"sent":1}}}],"topics":[\#(topic(1, 12)),\#(topic(5, 10))]}"#.utf8))
+        XCTAssertEqual(s.calendar![0].skipped(s.topics!), ["T1 1 篇"]); XCTAssertEqual(s.calendar![0].left(), 1, "已经结算的板块不再算还差几篇")
+        XCTAssertEqual(s.evalRoom(1), 20, "各板块合计不超过总次数"); XCTAssertEqual(s.gaps?.first?.topicId, 1)
+    }
+
+    func testQuizMaker() throws {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+        let m = try d.decode(QuizMaker.self, from: Data(#"{"supported":true,"enabled":true,"paused":null,"daily":20,"used":18,"total":1,"items":[{"id":"a","title":"t","created_by":"x","articles":2,"waiting":0,"failed":1,"questions":3,"members":6,"finished":4,"used_at":null,"quiz":null,"parts":[{"call_id":"c7","title":"A","status":"done","error":null,"rejected":["重复"],"withdrawn":false,"questions":[{"id":1,"kind":"single_choice","prompt":"p","options":["甲","乙"],"answers":["乙"],"explanation":"e","evidence":"v"}]},{"call_id":"c8","title":"B","status":"failed","error":"HTTP_402","questions":[]}]}]}"#.utf8)), x = m.items![0]
+        XCTAssertNil(m.trouble); XCTAssertEqual(m.cost(3), "调用 AI 3 次，今天只剩 2 次，其余的明天继续"); XCTAssertEqual(m.cost(1), "调用 AI 1 次，今天还能用 2 次")
+        XCTAssertEqual(x.state.text, "等你挑选"); XCTAssertEqual(x.readers, "6 人里 4 人读完，建议都读完再开始答题"); XCTAssertEqual(x.all.map(\.id), [1])
+        XCTAssertEqual(x.parts!.map(\.said), ["1 道，另有 1 道不合格已去掉", "DeepSeek 余额不足"])
+        XCTAssertNotNil(try d.decode(QuizMaker.self, from: Data(#"{"supported":false}"#.utf8)).trouble); XCTAssertEqual(QuizMaker.title("2027-01-05"), "1月5日测验")
+        let e = JSONEncoder(); e.keyEncodingStrategy = .convertToSnakeCase; e.outputFormatting = .sortedKeys
+        XCTAssertEqual(String(decoding: try e.encode(QuizOrder(setId: "s", title: "t", issues: [2])), as: UTF8.self), #"{"issues":[2],"kinds":["single_choice","multiple_choice"],"per_article":3,"set_id":"s","title":"t"}"#)
+        XCTAssertNotNil(QuizOrder().setId.wholeMatch(of: /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/))
+    }
+
+    @MainActor func testAlertsOnce() {
+        Reminder.forget()
+        let a = Health.Alert(level: "error", code: "gap_1", title: "甲", detail: nil, since: nil), b = Health.Alert(level: "error", code: "gap_5", title: "乙", detail: nil, since: nil), w = Health.Alert(level: "warn", code: "w", title: "丙", detail: nil, since: nil)
+        XCTAssertEqual(Reminder.fresh([a, w]).map(\.title), ["甲"], "普通提示不打扰"); XCTAssertEqual(Reminder.fresh([a, b]).map(\.title), ["乙"], "同一件事只提醒一次")
+        XCTAssertEqual(Reminder.fresh([]), []); XCTAssertEqual(Reminder.fresh([a]).map(\.title), ["甲"], "解除后又出现的要再提醒"); Reminder.forget()
+    }
+
     func testTodayShelves() {
         func card(_ id: Int, _ topic: Int, _ read: Bool) -> DailyCard { DailyCard(id: id, day: "2027-01-04", topicId: topic, topic: "t\(topic)", title: "a", source: "s", minutes: 1, difficulty: 1, reason: nil, read: read) }
         func list(_ x: [DailyCard], _ state: String = "published", _ topics: [DailyList.Topic]? = nil, rest: String? = nil, next: String? = nil) -> DailyList { DailyList(configured: true, stale: nil, today: "2027-01-04", state: state, publishAt: "09:00", topics: nil, items: x, more: nil, restName: rest, nextDay: next, todayTopics: topics) }

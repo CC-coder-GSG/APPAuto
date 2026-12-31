@@ -71,7 +71,7 @@ function draw() {
     ${d.calendar ? `<section class="str-sec"><header><h3>推送日历</h3><p>${d.enabled ? '点某一天，单独加减各板块的篇数' : '每日推送还没有开启，日期都是预计。点某一天可以单独安排'}</p></header>${calendarHtml(d)}${weekHtml(d)}</section>` : ''}
     ${d.gaps?.length ? `<section class="str-sec"><header><h3>各板块准备情况</h3><p>每个板块分开准备。到推送时还没准备好，那个板块当天就不推，其他板块照常</p></header>${gapsHtml(d)}</section>` : ''}
     <section class="str-sec"><header><h3>接下来推送</h3><p>${d.enabled ? '每个板块按顺序推已通过的，没通过的先跳过' : '现在可以先排好，系统会照常翻译，等你复核'}</p></header>${queueHtml(d.queue)}</section>
-    <section class="str-sec" id="strSentBox" hidden><header><h3>推送过的文章</h3><p>有问题的可以撤下或修改，读者马上看到变化</p></header><div id="strSent" aria-live="polite"></div></section>
+    <section class="str-sec" id="strSentBox" hidden><header><h3>推送过的文章</h3><p>撤下马上生效；修改后要重新复核，通过才换成新的一版</p></header><div id="strSent" aria-live="polite"></div></section>
     ${d.auto ? `<section class="str-sec"><header><h3>自动通过</h3><p>达到门槛的译文不用你复核，直接可以推送</p></header>${autoHtml(d.auto)}</section>` : ''}
     ${d.similar ? `<section class="str-sec" id="strSimilar"><header><h3>疑似重复</h3><p>讲同一件事的留一篇就够。判断之前，系统不会把两篇都推出去</p></header>${ruleHtml(d.similar)}<div id="strPairs" aria-live="polite"></div></section>` : ''}
     <section class="str-sec"><header><h3>挑选文章</h3><p>点标题先读原文，再决定推不推</p></header>
@@ -256,7 +256,7 @@ function formHtml(t0) {
   const moved = String(t0.version) !== st.ver;
   return `<form class="str-form">${moved ? `<p class="str-warn" role="alert">你填写期间，这个板块的方向已被改为“${esc(wayText(t0))}”。为免覆盖，请载入最新设置后再改 <button type="button" class="dly-link" data-reload>载入最新设置</button></p>` : ''}<div class="two">${sw('active', t.active, '推送这个板块', '关掉后系统不再自动选')}${sw('allow_code', t.allow_code, '可以推需要懂代码的', '关掉后只推不用写代码的')}</div>
     <div class="range"><span>难度从</span>${sel('level_min', t.level_min, '最低难度')}<span>到</span>${sel('level_max', t.level_max, '最高难度')}</div>
-    ${t0.evaluation ? `<div class="range"><label for="strEval">每天评估</label><input type="number" id="strEval" name="eval_daily" min="0" max="${evalMax(t0)}" step="1" required value="${esc(t.eval_daily ?? t0.evaluation.daily)}"><span>篇新文章。每天总共 ${Number(st.d.eval_cap)} 次，这个板块最多 ${evalMax(t0)} 篇</span></div>` : ''}
+    ${t0.evaluation ? `<div class="range"><label for="strEval">每天评估</label><input type="number" id="strEval" name="eval_daily" min="0" max="${evalMax(t0)}" step="1" required value="${esc(t.eval_daily ?? t0.evaluation.daily)}"><span>篇新文章。每天总共 ${Number(st.d.eval_cap)} 篇，其他板块已分去 ${Number(st.d.eval_cap) - evalMax(t0)} 篇</span></div>` : ''}
     <fieldset><legend>只推这些方向<small>都不选表示不限</small></legend>${t.options.map((o) => `<label class="str-chip" title="${esc(o.hint)}"><input type="checkbox" name="directions" value="${o.id}" ${t.directions.includes(o.id) ? 'checked' : ''}><span>${esc(o.name)}<small>${Number(o.left)}</small></span></label>`).join('')}</fieldset>
     <footer><p>系统自动选的会按新方向调整，你指定的不受影响</p><button type="button" class="secondary" data-edit>取消</button><button type="submit" ${moved ? 'disabled' : ''}>保存方向</button></footer></form>`;
 }

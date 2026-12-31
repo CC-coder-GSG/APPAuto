@@ -4,7 +4,7 @@ enum AppTab: Hashable { case today, learn, exam, review, search }
 
 enum Route: Hashable {
     case daily(Int), archive, content(Int), result(Int), stats(Int), review(Int), health
-    case steer, steerDay(String), steerWeek, steerSimilar, steerTopic(Int), steerRead(Int), plan, sheet(quiz: Int, id: Int)
+    case steer, steerDay(String), steerWeek, steerSimilar, steerTopic(Int), steerRead(Int), steerPushed, quizSets, quizSet(String), plan, sheet(quiz: Int, id: Int)
     case oldTopics, oldTopic(Int), oldGrade(Int), oldRank(Int)
 }
 
@@ -78,6 +78,7 @@ enum Route: Hashable {
     func signOut(_ message: String? = nil) {
         token = nil
         Keychain.token = nil
+        Reminder.forget()
         user = nil; quizzes = nil; contents = []; daily = .empty; pendingReviews = 0; alerts = []; reviewSeen = nil; steer = nil; reading = []; reviewTab = "pending"
         paths = [:]; tab = .today; taking = nil; draftIDs = []
         phase = .signedOut(message)
@@ -114,7 +115,10 @@ enum Route: Hashable {
     /// 单独加载：文章服务连不上时要等几秒，不能拖住首页。
     func loadHealth() async {
         guard user?.isAdmin == true else { return }
-        if let h: Health = try? await api.get("/daily-articles/health"), user != nil { alerts = h.alerts }
+        if let h: Health = try? await api.get("/daily-articles/health"), user != nil {
+            alerts = h.alerts
+            if let first = Reminder.fresh(h.alerts).first { toast = first.title }
+        }
     }
 
     func refresh(quiet: Bool = false) async {
@@ -219,5 +223,6 @@ enum Route: Hashable {
         Binding(get: { self.paths[t] ?? [] }, set: { self.paths[t] = $0 })
     }
     func open(_ route: Route, in t: AppTab) { tab = t; paths[t] = [route] }
+    func openHealth() { taking = nil; open(.health, in: .today) }
     func openDaily(_ id: Int) { taking = nil; open(.daily(id), in: .today) }
 }

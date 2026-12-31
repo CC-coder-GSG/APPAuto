@@ -320,6 +320,55 @@ import XCTest
         XCTAssertTrue(app.buttons["退回"].exists && app.buttons["通过"].exists, "自动通过的可以确认，也可以撤下")
     }
 
+    /// 看准备情况 → 撤下再恢复 → AI 出题 → 挑选后导入草稿
+    func testPushedAndQuiz() {
+        login("admin", "admin")
+        find(app.tabBars.buttons["管理"], 15).tap()
+        find(button("学习安排")).tap()
+        find(text("推送日历"))
+        for _ in 0..<8 where !text("各板块准备情况").isHittable { app.swipeUp(velocity: .slow) }
+        find(text("各板块准备情况"))
+        shot("60-gaps")
+        app.swipeDown(); app.swipeDown(); app.swipeDown()
+        reach(button("推送过的文章"))
+        find(app.navigationBars["推送过的文章"])
+        let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '处理：'")).firstMatch
+        find(more).tap()
+        find(app.buttons["撤下"]).tap()
+        find(app.buttons["内容过时"]).tap()
+        shot("61-withdraw")
+        app.buttons["确认撤下"].tap()
+        toast("已撤下")
+        find(text("已撤下"))
+        shot("62-pushed")
+        Thread.sleep(forTimeInterval: 3)
+        more.tap()
+        find(app.buttons["恢复"]).tap()
+        toast("已恢复")
+        app.navigationBars.buttons.firstMatch.tap()
+        reach(button("AI 出题"))
+        find(app.navigationBars["AI 出题"])
+        find(app.buttons["出一份题"]).tap()
+        find(app.navigationBars["出一份题"])
+        find(app.buttons["填空题"]).tap()
+        reach(app.buttons.matching(NSPredicate(format: "label CONTAINS '人读完'")).firstMatch)
+        shot("63-quiz-new")
+        reach(app.buttons["开始出题"])
+        find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '第 1 题'")).firstMatch, 40)
+        find(text("不合格已去掉"))
+        shot("64-quiz-set")
+        app.buttons["第 1 题，已选用"].tap()
+        find(text("选用 2 道"))
+        app.swipeUp()
+        shot("65-quiz-pick")
+        app.buttons["导入为草稿"].tap()
+        toast("已导入为草稿")
+        for _ in 0..<6 where !button("去编辑和开始").isHittable { app.swipeDown() }
+        find(button("去编辑和开始")).tap()
+        find(app.navigationBars["编辑答题"])
+        shot("66-quiz-edit")
+    }
+
     /// 建课程 → 发布 → 出题 → 中途退出能恢复 → 开始答题
     func testAuthoring() {
         login("wangmin", "pass1234")

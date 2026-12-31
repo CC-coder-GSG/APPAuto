@@ -144,6 +144,7 @@ struct ReviewDetailView: View {
             if let u = x.sourceUrl?.webURL { Link(destination: u) { Label("查看原文", systemImage: "safari") }.font(.subheadline) }
         }
         if let r = x.review { Notice(icon: r.allowed ? "checkmark.circle.fill" : "xmark.circle.fill", text: "\(r.reviewer) \(r.allowed ? "已通过" : "已退回")，\(When.text(r.reviewedAt))\n\(r.reason)", tint: r.allowed ? .good : .bad) }
+        if x.gateStatus == "ready", x.review != nil, x.isEditable { Notice(icon: "pencil", text: "已经通过的译文也可以再改。改完要重新复核，通过之前读者看到的还是这一版。", tint: .inkSoft) }
         if !x.errors.isEmpty { Notice(icon: "xmark.octagon", text: "自动检查发现错误，不能直接通过。请修改标出的段落，或退回重新翻译。", tint: .bad) }
         if x.gateStatus == "audit_required" { Notice(icon: "hourglass", text: "正在自动检查，约一分钟后可以复核，页面会自动更新。") }
         if x.gateStatus == "stale_source" { Notice(icon: "arrow.triangle.2.circlepath", text: x.isStale ? "原文已经更新，这份自动通过的旧译文仍可能在读者那里。需要的话可以退回，会马上撤下。" : "原文已经更新，这份译文不再需要复核。") }

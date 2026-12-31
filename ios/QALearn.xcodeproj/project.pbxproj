@@ -34,6 +34,7 @@
 		D68DEA761E0DA016747ED2A9 /* Storage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BB620F19A01EE6ED484EFA3 /* Storage.swift */; };
 		D7C0CDE1F3BC5898FFC38085 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 590604EF53F4372024FE734D /* AppIcon.icon */; };
 		E0B40D7576021F0EF4FB784D /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85D6CFF618B3BFC612B30C4F /* API.swift */; };
+		E225A077372206FAF958DF22 /* PushedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14EA0A2CCB597E7CBAF47661 /* PushedViews.swift */; };
 		F2D477CA891DEFEE5DBD4AAE /* CoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 029C34F8A63A21FFC95ACBCB /* CoreTests.swift */; };
 		FC34B7E012F8352EF0E8028B /* TopicArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB22183C510281A75E080A2 /* TopicArt.swift */; };
 /* End PBXBuildFile section */
@@ -59,6 +60,7 @@
 		029C34F8A63A21FFC95ACBCB /* CoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreTests.swift; sourceTree = "<group>"; };
 		03DC7FBB7DF250304A1D7699 /* MarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownView.swift; sourceTree = "<group>"; };
 		130A0BAEF1056E3BAE20B38A /* QALearnUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = QALearnUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		14EA0A2CCB597E7CBAF47661 /* PushedViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushedViews.swift; sourceTree = "<group>"; };
 		174EE86D81CC4ADE76B17038 /* QuizAdminViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuizAdminViews.swift; sourceTree = "<group>"; };
 		1B57DB48DAD64312B2C50E31 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		1F36F2A2B4EB93E889EB4782 /* QALearnTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = QALearnTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -144,6 +146,7 @@
 				A04A1408AE7BDA87DA240484 /* LearnViews.swift */,
 				03DC7FBB7DF250304A1D7699 /* MarkdownView.swift */,
 				B880A34B0BE8F468D12D9968 /* OldTopicViews.swift */,
+				14EA0A2CCB597E7CBAF47661 /* PushedViews.swift */,
 				174EE86D81CC4ADE76B17038 /* QuizAdminViews.swift */,
 				BCA378106DA6AF69ABC91ACF /* QuizEditViews.swift */,
 				60C5DD5C7AA4D5ED156680E0 /* ReviewViews.swift */,
@@ -320,6 +323,7 @@
 				C775E2C0BA678C8B64DBF538 /* MarkdownView.swift in Sources */,
 				C381E13CEB75483A3FA5267A /* Models.swift in Sources */,
 				16665DC9E240B1B3DE78FC8D /* OldTopicViews.swift in Sources */,
+				E225A077372206FAF958DF22 /* PushedViews.swift in Sources */,
 				8499B2B32069D785BF4D7AE6 /* QALearnApp.swift in Sources */,
 				C8236E5C971658579A23173B /* QuizAdminViews.swift in Sources */,
 				B7F07EEC73E41BB3B8568CDF /* QuizEditViews.swift in Sources */,
@@ -419,7 +423,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = QG29823A84;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -434,7 +438,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -554,7 +558,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = QG29823A84;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -575,7 +579,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

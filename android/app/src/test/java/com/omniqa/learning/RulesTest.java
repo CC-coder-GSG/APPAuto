@@ -33,6 +33,16 @@ public class RulesTest {
     }
 
     @Test
+    public void alertsOnce() {
+        java.util.Map<String, String> now = new java.util.LinkedHashMap<>();
+        now.put("gap_1_20270104", "甲");
+        now.put("gap_5_20270104", "乙");
+        assertEquals(java.util.Arrays.asList("甲", "乙"), Rules.fresh(now, new java.util.HashSet<>()));
+        assertEquals(java.util.Collections.singletonList("乙"), Rules.fresh(now, new java.util.HashSet<>(java.util.Arrays.asList("gap_1_20270104", "old"))));
+        assertTrue(Rules.fresh(now, now.keySet()).isEmpty());
+    }
+
+    @Test
     public void fileAddress() {
         for (String ok : new String[] {"/learning/content-files/5/download", "/learning/materials/12/download"}) assertTrue(ok, Rules.isFilePath(ok));
         for (String bad : new String[] {null, "", "/learning/content-files/0/download", "/learning/content-files/-1/download", "/learning/content-files/5/preview", "@evil.com/learning/content-files/5/download", "/learning/content-files/5/download?x=1", "/learning/materials/../users/1/download", "https://evil.com/learning/materials/1/download"}) assertFalse(String.valueOf(bad), Rules.isFilePath(bad));

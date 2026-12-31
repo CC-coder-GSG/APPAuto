@@ -57,3 +57,5 @@
 .dly-plan ol { margin: 0 0 12px; padding: 0; list-style: none; } .dly-plan li { display: flex; align-items: baseline; gap: 6px; padding: 7px 0; border-top: 1px solid var(--w-hairline); } .dly-plan li > span:not(.dly-tag) { flex: 1; min-width: 0; overflow-wrap: anywhere; } .dly-plan small { color: var(--w-ink-soft); }
 .dly-plan table { width: 100%; } .dly-plan :is(th, td) { padding: 6px 8px; text-align: left; font-variant-numeric: tabular-nums; }
 @media (max-width: 900px) { .dly-body.pair .dly-sec { grid-template-columns: minmax(0, 1fr); } .dly-body.pair .dly-sec { gap: 8px; } .dly-body { padding: 18px 16px; } }
+/* 学习中心里已有今日文章和告警，不再浮出提醒，免得挡住底部的保存按钮；离开后照常显示 */
+body:has(#tab-learning:not(.hidden)) .dly-notice { display: none; }

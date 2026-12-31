@@ -22,15 +22,20 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Calendar;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.TimeZone;
 
 /**
  * 每日文章提醒，与 iOS 端规则一致：9 点发布，9:05 起每两小时看一次，有当天没读的文章就在本机通知，每天最多一次。
+ * 管理员还会收到需要处理的告警，例如某个板块快到推送时间却没有文章；同一件事只通知一次。
  * 时间由系统安排，不保证准点；被系统“强行停止”后不再检查，下次打开 App 恢复。
  */
 public class Reminder extends JobService {
     private static final int JOB = 905;
-    private static final String CHANNEL = "daily", ON = "reminder_on", TOKEN = "reminder_token", LAST = "reminder_day";
+    private static final String CHANNEL = "daily", ON = "reminder_on", TOKEN = "reminder_token", LAST = "reminder_day", ALERTS = "reminder_alerts";
 
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE); }
 
@@ -45,14 +50,14 @@ public class Reminder extends JobService {
     }
 
     static void turnOff(Context c) {
-        prefs(c).edit().remove(ON).remove(TOKEN).apply();
+        prefs(c).edit().remove(ON).remove(TOKEN).remove(ALERTS).apply();
         ((JobScheduler) c.getSystemService(JOB_SCHEDULER_SERVICE)).cancel(JOB);
     }
 
     /** 只在打开提醒时保存登录凭据，存在应用私有目录；退出登录时清掉。 */
     static void setToken(Context c, String token) {
         if (!isOn(c)) return;
-        if (token == null || token.isEmpty()) prefs(c).edit().remove(TOKEN).apply();
+        if (token == null || token.isEmpty()) prefs(c).edit().remove(TOKEN).remove(ALERTS).apply();
         else { prefs(c).edit().putString(TOKEN, token).apply(); schedule(c); }
     }
 
@@ -82,7 +87,8 @@ public class Reminder extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
         new Thread(() -> {
-            try { check(); } catch (Exception ignored) { /* 下次再试 */ }
+            try { daily(); } catch (Exception ignored) { /* 下次再试 */ }
+            try { alerts(); } catch (Exception ignored) { /* 下次再试 */ }
             jobFinished(params, false);
             schedule(this);
         }).start();
@@ -92,11 +98,12 @@ public class Reminder extends JobService {
     @Override
     public boolean onStopJob(JobParameters params) { return true; }
 
-    private void check() throws Exception {
+    /** 没登录、没权限（组员查告警）或服务器出错时返回空。 */
+    private JSONObject get(String path) throws Exception {
         SharedPreferences p = prefs(this);
         String token = p.getString(TOKEN, ""), base = p.getString(MainActivity.SERVER_URL, "");
-        if (!isOn(this) || token.isEmpty()) return;
-        HttpURLConnection c = (HttpURLConnection) new URL((base.isEmpty() ? MainActivity.DEFAULT_SERVER : base) + "/daily-articles/today").openConnection();
+        if (!isOn(this) || token.isEmpty()) return null;
+        HttpURLConnection c = (HttpURLConnection) new URL((base.isEmpty() ? MainActivity.DEFAULT_SERVER : base) + path).openConnection();
         try {
             c.setConnectTimeout(15000);
             c.setReadTimeout(20000);
@@ -105,36 +112,56 @@ public class Reminder extends JobService {
             c.setRequestProperty("X-Client-Type", "mobile");
             int code = c.getResponseCode();
             if (code == 401) p.edit().remove(TOKEN).apply();
-            if (code != 200) return;
+            if (code != 200) return null;
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];
             try (InputStream in = c.getInputStream()) { for (int n; (n = in.read(buffer)) > 0 && out.size() < 2_000_000; ) out.write(buffer, 0, n); }
-            JSONObject body = new JSONObject(out.toString("UTF-8"));
-            JSONArray items = body.optJSONArray("items");
-            String day = body.optString("today");
-            if (items == null || day.isEmpty() || day.equals(p.getString(LAST, ""))) return;
-            for (int i = 0; i < items.length(); i++) {
-                JSONObject x = items.getJSONObject(i);
-                if (x.optBoolean("read")) continue;
-                show(x.getInt("id"), x.optString("topic"), x.optString("title"));
-                p.edit().putString(LAST, day).apply();
-                return;
-            }
+            return new JSONObject(out.toString("UTF-8"));
         } finally {
             c.disconnect();
         }
     }
 
-    private void show(int id, String topic, String title) {
+    private void daily() throws Exception {
+        SharedPreferences p = prefs(this);
+        JSONObject body = get("/daily-articles/today");
+        JSONArray items = body == null ? null : body.optJSONArray("items");
+        String day = body == null ? "" : body.optString("today");
+        if (items == null || day.isEmpty() || day.equals(p.getString(LAST, ""))) return;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject x = items.getJSONObject(i);
+            if (x.optBoolean("read")) continue;
+            show(1, CHANNEL, "每日文章", "/daily/" + x.getInt("id"), "今日文章 · " + x.optString("topic"), x.optString("title"));
+            p.edit().putString(LAST, day).apply();
+            return;
+        }
+    }
+
+    private void alerts() throws Exception {
+        JSONObject body = get("/daily-articles/health");
+        JSONArray items = body == null ? null : body.optJSONArray("alerts");
+        if (items == null) return;
+        SharedPreferences p = prefs(this);
+        Map<String, String> now = new LinkedHashMap<>();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject x = items.getJSONObject(i);
+            if ("error".equals(x.optString("level"))) now.put(x.optString("code"), x.optString("title"));
+        }
+        List<String> fresh = Rules.fresh(now, p.getStringSet(ALERTS, new HashSet<>()));
+        if (!fresh.isEmpty()) show(2, "alert", "需要处理的告警", "/health", fresh.size() > 1 ? "有 " + fresh.size() + " 件事需要处理" : "需要处理", String.join("\n", fresh));
+        p.edit().putStringSet(ALERTS, new HashSet<>(now.keySet())).apply();
+    }
+
+    private void show(int id, String channel, String name, String page, String title, String text) {
         NotificationManager m = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            m.createNotificationChannel(new NotificationChannel(CHANNEL, "每日文章", NotificationManager.IMPORTANCE_DEFAULT));
-            b = new Notification.Builder(this, CHANNEL);
+            m.createNotificationChannel(new NotificationChannel(channel, name, NotificationManager.IMPORTANCE_DEFAULT));
+            b = new Notification.Builder(this, channel);
         } else b = new Notification.Builder(this);
-        Intent open = new Intent(this, MainActivity.class).putExtra("page", "/daily/" + id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        m.notify(1, b.setSmallIcon(R.drawable.ic_mark).setColor(getColor(R.color.brand)).setContentTitle("今日文章 · " + topic).setContentText(title)
-            .setStyle(new Notification.BigTextStyle().bigText(title)).setAutoCancel(true)
-            .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
+        Intent open = new Intent(this, MainActivity.class).putExtra("page", page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        m.notify(id, b.setSmallIcon(R.drawable.ic_mark).setColor(getColor(R.color.brand)).setContentTitle(title).setContentText(text)
+            .setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(this, id, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
     }
 }

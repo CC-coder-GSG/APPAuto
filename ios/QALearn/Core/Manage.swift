@@ -54,6 +54,10 @@ struct Steer: Codable, Equatable {
     var topics: [Topic]?
     var grading: Grading?
     var similar: Similar?
+    /// 每天评估的总次数，和不再继续评估旧文章的库存线。
+    var evalCap: Int?
+    var evalReserve: Int?
+    var gaps: [Gap]?
 
     struct Auto: Codable, Equatable {
         let score: Int?, marks: Int, setBy: String?, unseen: Int?
@@ -61,12 +65,28 @@ struct Steer: Codable, Equatable {
         struct Waiting: Codable, Hashable { let title: String; let score: Double?; let marks: Int?; let why: String?; let documentId: Int? }
         var now: String { score.map { "评分 \($0) 以上，自动检查\(marks > 0 ? "最多标出 \(marks) 处" : "一处都没有标出")" } ?? "未开启，每篇都等你复核" }
     }
+    /// 一个板块下次推送准备得怎么样。
+    struct Gap: Codable, Hashable, Identifiable {
+        let topicId: Int, day: String, want: Int, ready: Int, reviewing: Int, working: Int, held: Int
+        var id: Int { topicId }
+        var isReady: Bool { ready >= want }
+        var label: String { isReady ? "已备好" : ready > 0 ? "缺 \(want - ready) 篇" : "没有文章" }
+        var why: String {
+            if isReady { return "\(want) 篇可以推" }
+            let at = [reviewing > 0 ? "\(reviewing) 篇等你复核" : "", held > 0 ? "\(held) 篇等你判断是否重复" : "", working > 0 ? "\(working) 篇在翻译或检查" : ""].filter { !$0.isEmpty }
+            return at.isEmpty ? "还没有选出文章，指定一篇或调整方向" : at.joined(separator: "，")
+        }
+    }
     /// 未来五周里的一天：各板块几篇、为什么是这个安排、已经推了几篇。
     struct Day: Codable, Hashable, Identifiable {
         let day: String, slots: Slots, own: Bool, version: String, setBy: String?, name: String?, work: Bool, done: Slots
+        /// 到点后每个板块结算一次；没准备好的跳过，不再自动补。
+        var closed: [String: Closed]? = nil
+        struct Closed: Codable, Hashable { let want: Int, sent: Int }
         var id: String { day }
+        func skipped(_ topics: [Topic]) -> [String] { topics.compactMap { t in closed?["\(t.id)"].flatMap { $0.want > $0.sent ? "\(t.name) \($0.want - $0.sent) 篇" : nil } } }
         /// 这天还要推几篇：逐个板块算，换过板块的日子已推的不能抵别的板块。
-        func left(_ queued: [SteerItem] = []) -> Int { slots.reduce(0) { s, x in s + Swift.max(0, x.value - (done[x.key] ?? 0) - queued.count { "\($0.topicId ?? 0)" == x.key }) } }
+        func left(_ queued: [SteerItem] = []) -> Int { slots.reduce(0) { s, x in s + (closed?[x.key] != nil ? 0 : Swift.max(0, x.value - (done[x.key] ?? 0) - queued.count { "\($0.topicId ?? 0)" == x.key })) } }
         var why: String {
             if own { return slots.total > 0 ? "单独安排" : "单独设为不推" }
             if let name, !work { return "\(name)放假，不推" }
@@ -88,6 +108,8 @@ struct Steer: Codable, Equatable {
         let levelMin: Int, levelMax: Int, allowCode: Bool, directions: [Int], version: String, steeredBy: String?
         let levels: [Level], options: [Option]
         let recommended: [SteerItem]?
+        var evaluation: Evaluation? = nil
+        struct Evaluation: Codable, Equatable { let daily: Int, used: Int, waiting: Int }
         struct Level: Codable, Equatable { let level: Int, left: Int, published: Int }
         struct Option: Codable, Identifiable, Hashable { let id: Int, name: String, hint: String?, left: Int }
 
@@ -127,6 +149,8 @@ struct Steer: Codable, Equatable {
         return (queue ?? []).compactMap { $0.topicId == x.topicId ? next.next() : $0.id }
     }
     var nextDay: Day? { calendar?.first { $0.left() > 0 } }
+    /// 这个板块每天最多能评估几篇：各板块合计不能超过总次数。
+    func evalRoom(_ id: Int) -> Int { Swift.max(0, (evalCap ?? 0) - (topics ?? []).reduce(0) { $0 + ($1.id == id ? 0 : $1.evaluation?.daily ?? 0) }) }
     func topic(_ id: Int?) -> Topic? { topics?.first { $0.id == id } }
     func direction(_ x: SteerItem) -> String? { topic(x.topicId)?.options.first { $0.id == x.directionId }?.name }
 }
@@ -163,6 +187,76 @@ struct SteerArticle: Codable {
         if gate == "ready" { return auto == true ? "已自动通过，还没有人看过，排入后可直接推送" : "已通过复核，排入后可直接推送" }
         return original == true ? "中文原文，复核通过才会推送" : "已译好，复核通过才会推送"
     }
+}
+
+// MARK: 推送过的文章
+
+struct PushedPage: Codable {
+    let total: Int
+    var items: [Pushed]
+    struct Pushed: Codable, Identifiable {
+        let id: Int, day: String, topicId: Int?, articleId: Int, documentId: Int?, title: String, source: String?, original: Bool?, reviewed: Bool?
+        let withdrawn: Bool, canRestore: Bool, withdrawnBy: String?, reason: String?, revision: Revision?
+        struct Revision: Codable { let documentId: Int }
+        /// 要改就改最新的一版。
+        var editing: Int? { revision?.documentId ?? documentId }
+        var isUnseen: Bool { reviewed != true && original != true }
+    }
+}
+
+// MARK: AI 出题
+
+struct QuizMaker: Codable {
+    let supported: Bool, enabled: Bool?, paused: String?, daily: Int?, used: Int?, total: Int?, items: [Batch]?
+    static let kinds: [(key: String, name: String)] = [("single_choice", "单选题"), ("multiple_choice", "多选题"), ("fill_blank", "填空题")]
+    static func kind(_ k: String) -> String { kinds.first { $0.key == k }?.name ?? "" }
+    static func title(_ day: String) -> String { PushDay.parts(day).map { "\($0.month)月\($0.day)日测验" } ?? "测验" }
+    /// 现在不能出题的原因。
+    var trouble: String? { !supported ? "QA Learn 还没有升级到支持 AI 出题的版本" : enabled != true ? "AI 出题还没有开启" : paused.map { "已暂停：\($0)" } }
+    var room: Int { max(0, (daily ?? 0) - (used ?? 0)) }
+    func cost(_ n: Int) -> String { n == 0 ? "先选文章" : "调用 AI \(n) 次，" + (n > room ? "今天只剩 \(room) 次，其余的明天继续" : "今天还能用 \(room) 次") }
+
+    struct Batch: Codable, Identifiable {
+        let id: String, title: String, createdBy: String?, articles: Int, waiting: Int, failed: Int, questions: Int, members: Int?, finished: Int?, usedAt: String?, quiz: Used?
+        let parts: [Part]?
+        struct Used: Codable { let id: Int, title: String, status: String, creatorId: Int? }
+        var state: (text: String, tone: Tone) {
+            if let quiz { return quiz.status == "draft" ? ("已导入，未开始", .hot) : quiz.status == "open" ? ("答题中", .good) : ("已结束", .plain) }
+            return waiting > 0 ? ("出题中", .plain) : questions > 0 ? ("等你挑选", .hot) : ("没有出成", .bad)
+        }
+        enum Tone { case plain, hot, good, bad }
+        var progress: String { ["\(articles) 篇文章", "\(questions) 道题", waiting > 0 ? "还有 \(waiting) 篇在出题" : "", failed > 0 ? "\(failed) 篇没有出成" : ""].filter { !$0.isEmpty }.joined(separator: "，") }
+        /// 学完再发布题目：告诉管理员还差几个人。
+        var readers: String? { guard let members, members > 0 else { return nil }; let n = finished ?? 0; return n >= members ? "\(members) 人都读完了" : "\(members) 人里 \(n) 人读完，建议都读完再开始答题" }
+        var all: [Question] { (parts ?? []).flatMap(\.questions) }
+    }
+    struct Part: Codable, Identifiable {
+        let callId: String, title: String, status: String, error: String?, rejected: [String]?, withdrawn: Bool?, questions: [Question]
+        var id: String { callId }
+        var isBad: Bool { status == "failed" || status == "unknown" }
+        var said: String {
+            switch status {
+            case "waiting": return "排队中"
+            case "sent": return "正在出题，一般一分钟内完成"
+            case "unknown": return "发出后没有收到结果，可能已经计费"
+            case "failed": return ["NO_VALID_QUESTION": "出的题都不合格，没有采用", "WITHDRAWN": "文章已经撤下", "HTTP_402": "DeepSeek 余额不足", "HTTP_401": "DeepSeek 密钥无效", "HTTP_429": "DeepSeek 暂时限流"][error ?? ""] ?? "没有出成"
+            default: return "\(questions.count) 道" + ((rejected ?? []).isEmpty ? "" : "，另有 \(rejected!.count) 道不合格已去掉")
+            }
+        }
+    }
+    struct Question: Codable, Identifiable { let id: Int, kind: String, prompt: String, options: [String], answers: [String], explanation: String?, evidence: String? }
+}
+
+struct QuizSources: Codable {
+    let members: Int, total: Int
+    var items: [Item]
+    struct Item: Codable, Identifiable { let id: Int, day: String, topicId: Int?, title: String, questions: Int?, readCount: Int? }
+}
+
+/// 出一份题的要求。编号随表单生成：没收到回音再提交一次，也不会重复出题。
+struct QuizOrder: Encodable, Equatable {
+    var setId = UUID().uuidString.lowercased()
+    var title = "", issues: [Int] = [], perArticle = 3, kinds = ["single_choice", "multiple_choice"]
 }
 
 // MARK: 疑似重复

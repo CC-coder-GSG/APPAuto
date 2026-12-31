@@ -263,10 +263,12 @@ struct Health: Codable, Equatable {
     let alerts: [Alert]
     struct Alert: Codable, Hashable {
         let level: String?
+        var code: String? = nil
         let title: String
         let detail: String?
         let since: String?
         var isError: Bool { level == "error" }
+        var key: String { code ?? title }
     }
 }
 
@@ -349,7 +351,9 @@ struct ReviewItem: Codable, Identifiable {
     var isStale: Bool { gateStatus == "stale_source" && autoPass != nil }
     var isPending: Bool { auditId != nil && (gateStatus == "review" || isPassed) }
     var canReject: Bool { isPending || (isStale && auditId != nil) }
-    var isEditable: Bool { auditId != nil && (["review", "blocked"].contains(gateStatus) || isPassed) && kind != .original }
+    /// 通过之后又改过的新版本：还要改就改新版。
+    var isRevised: Bool { (siblings ?? []).contains { $0.documentId > documentId && ["audit_required", "review", "blocked", "ready"].contains($0.gateStatus) } }
+    var isEditable: Bool { auditId != nil && ["review", "blocked", "ready"].contains(gateStatus) && !(gateStatus == "ready" && isRevised) && kind != .original }
     var status: String { isPassed ? "auto" : gateStatus }
 }
 

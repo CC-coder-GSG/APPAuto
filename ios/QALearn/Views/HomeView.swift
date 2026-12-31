@@ -165,7 +165,7 @@ struct MeView: View {
                 }
                 Section {
                     Toggle("每日文章提醒", isOn: $reminder)
-                } footer: { Text(denied ? "通知权限已关闭，请在系统“设置”里允许后再打开。" : "有新文章时在本机提醒，每天最多一次。时间由系统安排，可能晚于发布时间。") }
+                } footer: { Text(denied ? "通知权限已关闭，请在系统“设置”里允许后再打开。" : "有新文章时在本机提醒，每天最多一次。" + (model.user?.isAdmin == true ? "有需要处理的告警时也会提醒。" : "") + "时间由系统安排，可能晚于发布时间。") }
                 Section {
                     Button { editingServer = true } label: { LabeledContent("服务器地址", value: model.server.host() ?? "").foregroundStyle(Color.primary) }
                     LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")

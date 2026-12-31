@@ -81,6 +81,7 @@ struct SteerView: View {
                         PushCalendar(days: days)
                     }
                 }
+                if let gaps = s.gaps, !gaps.isEmpty { preparing(s, gaps) }
                 queue(s)
                 VStack(alignment: .leading, spacing: 12) {
                     SectionTitle("挑选文章")
@@ -123,11 +124,26 @@ struct SteerView: View {
             if let x = s.similar {
                 NavigationLink(value: Route.steerSimilar) { HStack { RowText(title: "疑似重复", note: x.trouble ?? x.rule); if x.pending > 0 { Text("\(x.pending) 组").font(.subheadline).foregroundStyle(Color.inkSoft) }; Chevron() } }.buttonStyle(.plain)
             }
+            if s.gaps != nil {
+                NavigationLink(value: Route.steerPushed) { HStack { RowText(title: "推送过的文章", note: "撤下、恢复或修改"); Chevron() } }.buttonStyle(.plain)
+                NavigationLink(value: Route.quizSets) { HStack { RowText(title: "AI 出题", note: "根据学过的文章出题，挑选后再用"); Chevron() } }.buttonStyle(.plain)
+            }
             if let g = s.grading {
                 HStack {
                     RowText(title: "AI 分级", note: g.paused.map { "已暂停：\($0)" } ?? (g.waiting == 0 ? "全部完成" : g.enabled ? "还有 \(g.waiting) 篇在排队" : "还有 \(g.waiting) 篇，AI 分级未开启"))
                     Text("\(g.graded) / \(g.graded + g.waiting)").font(.subheadline).foregroundStyle(Color.inkSoft).monospacedDigit()
                 }
+            }
+        }
+    }
+
+    private func preparing(_ s: Steer, _ gaps: [Steer.Gap]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle("各板块准备情况")
+            Text("到推送时还没准备好的板块，当天就不推，其他板块照常。").font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
+            RowList(data: gaps) { g in
+                let row = HStack(spacing: 12) { RowText(title: s.topic(g.topicId)?.name ?? "", note: "\(PushDay.name(g.day))，\(g.why)"); Tag(g.label, g.isReady ? .good : .bad).fixedSize(); Chevron() }
+                if g.reviewing > 0, !g.isReady { Button { model.paths[.review] = [] } label: { row }.buttonStyle(.plain) } else { NavigationLink(value: Route.steerTopic(g.topicId)) { row }.buttonStyle(.plain) }
             }
         }
     }
@@ -274,12 +290,17 @@ struct SteerDayView: View {
         .navigationTitle(PushDay.name(day)).navigationBarTitleDisplayMode(.inline)
     }
     private func page(_ s: Steer, _ x: Steer.Day) -> some View {
-        let slots = draft ?? x.slots, dirty = draft != nil && draft != x.slots, moved = draft != nil && version != x.version, mine = (s.queue ?? []).filter { $0.day == day }
+        let slots = draft ?? x.slots, dirty = draft != nil && draft != x.slots, moved = draft != nil && version != x.version, mine = (s.queue ?? []).filter { $0.day == day }, skipped = dirty ? [] : x.skipped(s.topics ?? [])
         return Page(spacing: 18) {
             Text(x.why + (x.own ? x.setBy.map { "，\($0) 设定" } ?? "" : "") + (x.done.total > 0 ? "。已经推了 \(x.done.total) 篇，减少篇数不会撤回" : "")).font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
+            if !skipped.isEmpty {
+                Notice(icon: "calendar.badge.exclamationmark", text: "到推送时间还没准备好，已跳过：\(skipped.joined(separator: "、"))。准备好以后可以补推。")
+                Button { save(x.slots, x.version, said: "几分钟内会补推已准备好的文章") } label: { Text("现在补推").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large).disabled(model.steerBusy)
+            }
             if moved { VStack(alignment: .leading, spacing: 10) { Text("你修改期间，别人改过这一天").foregroundStyle(Color.bad); Button("载入最新安排") { draft = nil } }.font(.subheadline).card(padding: 16) }
             SlotRows(topics: s.topics ?? [], slots: Binding(get: { slots }, set: { if draft == nil { version = x.version }; draft = $0 })) { t, n in
                 let have = mine.count { $0.topicId == t.id } + x.done[topic: t.id]
+                if let c = x.closed?["\(t.id)"], !dirty { return "推了 \(c.sent) 篇" }
                 return n > 0 && !dirty ? (have >= n ? "文章已排好" : "已排 \(have) 篇，还差 \(n - have) 篇") : "可选 \(t.fit) 篇"
             }
             .disabled(model.steerBusy)
@@ -308,10 +329,10 @@ struct SteerDayView: View {
         }
     }
     /// slots 为空表示这天不推，nil 表示恢复每周安排。失败时改到一半的内容还在。
-    private func save(_ slots: Slots?, _ version: String) {
+    private func save(_ slots: Slots?, _ version: String, said: String? = nil) {
         struct Body: Encodable { let slots: OrNull<Slots>, version: String }
         let b = Body(slots: OrNull(slots), version: version), day = day
-        Task { if await model.steerWrite({ try await model.api.write("PUT", "/learning-steer/days/\(day)", b); return slots.map { $0.total > 0 ? "这天推 \($0.total) 篇，已保存" : "这天不推送" } ?? "已恢复每周安排" }) { draft = nil } }
+        Task { if await model.steerWrite({ try await model.api.write("PUT", "/learning-steer/days/\(day)", b); return said ?? slots.map { $0.total > 0 ? "这天推 \($0.total) 篇，已保存" : "这天不推送" } ?? "已恢复每周安排" }) { draft = nil } }
     }
 }
 
@@ -588,6 +609,9 @@ struct SteerTopicView: View {
                         HStack(spacing: 14) { Lead(icon: "safari"); RowText(title: "调整方向", note: t.way + (t.steeredBy.map { "，\($0) 设定" } ?? "")); Chevron() }.padding(16)
                     }
                     .buttonStyle(.plain).card()
+                    if let e = t.evaluation {
+                        Rows { HStack { RowText(title: "今天评估新文章", note: e.waiting > 0 ? "还有 \(e.waiting) 篇没评估过" : "没有等待评估的"); Text("\(e.used) / \(e.daily)").font(.subheadline).foregroundStyle(Color.inkSoft).monospacedDigit() } }
+                    }
                     if t.total == 0 { ContentUnavailableView("这个板块还没有通过评估的文章", systemImage: "tray", description: Text("方向可以先定好，采集到合适的文章后会出现在这里")) } else {
                         levels(t)
                         Rows {
@@ -686,7 +710,7 @@ struct SteerWaySheet: View {
     let id: Int
     @State private var form: Form_?
     @State private var error: String?
-    private struct Form_: Encodable, Equatable { var active: Bool, allowCode: Bool, levelMin: Int, levelMax: Int, directions: [Int], version: String }
+    private struct Form_: Encodable, Equatable { var active: Bool, allowCode: Bool, levelMin: Int, levelMax: Int, directions: [Int], evalDaily: Int?, version: String }
     private struct Reply: Decodable { let dropped: Int? }
 
     var body: some View {
@@ -701,6 +725,11 @@ struct SteerWaySheet: View {
                         Picker("最低难度", selection: f.levelMin) { ForEach(Level5.all, id: \.self) { Text(Level5.name($0)).tag($0) } }
                         Picker("最高难度", selection: f.levelMax) { ForEach(Level5.all, id: \.self) { Text(Level5.name($0)).tag($0) } }
                     } footer: { if let error { Text(error).foregroundStyle(Color.bad) } }
+                    if let n = f.wrappedValue.evalDaily, let s = model.steer {
+                        Section {
+                            Stepper("每天评估 \(n) 篇新文章", value: Binding(get: { n }, set: { f.wrappedValue.evalDaily = $0 }), in: 0...max(n, s.evalRoom(id)))
+                        } footer: { Text("每天总共 \(s.evalCap ?? 0) 篇，各板块分开算，这个板块最多 \(s.evalRoom(id)) 篇。") }
+                    }
                     if let options = t?.options, !options.isEmpty {
                         Section {
                             ForEach(options) { o in
@@ -727,7 +756,7 @@ struct SteerWaySheet: View {
         }
         .onAppear { if form == nil { load() } }
     }
-    private func load() { if let t = model.steer?.topic(id) { form = Form_(active: t.active, allowCode: t.allowCode, levelMin: t.levelMin, levelMax: t.levelMax, directions: t.directions, version: t.version) } }
+    private func load() { if let t = model.steer?.topic(id) { form = Form_(active: t.active, allowCode: t.allowCode, levelMin: t.levelMin, levelMax: t.levelMax, directions: t.directions, evalDaily: t.evaluation?.daily, version: t.version) } }
     private func save() async {
         guard let f = form else { return }
         guard f.levelMin <= f.levelMax else { error = "最低难度不能高于最高难度"; return }
