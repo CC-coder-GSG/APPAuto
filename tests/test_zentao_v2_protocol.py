@@ -154,6 +154,43 @@ def test_ignored_pagination_fails_instead_of_silently_claiming_complete(monkeypa
         ZentaoClient('https://z.invalid', 'secret').list_execution_tasks(8, limit=1)
 
 
+@pytest.mark.parametrize('detail', [
+    {'id': 8, 'status': 'pause'},
+    {'id': '8', 'status': 'changed', 'rawStatus': 'pause'},
+])
+def test_changed_task_resolves_lifecycle_without_losing_pending_change(monkeypatch, detail):
+    from app.services.zentao_task_status import effective_task_status, task_story_change_pending
+    cli = ZentaoClient('https://z.invalid', 'secret')
+    rows = [{'id': '8', 'status': 'changed', 'rawStatus': 'changed', 'needConfirm': True,
+             'storyVersion': 1, 'latestStoryVersion': 2},
+            {'id': 9, 'status': 'doing'}, {'id': 10, 'status': 'changed', 'rawStatus': 'done'}]
+    monkeypatch.setattr(cli, '_list_all', lambda *args: rows)
+    calls = []
+    monkeypatch.setattr(cli, 'get_task', lambda tid: calls.append(tid) or detail)
+    tasks = cli.list_execution_tasks(2)
+    assert calls == [8]
+    assert [effective_task_status(t) for t in tasks] == ['pause', 'doing', 'done']
+    assert task_story_change_pending(tasks[0]) is True
+    assert tasks[0]['storyVersion'] == 1
+
+
+@pytest.mark.parametrize('code', [401, 403, 502])
+def test_changed_task_lookup_failure(monkeypatch, code):
+    cli = ZentaoClient('https://z.invalid', 'secret')
+    rows = [{'id': 8, 'status': 'changed', 'needConfirm': True}, {'id': 9, 'status': 'doing'}]
+    monkeypatch.setattr(cli, '_list_all', lambda *args: rows)
+    def fail(tid):
+        raise ZentaoAPIError(code, 'unavailable')
+    monkeypatch.setattr(cli, 'get_task', fail)
+    if code == 401:
+        with pytest.raises(ZentaoAPIError) as exc:
+            cli.list_execution_tasks(2)
+        assert exc.value.status_code == 401
+    else:
+        assert cli.list_execution_tasks(2) == rows
+        assert 'rawStatus' not in rows[0]
+
+
 def test_ipd56_task_lists_include_closed_tasks_across_pages(monkeypatch):
     calls = []
 
@@ -363,9 +400,31 @@ def test_creation_preserves_id_when_supplemental_form_fails(monkeypatch, kind):
         assert calls == [('testcases', {'title': 'case', 'productID': 2})]
     else:
         result = cli.create_bug(2, {'title': 'B', 'openedBuild': ['trunk'], 'module': 9, 'assignedTo': 'bob'})
-        assert calls == [('bugs', {'title': 'B', 'openedBuild': ['trunk'], 'productID': 2})]
+        assert calls == [('bugs', {'title': 'B', 'openedBuild': ['trunk'], 'productID': 2, 'assignedTo': 'bob'})]
     assert result['id'] == 8
     assert 'compat_warning' in result
+
+
+@pytest.mark.parametrize('honors_assignment', [True, False])
+def test_bug_owner_sent_on_first_create_and_verified(monkeypatch, honors_assignment):
+    cli = ZentaoClient('https://z.invalid', 'secret', account='alice')
+    posts, edits = [], []
+    state = {'id': 8, 'assignedTo': 'alice'}
+    def create(path, body):
+        posts.append((path, body))
+        if honors_assignment:
+            state['assignedTo'] = body['assignedTo']
+        return {'status': 'success', 'id': 8}
+    def edit(path, fields):
+        edits.append((path, fields['assignedTo']))
+        state.update(fields)
+    monkeypatch.setattr(cli, 'post', create)
+    monkeypatch.setattr(cli, 'get_bug', lambda tid: dict(state))
+    monkeypatch.setattr(cli, 'post_page', edit)
+    result = cli.create_bug(2, {'title': 'B', 'assignedTo': 'bob'})
+    assert posts == [('bugs', {'title': 'B', 'assignedTo': 'bob', 'productID': 2})]
+    assert edits == ([] if honors_assignment else [('bug-edit-8.json', 'bob')])
+    assert result['verified_fields']['assignedTo'] == 'bob'
 
 
 def test_testcase_keywords_and_stage_use_retained_form_after_v2_creation(monkeypatch):

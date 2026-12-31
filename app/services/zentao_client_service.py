@@ -22,6 +22,7 @@ import httpx
 from app.services.zentao_v2_protocol import (
     ZentaoAPIError, decode_v2, normalize_base_url, relative_path, unwrap_resource, v2_params,
 )
+from app.services.zentao_task_status import raw_task_status
 
 logger = logging.getLogger(__name__)
 
@@ -701,7 +702,31 @@ class ZentaoClient:
     # ------------------------------------------------------------------
 
     def list_execution_tasks(self, execution_id: int, limit: int = 500) -> list[dict]:
-        return self._list_all(f'executions/{execution_id}/tasks', 'tasks', limit, {'status': 'all'})
+        tasks = self._list_all(f'executions/{execution_id}/tasks', 'tasks', limit, {'status': 'all'})
+        # IPD 6.0 can mask a paused task as changed in both list status fields.
+        # Keep the original change signal and version metadata for acknowledgement.
+        states = {'wait', 'doing', 'pause', 'done', 'closed', 'cancel'}
+        for task in tasks:
+            if raw_task_status(task) != 'changed':
+                continue
+            if str(task.get('rawStatus') or '').strip().lower() in states:
+                continue
+            try:
+                task_id = int(task['id'])
+                detail = self.get_task(task_id)
+            except ZentaoAPIError as exc:
+                if exc.status_code == 401:
+                    raise
+                logger.warning('Cannot resolve changed task #%s: HTTP %s', task['id'], exc.status_code)
+                continue
+            if not detail or str(detail.get('id')) != str(task_id):
+                continue
+            status = raw_task_status(detail)
+            if status == 'changed':
+                status = str(detail.get('rawStatus') or '').strip().lower()
+            if status in states:
+                task['rawStatus'] = status
+        return tasks
 
     def get_task(self, task_id: int) -> dict | None:
         return self._resource('tasks', task_id, 'task')
@@ -874,7 +899,9 @@ class ZentaoClient:
         return self.get_page(path)
 
     def create_bug(self, product_id: int, data: dict) -> dict:
-        body = {k: v for k, v in data.items() if k not in {'product', 'module', 'assignedTo'}}
+        # The first assignment is recorded at creation. A later edit can only
+        # correct the current owner, so include the selected account immediately.
+        body = {k: v for k, v in data.items() if k not in {'product', 'module'}}
         body['productID'] = int(product_id)
         result = self._created(self.post('bugs', body), 'Bug')
         form = {k: v for k, v in body.items() if k != 'productID'}
