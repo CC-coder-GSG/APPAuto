@@ -91,10 +91,16 @@ class DailyArticleService:
             "today": body.get("today"),
             "state": body.get("state"),
             "publish_at": body.get("publish_at"),
+            **self._schedule(body),
             "topics": body.get("topics") or [],
             "items": [{**x, "read": x["id"] in done} for x in items],
             "more": bool(body.get("more")),
         }
+
+    @staticmethod
+    def _schedule(body: dict) -> dict:
+        """今天各板块推几篇、放什么假、下次哪天推。旧版 QA Learn 没有这些。"""
+        return {"rest_name": body.get("rest_name"), "next_day": body.get("next_day"), "today_topics": body.get("today_topics") or []}
 
     def today(self, user: User) -> dict:
         """供网页提示和 App 通知轮询，只含当天的文章。"""
@@ -102,7 +108,7 @@ class DailyArticleService:
         items = [x for x in body["items"] if x.get("day") == body["today"]]
         return {
             "configured": True, "today": body["today"], "state": body["state"], "publish_at": body["publish_at"],
-            "items": items, "unread": sum(not x["read"] for x in items),
+            **self._schedule(body), "items": items, "unread": sum(not x["read"] for x in items),
         }
 
     def get_article(self, user: User, issue_id: int) -> dict:

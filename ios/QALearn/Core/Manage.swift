@@ -11,6 +11,33 @@ struct OrNull<T: Encodable>: Encodable {
 
 // MARK: 学习安排
 
+/// 一天的安排：板块编号到篇数。每个板块最多 5 篇，一天最多 10 篇。
+typealias Slots = [String: Int]
+extension Slots {
+    static let topicMax = 5, dayMax = 10
+    var total: Int { values.reduce(0, +) }
+    subscript(topic id: Int) -> Int { get { self["\(id)"] ?? 0 } set { self["\(id)"] = newValue > 0 ? newValue : nil } }
+}
+
+/// 排期用到的日期：一律是服务端给的北京时间日期，不经过本机时区。
+enum PushDay {
+    static let week = ["一", "二", "三", "四", "五", "六", "日"]
+    static func parts(_ raw: String) -> (month: Int, day: Int, weekday: Int)? {
+        var c = Calendar(identifier: .gregorian); c.timeZone = .gmt
+        guard let d = try? Date(raw + "T00:00:00Z", strategy: .iso8601) else { return nil }
+        let p = c.dateComponents([.month, .day, .weekday], from: d)
+        return (p.month ?? 0, p.day ?? 0, ((p.weekday ?? 1) + 5) % 7 + 1) // 1 是周一，7 是周日
+    }
+    static func name(_ raw: String) -> String { parts(raw).map { "\($0.month)月\($0.day)日 周\(week[$0.weekday - 1])" } ?? raw }
+    /// 每周哪几天推：连着三天以上写成“周一到周五”。
+    static func text(_ plan: [String: Slots]) -> String {
+        var runs: [[Int]] = []
+        for k in 1...7 where (plan["\(k)"]?.total ?? 0) > 0 { if runs.last?.last == k - 1 { runs[runs.count - 1].append(k) } else { runs.append([k]) } }
+        let s = runs.map { r in r.count > 2 ? "周\(week[r[0] - 1])到周\(week[r[r.count - 1] - 1])" : r.map { "周\(week[$0 - 1])" }.joined(separator: "、") }
+        return s.isEmpty ? "每天都不推" : s.joined(separator: "、") + "推送"
+    }
+}
+
 struct Steer: Codable, Equatable {
     let configured: Bool
     let supported: Bool
@@ -19,7 +46,10 @@ struct Steer: Codable, Equatable {
     var perDay: Int?
     var version: String?
     var auto: Auto?
-    var days: [Day]?
+    var week: [String: Slots]?
+    var weekVersion: String?
+    var weekSetBy: String?
+    var calendar: [Day]?
     var queue: [SteerItem]?
     var topics: [Topic]?
     var grading: Grading?
@@ -30,7 +60,18 @@ struct Steer: Codable, Equatable {
         struct Waiting: Codable, Hashable { let title: String; let score: Double?; let marks: Int?; let why: String?; let documentId: Int? }
         var now: String { score.map { "评分 \($0) 以上，自动检查\(marks > 0 ? "最多标出 \(marks) 处" : "一处都没有标出")" } ?? "未开启，每篇都等你复核" }
     }
-    struct Day: Codable, Hashable { let day: String; let room: Int? }
+    /// 未来五周里的一天：各板块几篇、为什么是这个安排、已经推了几篇。
+    struct Day: Codable, Hashable, Identifiable {
+        let day: String, slots: Slots, own: Bool, version: String, setBy: String?, name: String?, work: Bool, done: Slots
+        var id: String { day }
+        /// 这天还要推几篇：逐个板块算，换过板块的日子已推的不能抵别的板块。
+        func left(_ queued: [SteerItem] = []) -> Int { slots.reduce(0) { s, x in s + Swift.max(0, x.value - (done[x.key] ?? 0) - queued.count { "\($0.topicId ?? 0)" == x.key }) } }
+        var why: String {
+            if own { return slots.total > 0 ? "单独安排" : "单独设为不推" }
+            if let name, !work { return "\(name)放假，不推" }
+            return (work ? "\(name ?? "调休上班")，" : "") + "按每周安排" + (slots.total > 0 ? "" : "不推")
+        }
+    }
     struct Grading: Codable, Equatable { let graded: Int, waiting: Int, enabled: Bool, paused: String? }
     struct Topic: Codable, Identifiable, Equatable {
         let id: Int, name: String, active: Bool, total: Int, fit: Int, nextLevel: Int?
@@ -48,24 +89,34 @@ struct Steer: Codable, Equatable {
         }
     }
 
-    /// 按现在的顺序估算每天推哪几篇。开启后用服务端给的日期（已扣掉今天推过的、周末和节假日）。
-    struct Batch: Identifiable, Equatable { let id: Int; let name: String; let items: [SteerItem]; let last: Bool; var minutes: Int { Int(items.reduce(0) { $0 + ($1.minutes ?? 0) }) }; var isThin: Bool { minutes < 10 && !last } }
+    /// 排期按日期、再按板块分组；还排不到日子的放最后。lack 是这天还差几篇。
+    struct Batch: Identifiable, Equatable {
+        let day: String?, groups: [Group], lack: Int
+        struct Group: Identifiable, Equatable { let id: Int, name: String, items: [SteerItem] }
+        var id: String { day ?? "" }
+        var items: [SteerItem] { groups.flatMap(\.items) }
+        var minutes: Int { Int(items.reduce(0) { $0 + ($1.minutes ?? 0) }) }
+    }
     var batches: [Batch] {
-        let q = queue ?? []
-        var out: [Batch] = [], i = 0
-        while i < q.count {
-            let k = out.count, day = days.flatMap { $0.indices.contains(k) ? $0[k] : nil }, room = max(1, day?.room ?? perDay ?? 1)
-            out.append(Batch(id: k, name: day.map { Self.dayName($0.day) } ?? "第 \(k + 1) 天", items: Array(q[i..<min(i + room, q.count)]), last: i + room >= q.count))
-            i += room
+        let q = queue ?? [], order = (topics ?? []).map(\.id)
+        guard calendar != nil else { return q.isEmpty ? [] : [Batch(day: nil, groups: [.init(id: 0, name: "", items: q)], lack: 0)] }
+        let days = Set(q.map { $0.day ?? "" }).sorted { ($0.isEmpty ? "9" : $0) < ($1.isEmpty ? "9" : $1) }
+        return days.map { day in
+            let xs = q.filter { ($0.day ?? "") == day }, c = calendar?.first { $0.day == day }
+            let kinds = Set(xs.map { $0.topicId ?? 0 }).sorted { (order.firstIndex(of: $0) ?? 99) < (order.firstIndex(of: $1) ?? 99) }
+            return Batch(day: day.nilIfBlank, groups: kinds.map { k in .init(id: k, name: topic(k)?.name ?? "", items: xs.filter { ($0.topicId ?? 0) == k }) }, lack: c?.left(xs) ?? 0)
         }
-        return out
     }
-    static func dayName(_ raw: String) -> String {
-        var c = Calendar(identifier: .gregorian); c.timeZone = .gmt
-        guard let d = try? Date(raw + "T00:00:00Z", strategy: .iso8601) else { return raw }
-        let p = c.dateComponents([.month, .day, .weekday], from: d)
-        return "\(p.month ?? 0)月\(p.day ?? 0)日 周" + ["日", "一", "二", "三", "四", "五", "六"][(p.weekday ?? 1) - 1]
+    /// 同一板块里的顺序；挪动只在板块内进行，别的板块占的位置不变。
+    func mates(_ x: SteerItem) -> [Int] { (queue ?? []).filter { $0.topicId == x.topicId }.compactMap(\.id) }
+    func moved(_ x: SteerItem, to: Int) -> [Int] {
+        var mine = mates(x)
+        guard let from = mine.firstIndex(of: x.id ?? 0), mine.indices.contains(to) else { return (queue ?? []).compactMap(\.id) }
+        mine.insert(mine.remove(at: from), at: to)
+        var next = mine.makeIterator()
+        return (queue ?? []).compactMap { $0.topicId == x.topicId ? next.next() : $0.id }
     }
+    var nextDay: Day? { calendar?.first { $0.left() > 0 } }
     func topic(_ id: Int?) -> Topic? { topics?.first { $0.id == id } }
     func direction(_ x: SteerItem) -> String? { topic(x.topicId)?.options.first { $0.id == x.directionId }?.name }
 }
@@ -78,6 +129,7 @@ struct SteerItem: Codable, Hashable {
     let level: Int?, minutes: Double?
     let title: String, titleZh: String?, source: String?, summary: String?
     let stage: String?, auto: Bool?, pickedBy: String?
+    var day: String? = nil
     let fits: Bool?, removed: Bool?, reasons: [String]?
     var name: String { titleZh?.nilIfBlank ?? title }
 }
@@ -104,7 +156,7 @@ struct SteerArticle: Codable {
 }
 
 struct Plan: Codable {
-    let configured: Bool, enabled: Bool?, perDay: Int?
+    let configured: Bool, enabled: Bool?, perDay: Int?, missing: Int?, nextDay: String?
     let items: [Item]?, sources: [Source]?, evaluation: Evaluation?
     struct Item: Codable, Identifiable { let id: Int, title: String, topic: String, source: String, stage: String }
     struct Source: Codable, Identifiable { let name: String, error: String?, total: Int?, remaining: Int?, gapAt: String?, syncedAt: String?; var id: String { name } }

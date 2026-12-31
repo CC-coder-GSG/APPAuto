@@ -290,6 +290,14 @@ const item = (over = {}) => ({
       await page.click('text=对照原文');
       assert.deepEqual(await page.locator('.md.en .tm').allTextContents(), ['Boundary Value', 'test case'], '英文按整词匹配，允许复数');
     },
+    async '今天的总览：几个板块各几篇，点板块跳过去，休息日说明原因'() {
+      const D = '2026-12-30', T = (id, name, count, coming) => ({ id, name: name + EVIL, count, coming }), more = { rest_name: null, next_day: '2027-01-04' };
+      const { page } = await open('user', { 'GET /daily-articles': { ...list([card(9, D, { read: true }), card(8, D), card(7, D, { topic_id: 5, topic: '测量' }), card(6, D, { topic_id: 5, topic: '测量' }), card(3, '2026-12-29')]), ...more, today_topics: [T(1, '设计', 2, 0), T(5, '测量', 2, 0), T(6, 'AI', 0, 1)] } });
+      await page.waitForSelector('.today'); await clean(page); const t = (await page.locator('.today').innerText()).replace(/\s+/g, ' '); assert.ok(t.includes('今天 5 篇 约 24 分钟，还有 3 篇没读，还有 1 篇会陆续发布'), t); assert.deepEqual(await page.locator('.today b').allTextContents(), ['2', '2', '1']);
+      assert.deepEqual(await page.locator('.hero-card').evaluateAll((xs) => xs.map((x) => x.hash + (x.classList.contains('small') ? '' : '大'))), ['#/daily/8大', '#/daily/9', '#/daily/7', '#/daily/6']); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.click('.today button >> nth=1'); await page.waitForFunction(() => { const y = document.querySelector('#topic5').getBoundingClientRect().top; return y > 0 && y < 200; });
+      const rest = await open('user', { 'GET /daily-articles': { ...list([card(3, '2026-12-29')]), ...more, state: 'rest_day', rest_name: '元旦', today_topics: [] } }); await rest.page.waitForSelector('.hint:has-text("元旦假期，下次 1月4日 周一 推送")');
+    },
     async '新内容自动出现：不用切换页面，正在输入时不打断'() {
       let items = [card(8, '2026-12-29')], pending = 1, down = false;
       const more = () => (down ? { http: 502, detail: 'x' } : { configured: true, pending_count: pending, items: Array.from({ length: pending }, (_, i) => item({ document_id: 8 + i })) });
@@ -347,16 +355,15 @@ const item = (over = {}) => ({
       for (let d = 0; d < 3; d++) { seen.add(await page.evaluate((n) => { const real = Date.now; Date.now = () => real() + n * 864e5; dispatchEvent(new HashChangeEvent('hashchange')); return new Promise((r) => setTimeout(() => { Date.now = real; r(document.querySelector('.hero-card').getAttribute('href')); }, 250)); }, d)); }
       assert.equal(seen.size, 3, '三天推荐三篇不同的');
     },
-    async '学习安排：组员进不去，管理员能排序、改篇数，忙时不重复提交'() {
+    async '学习安排：组员进不去，管理员能排序，忙时不重复提交'() {
       const u = await open('user', {}, { hash: '#/steer' }); await u.page.waitForURL(/#\/home$/); assert.ok(!u.calls.some((c) => c.key.includes('steer')));
       let queue = [1, 2, 3], per = 1, release; const names = { 1: '甲' + EVIL, 2: '乙', 3: '丙' };
       const steer = () => ({ configured: true, supported: true, enabled: false, publish_at: '09:00', per_day: per, version: 'v1', auto: { score: null, marks: 0, set_by: null, unseen: 0, pending: [] }, days: null, grading: { graded: 5, waiting: 0, enabled: true, paused: null },
         queue: queue.map((id) => ({ id, article_id: id * 10, topic_id: 1, direction_id: 5, title: names[id], level: 2, minutes: 6, source: 'S' + EVIL, stage: 'ready', auto: false, picked_by: null })),
         topics: [{ id: 1, name: '测试设计' + EVIL, active: true, total: 3, fit: 3, next_level: 2, level_min: 1, level_max: 5, allow_code: true, directions: [], version: 't1', steered_by: null, levels: [1, 2, 3, 4, 5].map((level) => ({ level, left: 1, published: 0 })), options: [{ id: 5, name: '用例设计' + EVIL, hint: '', left: 3 }], recommended: [] }] });
       const { page, calls } = await open('admin', { 'GET /learning-steer': steer,
-        'PUT /learning-steer/queue': () => new Promise((r) => { release = () => { queue = [2, 1, 3]; r({}); }; }),
-        'PUT /learning-steer/pace': () => ({ http: 409, detail: '别人刚改过每天的篇数' }) }, { hash: '#/steer' });
-      await page.waitForSelector('#pace'); await clean(page);
+        'PUT /learning-steer/queue': () => new Promise((r) => { release = () => { queue = [2, 1, 3]; r({}); }; }) }, { hash: '#/steer' });
+      await page.waitForSelector('[data-act=queue]'); assert.equal(await page.locator('.cal, a[href="#/steer/week"]').count(), 0, 'QA Learn 没升级时不显示做不了的操作'); await clean(page);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       const order = () => page.locator('.row.two .h').allTextContents();
       await page.locator('[data-act=queue]').nth(1).click(); await page.click('#sheet [data-pick=up]');
@@ -366,10 +373,24 @@ const item = (over = {}) => ({
       release(); await page.waitForSelector('#toast.on:has-text("顺序已更新")');
       assert.deepEqual(JSON.parse(calls.find((c) => c.key === 'PUT /learning-steer/queue').body), { ids: [2, 1, 3], base: [1, 2, 3] });
       assert.match((await order())[0], /乙/);
-      await page.selectOption('#pace', '3'); await page.waitForSelector('#toast.on:has-text("别人刚改过")');
-      await page.waitForFunction(() => document.querySelector('#pace').value === '1');
-      assert.deepEqual(JSON.parse(calls.find((c) => c.key === 'PUT /learning-steer/pace').body), { per_day: 3, base: 1 });
       await clean(page);
+    },
+    async '推送日历：按天加减、恢复；每周安排；两边都不覆盖别人的改动'() {
+      const week0 = { 1: { 1: 1, 5: 1 }, 2: { 1: 2 } }, topic = (id, name, total = 3) => ({ id, name: name + EVIL, active: true, total, fit: total, next_level: 2, level_min: 1, level_max: 5, allow_code: true, directions: [], version: 't', steered_by: null, levels: [], options: [], recommended: [] });
+      const art = (id, topic_id, day) => ({ id, article_id: id * 10, topic_id, title: 'Q' + id + EVIL, level: 2, minutes: 6, source: 'S', stage: 'ready', auto: false, picked_by: null, day });
+      const cal = Array.from({ length: 35 }, (_, i) => { const t = new Date(Date.UTC(2027, 0, 1 + i)); return { day: t.toISOString().slice(0, 10), slots: i < 3 ? {} : week0[t.getUTCDay()] || {}, own: false, version: '', set_by: null, name: i < 3 ? '元旦' : null, work: false, done: {} }; });
+      const d = { configured: true, supported: true, enabled: true, publish_at: '09:00', per_day: 2, version: 'v1', auto: { score: null, marks: 0, set_by: null, unseen: 0, pending: [] }, grading: { graded: 5, waiting: 0, enabled: true, paused: null }, week: week0, week_version: '7', week_set_by: '王敏' + EVIL, calendar: cal, queue: [art(1, 1, '2027-01-04'), art(2, 1, '2027-01-05'), art(3, 5, '2027-01-04'), art(4, 3, null)], topics: [topic(1, '测试设计'), topic(3, '接口'), topic(4, '移动端', 0), topic(5, '测量')] };
+      let reply = {}; const { page, calls } = await open('admin', { 'GET /learning-steer': () => d, 'PUT /learning-steer/days/2027-01-04': () => reply, 'PUT /learning-steer/week': () => reply, 'PUT /learning-steer/queue': {} }, { hash: '#/steer' }), body = () => JSON.parse(calls.filter((c) => c.key.startsWith('PUT')).at(-1).body);
+      await page.waitForSelector('.cal'); await clean(page); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); assert.equal(await page.locator('.cal a').count(), 35);
+      const main = (await page.locator('#app').innerText()).replace(/\s+/g, ' '); for (const x of ['下次 1月4日', '周一、周二推送，节假日不推', '元旦', '1月4日 周一 2 篇，约 12 分钟', '1月5日 周二 1 篇，约 6 分钟，还差 1 篇', '还没有排到日子']) assert.ok(main.includes(x), x + main);
+      await page.locator('[data-act=queue][data-id="2"]').click(); await page.click('#sheet [data-pick=up]'); await page.waitForSelector('#toast.on:has-text("顺序已更新")'); assert.deepEqual(body(), { ids: [2, 1, 3, 4], base: [1, 2, 3, 4] }, '只在本板块里换');
+      await page.click('.cal a[href="#/steer/day/2027-01-04"]'); await page.waitForSelector('[data-act=slot]'); await clean(page); const step = (id, n) => page.locator(`[data-act=slot][data-id="${id}"][data-d="${n}"]`);
+      assert.ok(await step(4, 1).isDisabled(), '没有文章的板块加不了'); await step(1, 1).click(); await step(5, -1).click(); assert.equal(calls.filter((c) => c.key.includes('/days/')).length, 0, '没点保存不提交');
+      reply = { http: 409, detail: '刚刚有别人改过' }; cal[3].version = '9'; await page.click('[data-act=save]'); await page.waitForSelector('.err:has-text("别人改过这一天")'); assert.deepEqual(body(), { slots: { 1: 2 }, version: '' }); assert.ok(await page.locator('[data-act=save]').isDisabled());
+      await page.click('[data-act=reset]'); reply = {}; await page.click('[data-act=off]'); await page.waitForSelector('#toast.on:has-text("这天不推送")'); assert.deepEqual(body(), { slots: {}, version: '9' });
+      Object.assign(cal[3], { own: true, slots: {}, version: '10', set_by: '王敏' + EVIL }); await page.goBack(); await page.waitForSelector('.cal'); await page.click('.cal a[href="#/steer/day/2027-01-04"]'); await page.click('[data-act=week]'); await page.waitForSelector('#toast.on:has-text("恢复每周安排")'); assert.deepEqual(body(), { slots: null, version: '10' }); await clean(page);
+      await page.goBack(); await page.click('a[href="#/steer/week"]'); await page.waitForSelector('.wk'); await clean(page); await page.click('[data-act=wd][data-k="2"]'); await step(1, -1).click(); await step(1, -1).click(); await page.click('[data-act=wd][data-k="1"]'); await step(3, 1).click(); await page.click('[data-act=copy]'); assert.deepEqual(await page.locator('.wk b').allTextContents(), ['3', '3', '3', '3', '3', '休', '休']); await page.click('[data-act=wd][data-k="6"]'); await step(1, 1).click();
+      const w = { 1: 1, 3: 1, 5: 1 }; await page.click('[data-act=save]'); await page.waitForSelector('#toast.on:has-text("每周安排已保存")'); assert.deepEqual(body(), { week: { 1: w, 2: w, 3: w, 4: w, 5: w, 6: { 1: 1 } }, version: '7' }); await page.waitForSelector('.cal');
     },
     async '自动通过：关闭时明确提交空分数，别人改过时不覆盖'() {
       let version = 'v1';

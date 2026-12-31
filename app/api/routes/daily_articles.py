@@ -12,7 +12,7 @@ from app.services.permission_service import ensure_admin, ensure_tab_access
 
 router = APIRouter(prefix="/daily-articles", tags=["daily-articles"])
 MAX_ID = 999_999_999
-EMPTY = {"configured": False, "today": None, "state": "off", "publish_at": None, "items": []}
+EMPTY = {"configured": False, "today": None, "state": "off", "publish_at": None, "rest_name": None, "next_day": None, "today_topics": [], "items": []}
 
 
 def reader(current_user: User = Depends(get_current_user)) -> User:

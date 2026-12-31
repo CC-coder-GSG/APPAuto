@@ -12,7 +12,7 @@ struct ReviewListView: View {
         let tab = model.reviewTab
         Page(spacing: 18) {
             Rows {
-                NavigationLink(value: Route.steer) { HStack(spacing: 14) { Lead(icon: "calendar.badge.clock"); RowText(title: "学习安排", note: "每天推几篇、推哪些、每个板块往哪个方向"); Chevron() } }.buttonStyle(.plain)
+                NavigationLink(value: Route.steer) { HStack(spacing: 14) { Lead(icon: "calendar.badge.clock"); RowText(title: "学习安排", note: "每天推哪些板块、推哪些、每个板块往哪个方向"); Chevron() } }.buttonStyle(.plain)
                 NavigationLink(value: Route.plan) { HStack(spacing: 14) { Lead(icon: "tray.full", tint: .inkSoft); RowText(title: "来源与备稿", note: "各网站的采集情况，准备中的文章"); Chevron() } }.buttonStyle(.plain)
             }
             SectionTitle("内容复核").padding(.top, 8)

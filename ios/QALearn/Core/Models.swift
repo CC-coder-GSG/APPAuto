@@ -159,10 +159,36 @@ struct DailyList: Codable, Equatable {
     let topics: [Topic]?
     var items: [DailyCard]
     let more: Bool?
+    var restName: String? = nil
+    var nextDay: String? = nil
+    var todayTopics: [Topic]? = nil
 
-    struct Topic: Codable, Identifiable, Hashable { let id: Int; let name: String; let count: Int }
+    struct Topic: Codable, Identifiable, Hashable { let id: Int; let name: String; let count: Int; var coming: Int? = nil }
     static let empty = DailyList(configured: false, stale: nil, today: nil, state: "off", publishAt: nil, topics: [], items: [], more: false)
     var todayItems: [DailyCard] { items.filter { $0.day == today } }
+
+    /// 今天的一个板块：已推的文章和稍后还会推几篇。
+    struct Shelf: Identifiable, Equatable { let id: Int, name: String; var coming: Int; var items: [DailyCard]; var isRead: Bool { items.allSatisfy(\.read) } }
+    /// 今天各板块几篇，没读的排前面。旧版服务端没给安排时按文章本身统计。
+    var shelves: [Shelf] {
+        guard configured else { return [] }
+        var out = (todayTopics ?? []).map { Shelf(id: $0.id, name: $0.name, coming: $0.coming ?? 0, items: []) }
+        for x in todayItems {
+            if let i = out.firstIndex(where: { $0.id == (x.topicId ?? 0) }) { out[i].items.append(x) } else { out.append(Shelf(id: x.topicId ?? 0, name: x.topic, coming: 0, items: [x])) }
+        }
+        out = out.filter { !$0.items.isEmpty || $0.coming > 0 }.map { var s = $0; s.items = s.items.filter { !$0.read } + s.items.filter(\.read); return s }
+        return out.filter { !$0.isRead } + out.filter(\.isRead)
+    }
+    /// 今天没有文章时的说明。
+    var quiet: String? {
+        guard configured, todayItems.isEmpty else { return nil }
+        let next = nextDay.map { "，下次 \(PushDay.name($0)) 推送" } ?? ""
+        switch state {
+        case "waiting": return "今天的文章 \(publishAt ?? "") 发布"
+        case "rest_day": return (restName.map { "\($0)假期" } ?? "今天休息") + (next.isEmpty ? "，可以看看往期文章" : next)
+        default: return next.isEmpty ? nil : "今天没有新文章" + next
+        }
+    }
 }
 
 struct DailyCard: Codable, Identifiable, Hashable {

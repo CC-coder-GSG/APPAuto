@@ -19,13 +19,14 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var daily: some View {
-        let d = model.daily, cards = Feature.pick(d, model.contents)
-        VStack(alignment: .leading, spacing: 14) {
-            if d.configured, d.todayItems.isEmpty, d.state == "waiting" || d.state == "rest_day" {
-                Text(d.state == "waiting" ? "今日文章 \(d.publishAt ?? "") 发布" : "今天休息，可以看看往期文章").font(.subheadline).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
-            }
-            ForEach(cards) { x in
-                NavigationLink(value: x.route) { FeatureCard(item: x, small: x.id != cards.first?.id) }.buttonStyle(PressStyle()).zoomSource(x.route).shadow(color: .black.opacity(0.16), radius: 18, y: 8)
+        let d = model.daily, cards = Feature.pick(d, model.contents), shelves = d.shelves, full = shelves.filter { !$0.items.isEmpty }
+        if !shelves.isEmpty { TodayBar(daily: d, shelves: shelves) } else if let quiet = d.quiet { Text(quiet).font(.subheadline).foregroundStyle(Color.inkSoft).padding(.horizontal, 4) }
+        if full.isEmpty { VStack(spacing: 14) { ForEach(cards) { feature($0, small: false) } } } else {
+            ForEach(full) { s in
+                VStack(alignment: .leading, spacing: 14) {
+                    SectionTitle(s.name) { Text("\(s.items.count) 篇" + (s.coming > 0 ? "，还有 \(s.coming) 篇稍后发布" : "")).foregroundStyle(Color.inkSoft) }
+                    ForEach(s.items) { x in feature(Feature(x, tag: "今日文章"), small: cards.first?.route != .daily(x.id) || x.read) }
+                }
             }
         }
         let more = d.items.filter { x in x.day != d.today && !cards.contains { $0.route == .daily(x.id) } }
@@ -35,6 +36,9 @@ struct HomeView: View {
                 if !more.isEmpty { RowList(data: Array(more.prefix(3))) { DailyRow(card: $0, today: d.today) } }
             }
         }
+    }
+    private func feature(_ x: Feature, small: Bool) -> some View {
+        NavigationLink(value: x.route) { FeatureCard(item: x, small: small) }.buttonStyle(PressStyle()).zoomSource(x.route).shadow(color: .black.opacity(0.16), radius: 18, y: 8)
     }
 
     @ViewBuilder private var todo: some View {
@@ -67,6 +71,31 @@ struct HomeView: View {
                 ContentUnavailableView("还没有学习内容", systemImage: "book", description: Text("有人发布课程或资料后，会显示在这里")).card()
             } else { RowList(data: Array(model.contents.filter(\.published).prefix(5))) { ContentRow(content: $0) } }
         }
+    }
+}
+
+/// 今天的总览：一共几篇、哪些板块各几篇。
+struct TodayBar: View {
+    let daily: DailyList
+    let shelves: [DailyList.Shelf]
+    var body: some View {
+        let items = daily.todayItems, coming = shelves.reduce(0) { $0 + $1.coming }, left = items.count { !$0.read }
+        let said = [items.isEmpty ? nil : "约 \(items.reduce(0) { $0 + max(1, $1.minutes ?? 1) }) 分钟", items.isEmpty ? nil : left == 0 ? "已全部读完" : left < items.count ? "还有 \(left) 篇没读" : nil,
+                    coming == 0 ? nil : daily.state == "waiting" ? "\(daily.publishAt ?? "") 发布" : "还有 \(coming) 篇会陆续发布"].compactMap(\.self).joined(separator: "，")
+        VStack(alignment: .leading, spacing: 4) {
+            Text("今天 \(items.count + coming) 篇").font(.title.bold()).accessibilityAddTraits(.isHeader)
+            if !said.isEmpty { Text(said).font(.subheadline).foregroundStyle(Color.inkSoft) }
+            FlowTags(spacing: 8) {
+                ForEach(shelves) { s in
+                    let soon = s.items.isEmpty
+                    HStack(spacing: 7) { Text(s.name); Text("\(soon ? s.coming : s.items.count)").fontWeight(.bold).monospacedDigit() }
+                        .font(.subheadline).foregroundStyle(soon ? Color.inkSoft : Color.accentColor).padding(.horizontal, 13).padding(.vertical, 8)
+                        .background(soon ? Color.sunken : Color.accentColor.opacity(0.13), in: .capsule).accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.top, 8)
+        }
+        .padding(.horizontal, 4)
     }
 }
 

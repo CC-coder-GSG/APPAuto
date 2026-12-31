@@ -19,7 +19,10 @@ WRITES = [
     ("put", "/learning-steer/queue", {"ids": [2, 1], "base": [1, 2]}, "steer_order"),
     ("delete", "/learning-steer/queue/3", None, "steer_drop"),
     ("put", "/learning-steer/articles/5/level", {"level": 1}, "steer_level"),
-    ("put", "/learning-steer/pace", {"per_day": 3, "base": 1}, "steer_pace"),
+    ("put", "/learning-steer/week", {"week": {"1": {"1": 1, "5": 2}, "6": {}}, "version": "17"}, "steer_week"),
+    ("put", "/learning-steer/days/2027-01-04", {"slots": {"1": 2}, "version": ""}, "steer_day"),
+    ("put", "/learning-steer/days/2027-01-05", {"slots": {}, "version": ""}, "steer_day"),
+    ("put", "/learning-steer/days/2027-01-06", {"slots": None, "version": "18"}, "steer_day"),
     ("put", "/learning-steer/auto", {"score": None, "marks": 0, "version": ""}, "steer_auto"),
 ]
 
@@ -64,10 +67,11 @@ def test_admin_only(steer):
 
 
 def test_overview(steer, monkeypatch):
-    steer.state["reply"] = {"status": "ok", "enabled": False, "topics": [{"id": 1, "steered_by": "omniqa:7:boss"}], "queue": [{"id": 1, "picked_by": "omniqa:7:boss"}, {"id": 2, "picked_by": None}], "auto": {"score": 85, "set_by": "omniqa:7:boss"}}
+    steer.state["reply"] = {"status": "ok", "enabled": False, "topics": [{"id": 1, "steered_by": "omniqa:7:boss"}], "queue": [{"id": 1, "picked_by": "omniqa:7:boss"}, {"id": 2, "picked_by": None}], "auto": {"score": 85, "set_by": "omniqa:7:boss"}, "week_set_by": "omniqa:7:boss", "calendar": [{"day": "2027-01-04", "set_by": "omniqa:7:boss"}, {"day": "2027-01-05", "set_by": None}]}
     d = steer.send("get", "/learning-steer").json()
     assert (d["supported"], d["topics"][0]["steered_by"], [x["picked_by"] for x in d["queue"]]) == (True, "boss", ["boss", None])
     assert d["auto"] == {"score": 85, "set_by": "boss"}
+    assert (d["week_set_by"], [x["set_by"] for x in d["calendar"]]) == ("boss", ["boss", None])
     steer.state["reply"] = {"status": "bad_request"}  # 尚未升级的 QA Learn
     assert steer.send("get", "/learning-steer").json() == {"configured": True, "supported": False}
     monkeypatch.setattr(settings, "qa_learn_review_url", "")
@@ -99,8 +103,18 @@ def test_writes_carry_operator_and_are_logged(steer):
     assert steer.db.query(AuditLog).filter(AuditLog.action.like("learning_steer.%")).count() == len(WRITES)
 
 
+def test_day_plan_is_forwarded_exactly(steer):
+    """空对象是“这天不推”，null 是“恢复每周安排”，两者不能混。"""
+    for slots in ({}, None, {"1": 2, "5": 1}):
+        steer.send("put", "/learning-steer/days/2027-01-04", {"slots": slots, "version": "9"})
+        assert {k: steer.calls[-1][k] for k in ("day", "slots", "version")} == {"day": "2027-01-04", "slots": slots, "version": "9"}
+    n = len(steer.calls)
+    r = steer.send("put", "/learning-steer/pace", {"per_day": 3, "base": 1})  # 没更新的 App
+    assert r.status_code == 410 and "更新 App" in r.json()["detail"] and len(steer.calls) == n
+
+
 def test_errors(steer):
-    for status, code in (("stale", 409), ("not_found", 404), ("already_published", 409), ("bad_request", 400), ("surprise", 502)):
+    for status, code in (("stale", 409), ("not_found", 404), ("already_published", 409), ("day_full", 409), ("bad_request", 400), ("surprise", 502)):
         steer.state["reply"] = {"status": status}
         assert steer.send("post", "/learning-steer/queue", {"article_id": 5}).status_code == code
     assert steer.db.query(AuditLog).filter(AuditLog.action.like("learning_steer.%")).count() == 0  # 没有生效的不记
@@ -116,7 +130,10 @@ def test_candidates_and_bad_input(steer):
     for method, url, body in (
         ("get", "/learning-steer/candidates?level=6", None), ("put", "/learning-steer/topics/1", {**TOPIC, "level_min": 3}), ("put", "/learning-steer/topics/1", {"active": True}),
         ("post", "/learning-steer/queue", {"article_id": 0}), ("put", "/learning-steer/queue", {"ids": [1]}), ("put", "/learning-steer/topics/1", {**TOPIC, "version": "x"}), ("put", "/learning-steer/articles/5/level", {"level": 0}),
-        ("put", "/learning-steer/pace", {"per_day": 6, "base": 1}), ("put", "/learning-steer/pace", {"per_day": 2}), ("put", "/learning-steer/auto", {"score": 59, "marks": 0, "version": ""}), ("put", "/learning-steer/auto", {"marks": 0, "version": ""}), ("put", "/learning-steer/auto", {"score": 80, "marks": 21, "version": ""}),
+        *(("put", "/learning-steer/days/2027-01-04", {"slots": x, "version": ""}) for x in ({"1": 0}, {"1": 6}, {"1": 1.5}, {"1": "2"}, {"1": True}, {"0": 1}, {"x": 1}, {"1": 5, "2": 5, "3": 1}, [1])),
+        ("put", "/learning-steer/days/2027-02-30", {"slots": {}, "version": ""}), ("put", "/learning-steer/days/2027-01-04", {"version": ""}), ("put", "/learning-steer/days/2027-01-04", {"slots": {}}),
+        ("put", "/learning-steer/week", {"week": {"8": {"1": 1}}, "version": ""}), ("put", "/learning-steer/week", {"week": {"1": {"1": 6}}, "version": ""}), ("put", "/learning-steer/week", {"week": {}}),
+        ("put", "/learning-steer/auto", {"score": 59, "marks": 0, "version": ""}), ("put", "/learning-steer/auto", {"marks": 0, "version": ""}), ("put", "/learning-steer/auto", {"score": 80, "marks": 21, "version": ""}),
     ):
         assert steer.send(method, url, body).status_code == 422, (method, url)
     assert len(steer.calls) == n

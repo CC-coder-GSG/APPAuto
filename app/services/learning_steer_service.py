@@ -1,4 +1,4 @@
-"""学习安排：管理员定每天篇数、自动通过门槛、各板块推送方向，指定文章、调整顺序。
+"""学习安排：管理员定每周每天各板块推几篇、自动通过门槛、各板块推送方向，指定文章、调整顺序。
 
 规则和数据都在 QA Learn，这里只转发并记操作日志。指定文章不会绕过翻译和复核。
 """
@@ -22,6 +22,7 @@ ERRORS = {
     "not_found": (404, "这篇文章现在不能推送，可能已被撤下或原文有更新，请刷新后再试"),
     "stale": (409, "刚刚有别人改过，页面已更新，请核对后再操作"),
     "already_published": (409, "这篇文章已经推送过了"),
+    "day_full": (409, "加上今天已经推送的，一天不能超过 10 篇，请减少后再保存"),
     "bad_request": (400, "提交的内容不完整，请检查后重试"),
 }
 
@@ -55,6 +56,10 @@ class LearningSteerService:
             x["picked_by"] = _reviewer_name(x["picked_by"]) if x.get("picked_by") else None
         for x in out.get("topics") or []:
             x["steered_by"] = _reviewer_name(x["steered_by"]) if x.get("steered_by") else None
+        for x in out.get("calendar") or []:
+            x["set_by"] = _reviewer_name(x["set_by"]) if x.get("set_by") else None
+        if out.get("week_set_by"):
+            out["week_set_by"] = _reviewer_name(out["week_set_by"])
         if (out.get("auto") or {}).get("set_by"):
             out["auto"] = {**out["auto"], "set_by": _reviewer_name(out["auto"]["set_by"])}
         return {"configured": True, "supported": True, **out}

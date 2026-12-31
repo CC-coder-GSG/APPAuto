@@ -82,6 +82,18 @@ const card = (id, day, over = {}) => ({ id, day, topic_id: 1, topic: '设计' + 
         await page.evaluate(() => window.OmniQADailyArticles.check(true)); await page.click('[data-dly-go]'); await page.waitForSelector('.dly-credit'); const t = await page.textContent('.dly-credit'); assert.ok(t.includes(yes) && !t.includes(no), name + t); if (over.reposted) assert.ok(t.includes('张三') && t.includes('CC BY 4.0')); assert.equal(await page.locator('[data-dly-mode]').count(), over.original ? 0 : 2);
       }
     },
+    async '今天的总览：几个板块各几篇，分栏显示动态画面，休息日说明下次哪天推'() {
+      const T = (id, name, count, coming) => ({ id, name: name + EVIL, count, coming }), base = { configured: true, today: '2027-01-04', state: 'published', publish_at: '09:00', topics: [], more: false, rest_name: null, next_day: '2027-01-05' }, D = '2027-01-04';
+      const show = async (d) => { const { page } = await open({ 'GET /daily-articles': d }); await page.evaluate(async () => { await showTab(); await window.OmniQADailyArticles.loadHome(); }); await clean(page); return { page, text: (await page.locator('#dailyArticles').innerText()).replace(/\s+/g, ' ') }; };
+      let { page, text } = await show({ ...base, today_topics: [T(1, '设计', 2, 1), T(5, '测量', 1, 0), T(6, 'AI', 0, 1)], items: [card(9, D, { read: true }), card(8, D), card(7, D, { topic_id: 5 }), card(3, '2026-12-31')] });
+      for (const x of ['今天 5 篇', '约 18 分钟，还有 2 篇没读，还有 2 篇会陆续发布', '还有 1 篇稍后发布']) assert.ok(text.includes(x), x + text);
+      assert.deepEqual(await page.locator('.dly-sum b').allTextContents(), ['今天 5 篇', '2', '1', '1']); assert.deepEqual(await page.locator('.dly-board section').evaluateAll((xs) => xs.map((s) => [...s.querySelectorAll('.dly-card')].map((b) => b.dataset.dly + (b.classList.contains('big') ? '大' : '')).join())), ['8大,9', '7']); assert.equal(await page.locator('.dly-old .dly-row').count(), 1);
+      assert.ok(await page.locator('.dly-card canvas').evaluateAll((cs) => cs.every((c) => c.getBoundingClientRect().width > 250 && c.getBoundingClientRect().height > 90 && c.getContext('2d').getImageData(c.width / 2, c.height / 2, 1, 1).data[3] > 0)), '画面画出来了');
+      for (const w of [420, 760]) { await page.setViewportSize({ width: w, height: 800 }); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '不横向溢出 ' + w); }
+      ({ text } = await show({ ...base, state: 'waiting', today_topics: [T(1, '设计', 0, 2)], items: [] })); assert.ok(text.includes('今天 2 篇') && text.includes('09:00 发布'), text);
+      ({ text } = await show({ ...base, state: 'rest_day', rest_name: '元旦', today_topics: [], items: [card(3, '2026-12-31')] })); assert.ok(text.includes('元旦假期，下次 1月5日 周二 推送'), text);
+      ({ text } = await show({ ...base, rest_name: undefined, next_day: undefined, today_topics: undefined, items: [card(9, D)] })); assert.ok(text.includes('今天 1 篇'), '旧版 QA Learn 也能用' + text);
+    },
     async '往期按主题筛选、翻页；返回后忽略迟到的结果'() {
       let slow = 0;
       const { page, calls } = await open({ 'GET /daily-articles': async (url) => {

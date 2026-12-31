@@ -72,6 +72,8 @@ struct MainTabs: View {
                 case .stats(let id): QuizAdminView(id: id)
                 case .sheet(let quiz, let id): GradeView(quiz: quiz, id: id)
                 case .steer: SteerView()
+                case .steerDay(let day): SteerDayView(day: day)
+                case .steerWeek: SteerWeekView()
                 case .steerTopic(let id): SteerTopicView(id: id)
                 case .steerRead(let id): SteerReadView(id: id)
                 case .plan: PlanView()

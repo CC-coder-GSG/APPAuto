@@ -149,13 +149,30 @@ import XCTest
         XCTAssertNil(FileRules.code("12")); XCTAssertNil(FileRules.code("../1234"))
     }
 
-    func testSteerBatches() throws {
+    func testPushPlan() throws {
         let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
-        func steer(_ days: String) throws -> Steer { try d.decode(Steer.self, from: Data(#"{"configured":true,"supported":true,"per_day":2,"days":\#(days),"queue":[\#((1...5).map { #"{"id":\#($0),"article_id":\#($0),"title":"t","minutes":4}"# }.joined(separator: ","))]}"#.utf8)) }
-        let plain = try steer("null").batches
-        XCTAssertEqual(plain.map(\.items.count), [2, 2, 1]); XCTAssertEqual(plain.map(\.name), ["第 1 天", "第 2 天", "第 3 天"]); XCTAssertEqual(plain.map(\.isThin), [true, true, false])
-        let dated = try steer(#"[{"day":"2026-12-31","room":1},{"day":"2027-01-04","room":2}]"#).batches
-        XCTAssertEqual(dated.map(\.items.count), [1, 2, 2]); XCTAssertEqual(dated.map(\.name), ["12月31日 周四", "1月4日 周一", "第 3 天"])
+        let day = { (n: String, slots: String, more: String) in #"{"day":"\#(n)","slots":\#(slots),"version":"","set_by":null,\#(more)}"# }, plain = #""own":false,"name":null,"work":false,"done":{}"#
+        let item = { (id: Int, topic: Int, day: String) in #"{"id":\#(id),"article_id":\#(id),"topic_id":\#(topic),"title":"t","minutes":4,"day":\#(day)}"# }
+        let topic = { (id: Int) in #"{"id":\#(id),"name":"T\#(id)","active":true,"total":1,"fit":1,"level_min":1,"level_max":5,"allow_code":true,"directions":[],"version":"","levels":[],"options":[]}"# }
+        let s = try d.decode(Steer.self, from: Data(#"{"configured":true,"supported":true,"week":{"1":{"1":1,"5":2}},"week_version":"7","calendar":[\#(day("2027-01-01", "{}", #""own":false,"name":"元旦","work":false,"done":{}"#)),\#(day("2027-01-04", #"{"1":1,"5":2}"#, plain))],"topics":[\#(topic(5)),\#(topic(1))],"queue":[\#([item(1, 1, #""2027-01-04""#), item(2, 5, "null"), item(3, 5, #""2027-01-04""#), item(4, 1, "null")].joined(separator: ","))]}"#.utf8))
+        XCTAssertEqual(s.batches.map(\.day), ["2027-01-04", nil]); XCTAssertEqual(s.batches[0].groups.map(\.name), ["T5", "T1"], "按板块的固定顺序"); XCTAssertEqual(s.batches[0].lack, 1); XCTAssertEqual(s.batches[1].lack, 0)
+        XCTAssertEqual(s.moved(s.queue![1], to: 1), [1, 3, 2, 4], "只在本板块里换"); XCTAssertEqual(s.moved(s.queue![0], to: 9), [1, 2, 3, 4])
+        XCTAssertEqual(s.calendar!.map(\.why), ["元旦放假，不推", "按每周安排"]); XCTAssertEqual(s.nextDay?.day, "2027-01-04"); XCTAssertEqual(s.week?["1"]?[topic: 5], 2)
+        XCTAssertEqual(PushDay.name("2027-01-04"), "1月4日 周一"); XCTAssertEqual(PushDay.parts("2027-01-03")?.weekday, 7)
+        let on: (Int...) -> [String: Slots] = { Dictionary(uniqueKeysWithValues: $0.map { ("\($0)", ["1": 1]) }) }
+        XCTAssertEqual(PushDay.text(on(1, 2, 3, 4, 5)), "周一到周五推送"); XCTAssertEqual(PushDay.text(on(1, 3, 4, 7)), "周一、周三、周四、周日推送"); XCTAssertEqual(PushDay.text(["1": [:]]), "每天都不推")
+        var x: Slots = ["1": 1]; x[topic: 1] = 0; XCTAssertEqual(x, [:]); x[topic: 2] = 3; XCTAssertEqual(x.total, 3)
+        let old = try d.decode(Steer.self, from: Data(#"{"configured":true,"supported":true,"per_day":1,"queue":[\#(item(1, 1, "null"))]}"#.utf8)); XCTAssertEqual(old.batches.map(\.items.count), [1], "旧版服务端也能用"); XCTAssertNil(old.calendar)
+    }
+
+    func testTodayShelves() {
+        func card(_ id: Int, _ topic: Int, _ read: Bool) -> DailyCard { DailyCard(id: id, day: "2027-01-04", topicId: topic, topic: "t\(topic)", title: "a", source: "s", minutes: 1, difficulty: 1, reason: nil, read: read) }
+        func list(_ x: [DailyCard], _ state: String = "published", _ topics: [DailyList.Topic]? = nil, rest: String? = nil, next: String? = nil) -> DailyList { DailyList(configured: true, stale: nil, today: "2027-01-04", state: state, publishAt: "09:00", topics: nil, items: x, more: nil, restName: rest, nextDay: next, todayTopics: topics) }
+        let t = [DailyList.Topic(id: 1, name: "甲", count: 2, coming: 0), DailyList.Topic(id: 5, name: "乙", count: 1, coming: 1), DailyList.Topic(id: 6, name: "丙", count: 0, coming: 0)]
+        let s = list([card(9, 1, true), card(8, 1, true), card(7, 5, false)], "published", t).shelves
+        XCTAssertEqual(s.map(\.name), ["乙", "甲"], "没读的在前，空的不显示"); XCTAssertEqual(s[0].coming, 1); XCTAssertEqual(s[1].items.map(\.id), [9, 8])
+        XCTAssertEqual(list([card(9, 1, true), card(8, 1, false)]).shelves.map { $0.items.map(\.id) }, [[8, 9]])
+        XCTAssertEqual(list([], "rest_day", rest: "元旦", next: "2027-01-05").quiet, "元旦假期，下次 1月5日 周二 推送"); XCTAssertEqual(list([], "rest_day").quiet, "今天休息，可以看看往期文章"); XCTAssertNil(list([], "none").quiet)
     }
 
     func testNullIsKept() throws {

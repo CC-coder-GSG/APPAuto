@@ -150,7 +150,7 @@ struct Feature: Identifiable, Equatable {
     static func pick(_ daily: DailyList, _ contents: [LearnContent], now: Date = .now) -> [Feature] {
         let day = Int((now.timeIntervalSince1970 + 8 * 3600) / 86400), old = daily.configured ? daily.items.filter { !$0.read } : [], contents = contents.filter(\.published)
         let today = daily.configured ? daily.todayItems : []
-        if !today.isEmpty { return (today.filter { !$0.read } + today.filter(\.read)).map { Feature($0, tag: "今日文章") } }
+        if !today.isEmpty { return daily.shelves.flatMap(\.items).map { Feature($0, tag: "今日文章") } }
         if !old.isEmpty { return [Feature(old[day % old.count], tag: "往期推荐")] }
         return contents.isEmpty ? [] : [Feature(contents[day % contents.count], tag: "最新内容")]
     }

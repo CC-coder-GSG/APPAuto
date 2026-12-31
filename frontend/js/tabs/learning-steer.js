@@ -1,14 +1,15 @@
 import { api } from '../api.js';
 import '../md-lite.js?v=20261229-1';
+import '../push-plan.js?v=20261231-1';
 
 // 学习安排（仅管理员）：先读再选，排好接下来推哪些、每个板块往哪个方向推。
 // 标题、简介和正文来自外部文章与模型，一律转义或经 MdLite 渲染。
 const { esc, render } = window.MdLite;
 const LEVEL = ['', '入门', '初级', '中级', '高级', '专家'], ALL = [1, 2, 3, 4, 5];
 const STAGE = { ready: ['可发布', 'ok'], review: ['待复核', 'hot'], checking: ['自动检查中', ''], translating: ['翻译中', ''], queued: ['待翻译', ''], new: ['未翻译', ''], blocked: ['检查未通过', 'bad'], original: ['中文原文', ''] };
-const PACE = [1, 2, 3, 4, 5], SCORES = [70, 75, 80, 85, 90, 95], MARKS = [0, 1, 2, 3, 5, 10], THIN = 10; // 一天少于 THIN 分钟算偏少
+const SCORES = [70, 75, 80, 85, 90, 95], MARKS = [0, 1, 2, 3, 5, 10];
 const blank = () => ({ level: '', direction: '', q: '', fits: false, items: null, total: 0, error: '' });
-const st = { d: null, error: '', busy: false, topic: 0, edit: false, draft: null, ver: '', f: blank(), seq: 0, fseq: 0, timer: 0, r: null, rseq: 0, mode: '', auto: null };
+const st = { d: null, error: '', busy: false, topic: 0, edit: false, draft: null, ver: '', f: blank(), seq: 0, fseq: 0, timer: 0, r: null, rseq: 0, mode: '', auto: null, day: '', dayDraft: null, week: null };
 const root = () => document.getElementById('learningSteerRoot');
 const json = async (url, opt) => (await api(url, opt)).json();
 const send = (method, url, body) => json(url, { method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
@@ -37,6 +38,9 @@ async function load() {
   const seq = ++st.seq;
   try { const d = await json('/learning-steer'); if (seq !== st.seq) return; st.d = d; st.error = ''; }
   catch (e) { if (seq !== st.seq) return; st.error = e.message; }
+  const c = st.d?.calendar;
+  // 默认打开最近一个要推送的日子；选中的那天过去了也一样
+  if (c && !c.some((x) => x.day === st.day)) { st.day = (c.find((x) => P.left(x)) || c[0]).day; st.dayDraft = null; }
   const first = st.d?.supported && !topic(st.topic);
   if (first) { st.topic = (st.d.topics.find((t) => t.total) || st.d.topics[0]).id; st.f = blank(); }
   draw();
@@ -63,29 +67,55 @@ function draw() {
   }
   const keep = document.activeElement?.id;
   el.innerHTML = `${st.error ? `<p class="str-warn">${esc(st.error)}，下面是上一次的内容</p>` : ''}${statusHtml(d)}
-    <section class="str-sec"><header><h3>接下来推送</h3><p>${d.enabled ? '按顺序推送已通过的，没通过的先跳过' : '现在可以先排好，系统会照常翻译，等你复核'}</p>${d.auto ? `<label class="str-pace">每天推<select id="strPace" data-pace aria-label="每天推几篇">${PACE.map((n) => `<option value="${n}" ${n === d.per_day ? 'selected' : ''}>${n} 篇</option>`).join('')}</select></label>` : ''}</header>${queueHtml(d.queue)}</section>
+    ${d.calendar ? `<section class="str-sec"><header><h3>推送日历</h3><p>${d.enabled ? '点某一天，单独加减各板块的篇数' : '每日推送还没有开启，日期都是预计。点某一天可以单独安排'}</p></header>${calendarHtml(d)}${weekHtml(d)}</section>` : ''}
+    <section class="str-sec"><header><h3>接下来推送</h3><p>${d.enabled ? '每个板块按顺序推已通过的，没通过的先跳过' : '现在可以先排好，系统会照常翻译，等你复核'}</p></header>${queueHtml(d.queue)}</section>
     ${d.auto ? `<section class="str-sec"><header><h3>自动通过</h3><p>达到门槛的译文不用你复核，直接可以推送</p></header>${autoHtml(d.auto)}</section>` : ''}
     <section class="str-sec"><header><h3>挑选文章</h3><p>点标题先读原文，再决定推不推</p></header>
       <div class="str-pick"><nav class="str-rail" aria-label="板块">${d.topics.map(railHtml).join('')}</nav><div class="str-main">${topicHtml(topic(st.topic))}</div></div></section>`;
   listFind();
   if (keep && !document.activeElement?.id) document.getElementById(keep)?.focus();
 }
+function nextText(d) {
+  if (!d.calendar) return d.enabled ? `每天 ${Number(d.per_day)} 篇` : '开启后按下面的顺序推送';
+  const x = d.calendar.find((y) => P.left(y));
+  return !x ? '最近五周都没有安排' : d.enabled ? `下次 ${P.name(x.day)}，${P.total(x.slots)} 篇` : '开启后按日历推送';
+}
 function statusHtml(d) {
   const g = d.grading, all = g.graded + g.waiting, n = (...k) => d.queue.filter((x) => k.includes(x.stage)).length, review = n('review', 'blocked');
   const way = g.paused ? `已暂停：${esc(g.paused)}` : !g.waiting ? '全部完成' : g.enabled ? `还有 ${g.waiting} 篇在排队` : `还有 ${g.waiting} 篇，AI 分级未开启`;
-  return `<dl class="str-status"><div><dt>每日推送</dt><dd><b>${d.enabled ? `工作日 ${esc(d.publish_at)}` : '未开启'}</b><span>${d.enabled ? `每天 ${Number(d.per_day)} 篇` : '开启后按下面的顺序推送'}</span></dd></div>
+  return `<dl class="str-status"><div><dt>每日推送</dt><dd><b>${d.enabled ? `${esc(d.publish_at)} 推送` : '未开启'}</b><span>${nextText(d)}</span></dd></div>
     <div><dt>已排 ${d.queue.length} 篇</dt><dd><b>${n('ready')} 篇可发布</b><span>${review ? `<button type="button" class="dly-link" data-review>${review} 篇等你复核</button>` : n('checking', 'translating', 'queued') ? `${n('checking', 'translating', 'queued')} 篇在翻译或检查` : '没有等待处理的'}</span></dd></div>
     <div><dt>AI 分级</dt><dd><b>${g.graded} / ${all} 篇</b><span class="${g.paused ? 'bad' : ''}">${way}</span><progress max="${all || 1}" value="${g.graded}" aria-label="AI 分级进度"></progress></dd></div></dl>`;
 }
-/** 按现在的顺序估算每天推哪几篇。开启后用服务端给的日期（已扣掉今天推过的、周末和节假日）。 */
-function byDay(q) {
-  const d = st.d, out = [];
-  for (let i = 0, k = 0; i < q.length; k++) {
-    const day = d.days?.[k], room = day?.room || d.per_day, xs = q.slice(i, i + room), sum = xs.reduce((s, x) => s + (Number(x.minutes) || 0), 0);
-    const [, m, n] = String(day?.day || '').split('-').map(Number), name = m ? `${m}月${n}日 周${'日一二三四五六'[new Date(`${day.day}T00:00:00Z`).getUTCDay()]}` : `第 ${k + 1} 天`;
-    out.push({ at: i, name, count: xs.length, sum, thin: sum < THIN, last: i + room >= q.length }); i += room;
-  }
-  return new Map(out.map((x) => [x.at, x]));
+// ── 推送日历、某一天的安排、每周安排 ───────────────────────
+const P = window.PushPlan, planned = (x) => P.list(x.slots, st.d.topics);
+const dayOf = (day) => st.d.calendar.find((x) => x.day === day);
+const stepper = (k, t, n, sum, more) => `<span class="str-step"><button type="button" data-${k}="${t.id}" data-n="${n - 1}" ${n ? '' : 'disabled'} aria-label="${esc(t.name)}减一篇">−</button><output aria-label="${esc(t.name)}">${n}</output><button type="button" data-${k}="${t.id}" data-n="${n + 1}" ${n < P.MAX && sum < P.DAY_MAX && (more || n) ? '' : 'disabled'} aria-label="${esc(t.name)}加一篇">+</button></span>`;
+function calendarHtml(d) {
+  const first = d.calendar[0].day, lead = P.weekday(first) - 1;
+  const cell = (x, i) => {
+    const xs = planned(x), off = !xs.length;
+    return `<button type="button" id="strD${x.day}" data-day="${x.day}" class="${off ? 'off' : ''} ${x.own ? 'own' : ''}" aria-pressed="${x.day === st.day}" aria-label="${P.name(x.day)}，${off ? '不推' : xs.map((t) => `${esc(t.name)}${t.count}篇`).join('，')}，${esc(P.why(x))}"><span class="d"><b>${!i || P.date(x.day) === 1 ? `${P.month(x.day)}月${P.date(x.day)}日` : P.date(x.day)}</b>${!i ? '<i>今天</i>' : x.name ? `<i class="${x.work ? 'work' : ''}">${x.work ? '调休上班' : esc(x.name)}</i>` : ''}</span>${off ? '<span class="no">不推</span>' : `<span class="ts">${xs.map((t) => `<span>${esc(t.name)}<b>${t.count}</b></span>`).join('')}</span>`}</button>`;
+  };
+  return `<div class="str-plan"><div class="str-cal"><div class="w" aria-hidden="true">${[...P.WEEK].map((w) => `<span>${w}</span>`).join('')}</div><div class="g">${'<i aria-hidden="true"></i>'.repeat(lead)}${d.calendar.map(cell).join('')}</div></div>${dayHtml(dayOf(st.day))}</div>`;
+}
+function dayHtml(x) {
+  const d = st.d, e = st.dayDraft, slots = e?.slots || x.slots, sum = P.total(slots), dirty = e && !P.same(e.slots, x.slots), moved = e && e.ver !== x.version, done = P.total(x.done);
+  return `<div class="str-day"><header><h4>${P.name(x.day)}</h4><p>${esc(P.why(x))}${x.own && x.set_by ? `，${esc(x.set_by)} 设定` : ''}${done ? `。已经推了 ${done} 篇，减少篇数不会撤回` : ''}</p></header>
+    ${moved ? '<p class="str-warn" role="alert">你修改期间，别人改过这一天 <button type="button" class="dly-link" data-day-reset>载入最新安排</button></p>' : ''}
+    <ul>${d.topics.map((t) => { const n = Number(slots[t.id]) || 0, have = d.queue.filter((q) => q.day === x.day && q.topic_id === t.id).length + (Number(x.done[t.id]) || 0); return `<li class="${n ? 'on' : ''}"><span>${esc(t.name)}<small>${!t.total ? '还没有文章' : n && !dirty ? (have >= n ? '文章已排好' : `已排 ${have} 篇，还差 ${n - have} 篇`) : `可选 ${Number(t.fit)} 篇`}</small></span>${stepper('slot', t, n, sum, t.total)}</li>`; }).join('')}</ul>
+    <footer><p>${sum ? `共 ${sum} 篇${sum >= P.DAY_MAX ? '，一天最多 10 篇' : ''}` : '这天不推送'}</p>${dirty ? `<button type="button" class="secondary" data-day-reset>取消</button><button type="button" id="strDaySave" data-day-save ${moved ? 'disabled' : ''}>保存这一天</button>` : `${x.own ? '<button type="button" class="secondary" data-day-week>恢复每周安排</button>' : ''}${sum ? '<button type="button" class="secondary" data-day-off>这天不推</button>' : ''}`}</footer></div>`;
+}
+function weekHtml(d) {
+  const e = st.week, days = [1, 2, 3, 4, 5, 6, 7];
+  const head = `<div class="str-auto"><div><b>${P.weekText(d.week)}</b><small>法定节假日自动不推${d.week_set_by ? `，${esc(d.week_set_by)} 设定` : ''}</small></div><button type="button" class="secondary" id="strWeek" data-week aria-expanded="${!!e}">${ic('edit')}${e ? '收起' : '每周安排'}</button></div>`;
+  if (!e) return head;
+  const moved = e.ver !== d.week_version, over = days.some((k) => P.total(e.week[k]) > P.DAY_MAX);
+  return `${head}<form class="str-form" id="strWeekForm">${moved ? '<p class="str-warn" role="alert">你填写期间，别人改过每周安排 <button type="button" class="dly-link" data-week-reload>载入最新安排</button></p>' : ''}
+    <div class="str-week"><table><thead><tr><th scope="col">板块</th>${days.map((k) => `<th scope="col">周${P.WEEK[k - 1]}</th>`).join('')}</tr></thead>
+      <tbody>${d.topics.map((t) => `<tr><th scope="row">${esc(t.name)}${t.total ? '' : '<small>还没有文章</small>'}</th>${days.map((k) => { const n = Number(e.week[k]?.[t.id]) || 0; return `<td><select data-week-day="${k}" data-week-topic="${t.id}" id="strW${k}_${t.id}" class="${n ? 'on' : ''}" ${t.total || n ? '' : 'disabled'} aria-label="周${P.WEEK[k - 1]}${esc(t.name)}">${[0, 1, 2, 3, 4, 5].map((i) => `<option value="${i}" ${i === n ? 'selected' : ''}>${i || '不推'}${i ? ' 篇' : ''}</option>`).join('')}</select></td>`; }).join('')}</tr>`).join('')}</tbody>
+      <tfoot><tr><th scope="row">合计</th>${days.map((k) => { const n = P.total(e.week[k]); return `<td class="${n > P.DAY_MAX ? 'bad' : ''}">${n ? `${n} 篇` : '休息'}</td>`; }).join('')}</tr></tfoot></table></div>
+    <footer><p>${over ? '一天最多推 10 篇，请减少后再保存' : '单独安排过的日子不受影响。改动后系统会按新的数量备稿、翻译'}</p><button type="button" class="secondary" data-week="drop">取消</button><button type="submit" ${moved || over ? 'disabled' : ''}>保存每周安排</button></footer></form>`;
 }
 function autoHtml(a) {
   const e = st.auto, on = a.score !== null;
@@ -106,10 +136,11 @@ function autoHtml(a) {
 function queueHtml(q) {
   if (!q.length) return '<div class="dly-none">还没有排任何文章，从下面选一篇</div>';
   const btn = (x, attr, icon, text, off) => `<button type="button" class="str-icon" id="str${attr[0]}${x.id}" ${attr[1]} ${off ? 'disabled' : ''} title="${text}" aria-label="${text}：${esc(label(x))}">${icon}</button>`;
-  const days = st.d.auto ? byDay(q) : new Map(), dayHtml = (y) => (y ? `<li class="day"><b>${y.name}</b><span>${y.count} 篇，约 ${y.sum} 分钟</span>${y.thin && !y.last ? tag('内容偏少', 'hot') : ''}</li>` : '');
-  return `<ol class="str-queue">${q.map((x, i) => `${dayHtml(days.get(i))}<li class="${i ? '' : 'first'}"><span class="n">${i + 1}</span><div class="who">${title(x)}<div class="str-facts">${meter(x.level)}<span>${esc(topic(x.topic_id)?.name)}</span>${facts(x)}</div></div>
+  const row = (x, i, xs) => `<li><span class="n">${i + 1}</span><div class="who">${title(x)}<div class="str-facts">${meter(x.level)}${st.d.calendar ? '' : `<span>${esc(topic(x.topic_id)?.name)}</span>`}${facts(x)}</div></div>
     <div class="how">${x.stage === 'ready' && x.auto ? tag('自动通过', 'ok') : tag(...(STAGE[x.stage] || [x.stage]))}<small>${x.picked_by ? `${esc(x.picked_by)} 指定` : '系统自动选'}</small></div>
-    <div class="act">${btn(x, ['Up', `data-up="${i}"`], ic('chevron-down', 'up'), '上移', !i)}${btn(x, ['Down', `data-down="${i}"`], ic('chevron-down'), '下移', i === q.length - 1)}${btn(x, ['Drop', `data-drop="${x.id}"`], X, '移出')}</div></li>`).join('')}</ol>`;
+    <div class="act">${btn(x, ['Up', `data-up="${x.id}"`], ic('chevron-down', 'up'), '提前', !P.move(q, x.id, -1))}${btn(x, ['Down', `data-down="${x.id}"`], ic('chevron-down'), '推后', !P.move(q, x.id, 1))}${btn(x, ['Drop', `data-drop="${x.id}"`], X, '移出')}</div></li>`;
+  if (!st.d.calendar) return `<ol class="str-queue">${q.map(row).join('')}</ol>`;
+  return P.groups(q, st.d.calendar, st.d.topics).map((g) => `<div class="str-queue"><div class="day"><b>${g.day ? P.name(g.day) : '还没有排到日子'}</b><span>${g.day ? `${g.count} 篇，约 ${g.sum} 分钟${g.lack ? `，还差 ${g.lack} 篇` : ''}` : '这些文章的板块最近没有安排，在日历或每周安排里加上就会排进去'}</span></div>${g.topics.map((t) => `<div class="tp"><h5>${esc(topic(t.id)?.name)}<span>${t.items.length} 篇</span></h5><ol>${t.items.map(row).join('')}</ol></div>`).join('')}</div>`).join('');
 }
 const X = '<svg class="ui-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
 function wayText(t) {
@@ -243,9 +274,21 @@ function onClick(e) {
   else if ('unseen' in d) goReview(0, 'auto');
   else if ('auto' in d) { st.auto = st.auto ? null : autoDraft(); draw(); }
   else if ('autoReload' in d) { st.auto = autoDraft(); draw(); document.getElementById('strAuto').focus(); }
+  else if (d.day) {
+    if (d.day === st.day) return;
+    if (st.dayDraft && !P.same(st.dayDraft.slots, dayOf(st.day).slots)) { say(`${P.name(st.day)}改过还没有保存，请先保存或取消`, 'error'); return; }
+    st.day = d.day; st.dayDraft = null; draw(); }
+  else if (d.slot) { const x = dayOf(st.day), e = st.dayDraft || { slots: x.slots, ver: x.version }; st.dayDraft = { ...e, slots: P.put(e.slots, d.slot, Number(d.n)) }; redraw(`[data-slot="${d.slot}"][data-n="${Number(d.n) + (Number(d.n) > (Number(e.slots[d.slot]) || 0) ? 1 : -1)}"]`); }
+  else if ('dayReset' in d) { st.dayDraft = null; redraw(`#strD${st.day}`); }
+  else if ('daySave' in d) saveDay(st.dayDraft.slots, st.dayDraft.ver);
+  else if ('dayOff' in d) saveDay({}, dayOf(st.day).version);
+  else if ('dayWeek' in d) saveDay(null, dayOf(st.day).version);
+  else if ('week' in d) {
+    if (st.week && !d.week && ALL7.some((k) => !P.same(st.week.week[k], st.d.week[k]))) { say('每周安排改过还没有保存，请先保存或取消', 'error'); return; }
+    st.week = st.week ? null : weekDraft(); redraw('#strWeek'); }
+  else if ('weekReload' in d) { st.week = weekDraft(); redraw('#strWeek'); }
   else if (d.up || d.down) {
-    const i = Number(d.up ?? d.down), j = d.up ? i - 1 : i + 1, ids = q.map((x) => x.id);
-    [ids[i], ids[j]] = [ids[j], ids[i]];
+    const ids = P.move(q, Number(d.up || d.down), d.up ? -1 : 1);
     act(() => send('PUT', '/learning-steer/queue', { ids, base: q.map((x) => x.id) }), () => '顺序已更新');
   } else if (d.topic) { if (Number(d.topic) !== st.topic) { st.topic = Number(d.topic); st.edit = false; st.draft = null; st.f = blank(); draw(); find(); } }
   else if ('edit' in d) { st.edit = !st.edit; st.draft = null; st.ver = String(topic(st.topic).version); draw(); }
@@ -253,6 +296,15 @@ function onClick(e) {
   else if (d.levelFilter) { st.f.level = st.f.level === d.levelFilter ? '' : d.levelFilter; root().querySelectorAll('[data-level-filter]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.levelFilter === st.f.level)); find(); }
   else if ('more' in d) { b.disabled = true; find(true, true); }
   else common(d);
+}
+/** 重画后把焦点放回刚才操作的地方；那个按钮不能再点时放到同一行的另一个上。 */
+function redraw(sel) { draw(); const b = root().querySelector(sel); (b?.disabled ? b.parentElement.querySelector('button:not(:disabled)') : b)?.focus(); }
+const ALL7 = [1, 2, 3, 4, 5, 6, 7];
+const weekDraft = () => ({ week: structuredClone(st.d.week), ver: st.d.week_version });
+/** slots 是空对象表示这天不推，null 表示恢复每周安排。失败时填的内容还在。 */
+function saveDay(slots, version) {
+  const day = st.day;
+  act(() => send('PUT', `/learning-steer/days/${day}`, { slots, version }), () => { st.dayDraft = null; return slots === null ? `${P.name(day)} 已恢复每周安排` : P.total(slots) ? `${P.name(day)} 推 ${P.total(slots)} 篇，已保存` : `${P.name(day)} 不推送`; }).then(() => root().querySelector(`#strD${day}`)?.focus());
 }
 const autoDraft = () => { const a = st.d.auto; return { on: a.score !== null, score: a.score ?? 85, marks: a.marks, ver: String(st.d.version) }; };
 const values = (form) => { const f = new FormData(form); return { active: f.has('active'), allow_code: f.has('allow_code'), level_min: Number(f.get('level_min')), level_max: Number(f.get('level_max')), directions: f.getAll('directions').map(Number) }; };
@@ -263,6 +315,7 @@ function onSubmit(e) {
     act(() => send('PUT', '/learning-steer/auto', body), () => { st.auto = null; return a.on ? '门槛已保存，达到的译文会自动通过' : '已关闭自动通过，每篇都等你复核'; });
     return;
   }
+  if (e.target.id === 'strWeekForm') { act(() => send('PUT', '/learning-steer/week', { week: st.week.week, version: st.week.ver }), () => { st.week = null; return '每周安排已保存'; }); return; }
   const id = st.topic, body = { ...values(e.target), version: st.ver };
   if (body.level_min > body.level_max) { say('最低难度不能高于最高难度', 'error'); return; }
   // 先收起表单再刷新，否则会把自己刚保存的当成别人改的
@@ -271,17 +324,13 @@ function onSubmit(e) {
 function onChange(e) {
   const d = e.target.dataset, k = { strAutoOn: 'on', strScore: 'score', strMarks: 'marks' }[e.target.id];
   if (k) { st.auto[k] = k === 'on' ? e.target.checked : Number(e.target.value); draw(); return; }
-  if ('pace' in d) {
-    const n = Number(e.target.value), base = st.d.per_day;
-    act(() => send('PUT', '/learning-steer/pace', { per_day: n, base }), () => `已改为每天 ${n} 篇${n > base ? '，系统会多备几天的稿，翻译和复核也会相应增加' : ''}`).then((ok) => { if (!ok) draw(); });
-    return;
-  }
+  if (d.weekDay) { st.week.week[d.weekDay] = P.put(st.week.week[d.weekDay], d.weekTopic, Number(e.target.value)); draw(); return; }
   if (d.level) act(() => send('PUT', `/learning-steer/articles/${d.level}/level`, { level: Number(e.target.value) }), () => '难度已更正，AI 不会再改').then((ok) => { if (!ok && st.r) drawReader(true); });
   else if (d.f) { st.f[d.f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; find(); }
 }
 function onInput(e) {
   const form = e.target.closest('.str-form');
-  if (form?.id === 'strAutoForm') return;
+  if (['strAutoForm', 'strWeekForm'].includes(form?.id)) return;
   if (form) { st.draft = values(form); return; } // 页面重画或保存失败时，填到一半的内容还在
   if (e.target.id !== 'strQ') return;
   st.f.q = e.target.value.trim(); clearTimeout(st.timer); st.timer = setTimeout(() => find(), 300);

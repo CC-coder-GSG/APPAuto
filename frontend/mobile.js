@@ -376,18 +376,25 @@
   const artOf = (topic) => (topic >= 1 && topic <= 6 ? topic : 0);
   const dailyCard = (x, tag) => ({ id: x.id, art: artOf(x.topic_id), to: `/daily/${x.id}`, tag, kind: x.topic, title: x.title, intro: x.reason, meta: dailyMeta(x), read: x.read });
   const contentCard = (c, tag) => ({ id: c.id, art: 0, to: `/learn/${c.id}`, tag, kind: c.kind === "course" ? "课程" : "资料", title: c.title, intro: c.description, meta: [c.creator_name, c.files?.length ? `${c.files.length} 个附件` : ""].filter(Boolean).join(" · ") });
-  /** 首页的推荐：今天的文章优先（没读的放大图），没有时推荐往期没读过的，再没有就推荐最新的课程或资料。 */
+  /** 今天的总览：一共几篇、哪些板块各几篇。点板块跳到它的那一组。 */
+  function todayBar(d, t) {
+    const later = t.coming ? (d.state === "waiting" ? `${esc(d.publish_at)} 发布` : `还有 ${t.coming} 篇会陆续发布`) : "";
+    const said = [t.count && `约 ${t.minutes} 分钟`, t.count && (t.left ? (t.left < t.count ? `还有 ${t.left} 篇没读` : "") : "已全部读完"), later].filter(Boolean).join("，");
+    return `<section class="today"><h2>今天 ${t.count + t.coming} 篇</h2>${said ? `<p>${said}</p>` : ""}<div>${t.topics.map((y) => (y.items.length ? `<button data-act="topicGo" data-id="${y.id}">${esc(y.name)}<b>${y.items.length}</b></button>` : `<span>${esc(y.name)}<b>${y.coming}</b></span>`)).join("")}</div></section>`;
+  }
+  /** 首页的推荐：今天的文章按板块分组，没读的第一篇放大图；没有时推荐往期没读过的，再没有就推荐最新的课程或资料。 */
   function featured() {
-    const d = S.daily, on = d?.configured, xs = [...todayItems()].sort((a, b) => a.read - b.read);
-    const note = !on || xs.length ? "" : d.state === "waiting" ? `今日文章 ${esc(d.publish_at)} 发布` : d.state === "rest_day" ? "今天休息，可以看看往期文章" : "";
-    let cards = xs.map((x, i) => ({ ...dailyCard(x, "今日文章"), small: i > 0 }));
-    if (!cards.length) {
-      // 没有新文章的日子每天换一篇推荐，不会一直是同一张
-      const day = Math.floor((Date.now() + 288e5) / 864e5), pick = (list) => list[day % (list.length || 1)];
-      const old = on && pick(d.items.filter((x) => !x.read)), c = pick(pub());
-      cards = old ? [dailyCard(old, "往期推荐")] : c ? [contentCard(c, "最新内容")] : [];
+    const d = S.daily, on = d?.configured, t = on ? PushPlan.today(d) : null, more = on && d.items.length ? '<div class="sec"><h2>更多文章</h2><a href="#/daily">按主题看往期</a></div>' : "";
+    const old = (skip) => (on && d.items.some((x) => x.day !== d.today) ? `<div class="list">${d.items.filter((x) => x.day !== d.today && x.id !== skip).slice(0, 3).map((x) => dailyRow(x, d.today)).join("")}</div>` : "");
+    if (t?.count) {
+      const first = t.topics.flatMap((y) => y.items).find((x) => !x.read);
+      return todayBar(d, t) + t.topics.filter((y) => y.items.length).map((y) => `<div class="sec" id="topic${Number(y.id)}"><h2>${esc(y.name)}</h2><span>${y.items.length} 篇${y.coming ? `，还有 ${y.coming} 篇稍后发布` : ""}</span></div>${y.items.map((x) => heroCard({ ...dailyCard(x, "今日文章"), small: x !== first })).join("")}`).join("") + more + old();
     }
-    return `${note ? `<p class="hint" style="margin:0 0 12px">${note}</p>` : ""}${cards.map(heroCard).join("")}${on && d.items.length ? '<div class="sec"><h2>更多文章</h2><a href="#/daily">按主题看往期</a></div>' + (d.items.some((x) => x.day !== d.today) ? `<div class="list">${d.items.filter((x) => x.day !== d.today && !cards.some((c) => c.to === `/daily/${x.id}`)).slice(0, 3).map((x) => dailyRow(x, d.today)).join("")}</div>` : "") : ""}`;
+    // 没有新文章的日子每天换一篇推荐，不会一直是同一张
+    const day = Math.floor((Date.now() + 288e5) / 864e5), pick = (list) => list[day % (list.length || 1)];
+    const past = on && pick(d.items.filter((x) => !x.read)), c = pick(pub()), card = past ? dailyCard(past, "往期推荐") : c ? contentCard(c, "最新内容") : null;
+    const note = !on ? "" : t.topics.length ? todayBar(d, t) : ["waiting", "rest_day"].includes(d.state) || d.next_day ? `<p class="hint" style="margin:0 0 12px">${esc(PushPlan.quiet(d))}</p>` : "";
+    return `${note}${card ? heroCard(card) : ""}${more}${more ? old(past?.id) : ""}`;
   }
   const dailyRow = (x, today) => `<a class="row" href="#/daily/${x.id}"><span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc([dayName(x.day, today), x.topic, dailyMeta(x)].join(" · "))}</span></span>${x.read ? '<span class="tag ok">已读</span>' : ""}${ic("next")}</a>`;
   async function daily(ctx) {
@@ -712,7 +719,7 @@
     const none = { pending: ["都复核完了", "有新的译文需要确认时会显示在这里"], auto: ["没有自动通过的文章", "在学习安排里设定门槛后，达到的译文会出现在这里"], done: ["还没有处理过的内容"], all: ["还没有内容"] };
     const item = (x) => `<a class="row" href="#/review/${x.document_id}"><span class="m"><span class="h">${esc(x.title)}</span><span class="d">${own(x) ? "团队自编课程" : zhOnly(x) ? "中文原文" : esc(x.source_title)}</span><span class="tags">${S.reviewTab === "pending" && x.gate_status === "review" ? "" : gateTag(x)}${flagCount(x) ? `<span class="tag hot">${ic("flag")}${flagCount(x)} 处要核对</span>` : ""}<span class="tag">版本 ${esc(x.translation_version)}</span>${S.reviewTab !== "pending" && x.review ? `<span class="tag">${esc(x.review.reviewer)}，${when(x.review.reviewed_at)}</span>` : ""}</span></span>${ic("next")}</a>`;
     const view = (d) => `<header class="top"><h1>管理</h1></header>
-      <div class="list"><a class="row" href="#/steer"><span class="lead">${ic("steer")}</span><span class="m"><span class="h">学习安排</span><span class="s">每天推几篇、推哪些、每个板块往哪个方向</span></span>${ic("next")}</a><a class="row" href="#/steer/plan"><span class="lead mute">${ic("server")}</span><span class="m"><span class="h">来源与备稿</span><span class="s">各网站的采集情况，准备中的文章</span></span>${ic("next")}</a></div>
+      <div class="list"><a class="row" href="#/steer"><span class="lead">${ic("steer")}</span><span class="m"><span class="h">学习安排</span><span class="s">每天推哪些板块、推哪些、每个板块往哪个方向</span></span>${ic("next")}</a><a class="row" href="#/steer/plan"><span class="lead mute">${ic("server")}</span><span class="m"><span class="h">来源与备稿</span><span class="s">各网站的采集情况，准备中的文章</span></span>${ic("next")}</a></div>
       <div class="sec"><h2>内容复核</h2></div>${segs("reviewTab", tabs())}${d === null ? skeleton : !d.configured ? empty("内容复核还没有配置", "需要系统管理员在服务器上设置 QA Learn 的地址和密钥") : d.items.length ? `<div class="list">${d.items.map(item).join("")}</div>` : empty(...none[S.reviewTab])}`;
     const tab = S.reviewTab, old = lists[S.user.id + tab];
     ctx.draw(view(old || null)); // 先显示上次的，取到新的再换
@@ -869,6 +876,7 @@
   /* ── 点击分发 ───────────────────────────────────────── */
   let acts = {};
   const common = {
+    topicGo: (b) => $(`#topic${b.dataset.id}`)?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }),
     back: (b) => back(b.dataset.to), reload: () => route(),
     remind: (b) => { const on = b.getAttribute("aria-checked") !== "true"; b.setAttribute("aria-checked", on); shell.setReminder(on, S.token); }, boot: () => boot(), server: () => window.AndroidApp?.openSettings(),
     seg: (b) => { S[b.dataset.key] = b.dataset.v; app.dataset.k = path(); route(); },

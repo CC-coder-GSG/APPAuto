@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import Optional
+from datetime import date
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
@@ -13,6 +14,15 @@ from app.services.permission_service import ensure_admin
 
 router = APIRouter(prefix="/learning-steer", tags=["learning-steer"])
 MAX_ID = 999_999_999
+Version = Annotated[str, Field(max_length=20, pattern=r"^\d*$")]  # 打开表单时的版本，别人先改过则拒绝
+# 一天的安排：板块编号到篇数。每个板块 1 到 5 篇，一天最多 10 篇；没写的板块不推
+Slots = Annotated[dict[Annotated[str, Field(pattern=r"^[1-9]\d?$")], Annotated[int, Field(strict=True, ge=1, le=5)]], Field(max_length=10)]
+DAY_MAX = 10
+
+
+def check_day(slots: Optional[dict[str, int]]) -> None:
+    if slots and sum(slots.values()) > DAY_MAX:
+        raise ValueError(f"一天最多推 {DAY_MAX} 篇")
 
 
 def admin(current_user: User = Depends(get_current_user)) -> User:
@@ -26,7 +36,7 @@ class TopicPayload(BaseModel):
     level_max: int = Field(ge=1, le=5)
     directions: list[int] = Field(max_length=20)
     allow_code: bool
-    version: str = Field(max_length=20, pattern=r"^\d*$")  # 打开表单时的版本，别人先改过则拒绝
+    version: Version
 
     @model_validator(mode="after")
     def check(self):
@@ -48,15 +58,31 @@ class LevelPayload(BaseModel):
     level: int = Field(ge=1, le=5)
 
 
-class PacePayload(BaseModel):
-    per_day: int = Field(ge=1, le=5)
-    base: int = Field(ge=1, le=5)  # 页面上看到的原设定，别人先改过则拒绝
+class WeekPayload(BaseModel):
+    week: dict[Annotated[str, Field(pattern=r"^[1-7]$")], Slots]  # 周一是 1；没写的日子不推
+    version: Version
+
+    @model_validator(mode="after")
+    def check(self):
+        for slots in self.week.values():
+            check_day(slots)
+        return self
+
+
+class DayPayload(BaseModel):
+    slots: Optional[Slots]  # 空对象表示这天不推，null 表示恢复每周安排
+    version: Version
+
+    @model_validator(mode="after")
+    def check(self):
+        check_day(self.slots)
+        return self
 
 
 class AutoPayload(BaseModel):
     score: Optional[int] = Field(ge=60, le=100)  # 空表示关闭自动通过
     marks: int = Field(ge=0, le=20)
-    version: str = Field(max_length=20, pattern=r"^\d*$")
+    version: Version
 
 
 @router.get("")
@@ -90,9 +116,20 @@ def set_topic(payload: TopicPayload, topic_id: int = Path(ge=1, le=99), user: Us
     return LearningSteerService(db).write("set", user, topic_id, topic=topic_id, **payload.model_dump())
 
 
+@router.put("/week")
+def set_week(payload: WeekPayload, user: User = Depends(admin), db: Session = Depends(get_db)):
+    return LearningSteerService(db).write("week", user, "week", week=payload.week, version=payload.version)
+
+
+@router.put("/days/{day}")
+def set_day(payload: DayPayload, day: date, user: User = Depends(admin), db: Session = Depends(get_db)):
+    return LearningSteerService(db).write("day", user, day, day=day.isoformat(), slots=payload.slots, version=payload.version)
+
+
 @router.put("/pace")
-def set_pace(payload: PacePayload, user: User = Depends(admin), db: Session = Depends(get_db)):
-    return LearningSteerService(db).write("pace", user, "pace", per_day=payload.per_day, base=payload.base)
+def set_pace(_: User = Depends(admin)):
+    """没有更新的手机 App 还会调用：每天篇数已改为按板块安排。"""
+    raise HTTPException(status_code=410, detail="每天推几篇已改为按板块安排，请更新 App 或在网页上设置")
 
 
 @router.put("/auto")

@@ -78,6 +78,19 @@ def test_access(daily):
     assert daily.calls == []
 
 
+def test_schedule_is_passed_through(daily):
+    member = daily.login("member")
+    topics = [{"id": 1, "name": "测试设计与方法", "count": 1, "coming": 1}]
+    daily.replies["list"] = _list(_card(3), rest_name="元旦", next_day="2027-01-04", today_topics=topics)
+    for url in ("/daily-articles", "/daily-articles/today"):
+        d = daily.client.get(url, headers=member).json()
+        assert (d["rest_name"], d["next_day"], d["today_topics"]) == ("元旦", "2027-01-04", topics)
+    das.clear_cache()
+    daily.replies["list"] = _list(_card(3))  # 还没有升级的 QA Learn
+    d = daily.client.get("/daily-articles", headers=member).json()
+    assert (d["rest_name"], d["next_day"], d["today_topics"]) == (None, None, [])
+
+
 def test_not_configured(daily, monkeypatch):
     monkeypatch.setattr(settings, "qa_learn_review_url", "")
     member = daily.login("member")

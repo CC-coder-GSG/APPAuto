@@ -75,6 +75,12 @@ struct SteerView: View {
                 figures(s)
                 if s.enabled != true { Text("每日推送还没有开启，可以先排好顺序，系统会照常翻译。").font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4) }
                 settings(s)
+                if let days = s.calendar, !days.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionTitle("推送日历") { Text("点某一天单独安排").foregroundStyle(Color.inkSoft) }
+                        PushCalendar(days: days)
+                    }
+                }
                 queue(s)
                 VStack(alignment: .leading, spacing: 12) {
                     SectionTitle("挑选文章")
@@ -97,7 +103,7 @@ struct SteerView: View {
     private func figures(_ s: Steer) -> some View {
         let q = s.queue ?? [], n = { (k: Set<String>) in q.count { k.contains($0.stage ?? "") } }, wait = n(["review", "blocked"])
         return HStack(spacing: 10) {
-            figure(s.enabled == true ? s.publishAt ?? "" : "未开启", s.enabled == true ? "工作日推送" : "每日推送")
+            figure(s.enabled == true ? s.publishAt ?? "" : "未开启", s.enabled == true ? s.nextDay.flatMap { PushDay.parts($0.day) }.map { "下次 \($0.month)月\($0.day)日" } ?? "推送时间" : "每日推送")
             figure("\(n(["ready"]))", "篇可发布")
             if wait > 0 { Button { model.paths[.review] = [] } label: { figure("\(wait)", "篇等你复核", .accentColor) }.buttonStyle(.plain) } else { figure("\(n(["checking", "translating", "queued"]))", "篇在翻译") }
         }
@@ -110,7 +116,7 @@ struct SteerView: View {
     private func settings(_ s: Steer) -> some View {
         Rows {
             if let auto = s.auto {
-                PickRow(title: "每天推几篇", items: Level5.all.map { ($0, "\($0) 篇") }, value: Binding(get: { s.perDay ?? 1 }, set: { n in Task { await pace(n, from: s.perDay ?? 1) } })).disabled(model.steerBusy)
+                if let week = s.week { NavigationLink(value: Route.steerWeek) { HStack { RowText(title: "每周安排", note: PushDay.text(week) + "，节假日不推"); Chevron() } }.buttonStyle(.plain) }
                 Button { editingAuto = true } label: { HStack { RowText(title: "自动通过", note: auto.now); Chevron() } }.buttonStyle(.plain)
                 if let n = auto.unseen, n > 0 { Button { model.reviewTab = "auto"; model.paths[.review] = [] } label: { HStack { RowText(title: "\(n) 篇自动通过的还没人看过"); Chevron() } }.buttonStyle(.plain) }
             }
@@ -129,8 +135,20 @@ struct SteerView: View {
             SectionTitle("接下来推送") { Text("\(q.count) 篇").foregroundStyle(Color.inkSoft) }
             if q.isEmpty { ContentUnavailableView("还没有排任何文章", systemImage: "calendar", description: Text("从下面的板块里选一篇")).card() }
             ForEach(s.batches) { b in
-                HStack(spacing: 8) { Text(b.name).fontWeight(.semibold); Text("\(b.items.count) 篇，约 \(b.minutes) 分钟").foregroundStyle(Color.inkSoft); if b.isThin { Tag("内容偏少", .accentColor) } }.font(.subheadline).padding(.horizontal, 4).padding(.top, b.id == 0 ? 0 : 6)
-                Rows { ForEach(b.items, id: \.id) { x in row(s, x, at: q.firstIndex { $0.id == x.id } ?? 0) } }
+                if s.calendar != nil {
+                    HStack(spacing: 8) {
+                        Text(b.day.map(PushDay.name) ?? "还没有排到日子").fontWeight(.semibold)
+                        Text(b.day == nil ? "板块最近没有安排" : "\(b.items.count) 篇，约 \(b.minutes) 分钟" + (b.lack > 0 ? "，还差 \(b.lack) 篇" : "")).foregroundStyle(Color.inkSoft)
+                    }
+                    .font(.subheadline).padding(.horizontal, 4).padding(.top, 6)
+                }
+                Rows {
+                    ForEach(b.groups) { g in
+                        ForEach(Array(g.items.enumerated()), id: \.element.id) { i, x in
+                            VStack(alignment: .leading, spacing: 8) { if i == 0, !g.name.isEmpty { Text(g.name).font(.footnote.weight(.semibold)).foregroundStyle(Color.accentColor) }; row(s, x, at: i) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -141,32 +159,26 @@ struct SteerView: View {
                 HStack(spacing: 12) {
                     Text("\(i + 1)").font(.headline).monospacedDigit().foregroundStyle(Color.inkSoft).frame(width: 38, height: 38).background(Color.sunken, in: .rect(cornerRadius: 12, style: .continuous))
                     VStack(alignment: .leading, spacing: 8) {
-                        RowText(title: x.name, note: s.facts(x, topic: true))
+                        RowText(title: x.name, note: s.facts(x, topic: s.calendar == nil))
                         FlowTags { StageTag(stage: x.stage, auto: x.auto == true); Tag(x.pickedBy.map { "\($0) 指定" } ?? "系统自动选") }
                     }
                 }
             }
             .buttonStyle(.plain).simultaneousGesture(TapGesture().onEnded { model.reading = (s.queue ?? []).compactMap(\.articleId) })
             Menu {
-                if i > 0 { Button("上移", systemImage: "arrow.up") { move(s, i, i - 1) }; Button("移到最前面", systemImage: "arrow.up.to.line") { move(s, i, 0) } }
-                if i < (s.queue?.count ?? 0) - 1 { Button("下移", systemImage: "arrow.down") { move(s, i, i + 1) }; Button("移到最后面", systemImage: "arrow.down.to.line") { move(s, i, (s.queue?.count ?? 1) - 1) } }
+                let mine = s.mates(x), k = mine.firstIndex(of: x.id ?? 0) ?? 0, last = mine.count - 1
+                if k > 0 { Button("提前一篇", systemImage: "arrow.up") { move(s, x, to: k - 1) }; Button("这个板块里最先推", systemImage: "arrow.up.to.line") { move(s, x, to: 0) } }
+                if k < last { Button("推后一篇", systemImage: "arrow.down") { move(s, x, to: k + 1) }; Button("这个板块里最后推", systemImage: "arrow.down.to.line") { move(s, x, to: last) } }
                 Section("系统不会再自动选它，需要时可以重新指定") { Button("移出", systemImage: "minus.circle", role: .destructive) { drop(x) } }
             } label: { MoreIcon() }
             .accessibilityLabel("调整：\(x.name)").disabled(model.steerBusy)
         }
     }
 
-    private func pace(_ n: Int, from base: Int) async {
-        guard n != base else { return }
-        struct Body: Encodable { let perDay: Int, base: Int }
-        await model.steerWrite { try await model.api.write("PUT", "/learning-steer/pace", Body(perDay: n, base: base)); return "已改为每天 \(n) 篇" + (n > base ? "，翻译和复核也会相应增加" : "") }
-    }
-    private func move(_ s: Steer, _ from: Int, _ to: Int) {
+    private func move(_ s: Steer, _ x: SteerItem, to: Int) {
         struct Body: Encodable { let ids: [Int], base: [Int] }
-        let base = (s.queue ?? []).compactMap(\.id)
-        var ids = base
-        ids.insert(ids.remove(at: from), at: to)
-        Task { await model.steerWrite { try await model.api.write("PUT", "/learning-steer/queue", Body(ids: ids, base: base)); return "顺序已更新" } }
+        let b = Body(ids: s.moved(x, to: to), base: (s.queue ?? []).compactMap(\.id))
+        Task { await model.steerWrite { try await model.api.write("PUT", "/learning-steer/queue", b); return "顺序已更新" } }
     }
     private func drop(_ x: SteerItem) { Task { await model.dropFromQueue(x.id ?? 0) } }
 }
@@ -190,6 +202,161 @@ struct FlowTags: Layout {
             points.append(CGPoint(x: x, y: y)); x += w + spacing; line = max(line, h); most = max(most, x - spacing)
         }
         return (points, CGSize(width: most, height: y + line))
+    }
+}
+
+// MARK: 推送日历
+
+/// 五周日历：每格是日期和当天几篇，点进去按板块加减。
+struct PushCalendar: View {
+    let days: [Steer.Day]
+    var body: some View {
+        let lead = days.first.flatMap { PushDay.parts($0.day)?.weekday }.map { $0 - 1 } ?? 0
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 6) {
+            ForEach(PushDay.week, id: \.self) { Text($0).font(.footnote).foregroundStyle(Color.inkSoft).accessibilityHidden(true) }
+            ForEach(0..<lead, id: \.self) { _ in Color.clear.frame(height: 1).accessibilityHidden(true) }
+            ForEach(days) { x in NavigationLink(value: Route.steerDay(x.day)) { cell(x) }.buttonStyle(.plain) }
+        }
+        .card(padding: 12)
+    }
+    private func cell(_ x: Steer.Day) -> some View {
+        let p = PushDay.parts(x.day), n = x.slots.total, first = x.id == days.first?.id
+        return VStack(spacing: 1) {
+            Text(first ? "今天" : p?.day == 1 ? "\(p?.month ?? 0)月1" : "\(p?.day ?? 0)").font(first || p?.day == 1 ? .footnote.weight(.bold) : .callout.weight(n > 0 ? .bold : .regular)).monospacedDigit().frame(height: 20)
+            Text(n > 0 ? "\(n) 篇" : x.work ? "不推" : x.name ?? "不推").font(.caption2)
+        }
+        .lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(n > 0 ? Color.accentColor : Color.inkSoft).frame(maxWidth: .infinity, minHeight: 52)
+        .background(n > 0 ? Color.accentColor.opacity(0.12) : .clear, in: .rect(cornerRadius: 13, style: .continuous))
+        .overlay { if x.own { RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Color.accentColor, lineWidth: 1.5) } }
+        .contentShape(.rect).accessibilityElement(children: .ignore).accessibilityLabel("\(PushDay.name(x.day))，\(n > 0 ? "\(n) 篇" : "不推")，\(x.why)").accessibilityAddTraits(.isButton)
+    }
+}
+
+/// 各板块加减篇数。没有文章的板块加不了。
+struct SlotRows: View {
+    let topics: [Steer.Topic]
+    @Binding var slots: Slots
+    let hint: (Steer.Topic, Int) -> String
+    var body: some View {
+        Rows {
+            ForEach(topics) { t in
+                let n = slots[topic: t.id]
+                HStack(spacing: 4) {
+                    RowText(title: t.name, note: t.total == 0 ? "还没有文章" : hint(t, n))
+                    button("minus", "\(t.name)减一篇", n > 0) { slots[topic: t.id] = n - 1 }
+                    Text("\(n)").font(.title3.bold()).monospacedDigit().contentTransition(.numericText(value: Double(n))).frame(minWidth: 30).accessibilityLabel("\(t.name) \(n) 篇")
+                    button("plus", "\(t.name)加一篇", n < Slots.topicMax && slots.total < Slots.dayMax && (t.total > 0 || n > 0)) { slots[topic: t.id] = n + 1 }
+                }
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: slots)
+    }
+    private func button(_ icon: String, _ label: String, _ on: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { Image(systemName: icon).font(.body.weight(.semibold)).frame(width: 44, height: 44).background(Color.sunken, in: .rect(cornerRadius: 13, style: .continuous)) }
+            .buttonStyle(.plain).disabled(!on).opacity(on ? 1 : 0.35).accessibilityLabel(label)
+    }
+}
+
+/// 某一天：各板块几篇。改到一半被别人改过时不覆盖，先载入最新。
+struct SteerDayView: View {
+    @Environment(AppModel.self) private var model
+    let day: String
+    @State private var draft: Slots?
+    @State private var version = ""
+
+    var body: some View {
+        SteerGate { s in
+            if let x = s.calendar?.first(where: { $0.day == day }) { page(s, x) } else { ZStack { Backdrop(); ContentUnavailableView("这一天不在日历里", systemImage: "calendar") } }
+        }
+        .navigationTitle(PushDay.name(day)).navigationBarTitleDisplayMode(.inline)
+    }
+    private func page(_ s: Steer, _ x: Steer.Day) -> some View {
+        let slots = draft ?? x.slots, dirty = draft != nil && draft != x.slots, moved = draft != nil && version != x.version, mine = (s.queue ?? []).filter { $0.day == day }
+        return Page(spacing: 18) {
+            Text(x.why + (x.own ? x.setBy.map { "，\($0) 设定" } ?? "" : "") + (x.done.total > 0 ? "。已经推了 \(x.done.total) 篇，减少篇数不会撤回" : "")).font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
+            if moved { VStack(alignment: .leading, spacing: 10) { Text("你修改期间，别人改过这一天").foregroundStyle(Color.bad); Button("载入最新安排") { draft = nil } }.font(.subheadline).card(padding: 16) }
+            SlotRows(topics: s.topics ?? [], slots: Binding(get: { slots }, set: { if draft == nil { version = x.version }; draft = $0 })) { t, n in
+                let have = mine.count { $0.topicId == t.id } + x.done[topic: t.id]
+                return n > 0 && !dirty ? (have >= n ? "文章已排好" : "已排 \(have) 篇，还差 \(n - have) 篇") : "可选 \(t.fit) 篇"
+            }
+            .disabled(model.steerBusy)
+            Text(slots.total == 0 ? "这天不推送" : "这天共 \(slots.total) 篇" + (slots.total >= Slots.dayMax ? "，最多 \(Slots.dayMax) 篇" : "")).font(.subheadline).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
+            if !dirty {
+                HStack(spacing: 12) {
+                    if x.own { Button { save(nil, x.version) } label: { Text("恢复每周安排").frame(maxWidth: .infinity) } }
+                    if slots.total > 0 { Button { save([:], x.version) } label: { Text("这天不推").frame(maxWidth: .infinity) } }
+                }
+                .buttonStyle(.glass).controlSize(.large).disabled(model.steerBusy)
+            }
+            if !mine.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionTitle("这天的文章") { Text("\(mine.count) 篇").foregroundStyle(Color.inkSoft) }
+                    Rows { ForEach(mine, id: \.id) { q in NavigationLink(value: Route.steerRead(q.articleId ?? 0)) { HStack { RowText(title: q.name, note: s.facts(q, topic: true)); Chevron() } }.buttonStyle(.plain) } }
+                }
+            }
+        }
+        .refreshable { try? await model.loadSteer() }
+        .navigationBarBackButtonHidden(dirty)
+        .toolbar {
+            if dirty {
+                ToolbarItem(placement: .cancellationAction) { Button("取消", systemImage: "xmark") { draft = nil }.disabled(model.steerBusy) }
+                ToolbarItem(placement: .confirmationAction) { Button("保存", systemImage: "checkmark") { save(slots, version) }.disabled(moved || model.steerBusy) }
+            }
+        }
+    }
+    /// slots 为空表示这天不推，nil 表示恢复每周安排。失败时改到一半的内容还在。
+    private func save(_ slots: Slots?, _ version: String) {
+        struct Body: Encodable { let slots: OrNull<Slots>, version: String }
+        let b = Body(slots: OrNull(slots), version: version), day = day
+        Task { if await model.steerWrite({ try await model.api.write("PUT", "/learning-steer/days/\(day)", b); return slots.map { $0.total > 0 ? "这天推 \($0.total) 篇，已保存" : "这天不推送" } ?? "已恢复每周安排" }) { draft = nil } }
+    }
+}
+
+/// 每周安排：先选星期几，再按板块加减。
+struct SteerWeekView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: [String: Slots]?
+    @State private var version = ""
+    @State private var day = 1
+
+    var body: some View {
+        SteerGate { s in page(s, s.week ?? [:]) }
+            .navigationTitle("每周安排").navigationBarTitleDisplayMode(.inline)
+    }
+    private func page(_ s: Steer, _ saved: [String: Slots]) -> some View {
+        let week = draft ?? saved, slots = week["\(day)"] ?? [:], dirty = week.filter { $0.value.total > 0 } != saved.filter { $0.value.total > 0 }, moved = draft != nil && version != s.weekVersion
+        let put = { (w: [String: Slots]) in if draft == nil { version = s.weekVersion ?? "" }; draft = w }
+        return Page(spacing: 18) {
+            Text("法定节假日自动不推，单独安排过的日子不受影响" + (s.weekSetBy.map { "。\($0) 设定" } ?? "")).font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
+            if moved { VStack(alignment: .leading, spacing: 10) { Text("你填写期间，别人改过每周安排").foregroundStyle(Color.bad); Button("载入最新安排") { draft = nil } }.font(.subheadline).card(padding: 16) }
+            HStack(spacing: 6) {
+                ForEach(1...7, id: \.self) { k in
+                    let n = week["\(k)"]?.total ?? 0, on = k == day
+                    Button { day = k } label: {
+                        VStack(spacing: 2) { Text(PushDay.week[k - 1]).font(.subheadline).foregroundStyle(on ? Color.accentColor : Color.inkSoft); Text(n > 0 ? "\(n)" : "休").font(.title3.bold()).monospacedDigit() }
+                            .frame(maxWidth: .infinity, minHeight: 64).background(on ? Color.accentColor.opacity(0.14) : Color.surface, in: .rect(cornerRadius: 16, style: .continuous))
+                            .overlay { if on { RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.accentColor, lineWidth: 2) } }
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("周\(PushDay.week[k - 1])，\(n > 0 ? "\(n) 篇" : "不推")").accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            SectionTitle("周\(PushDay.week[day - 1])") { Text(slots.total == 0 ? "不推送" : "共 \(slots.total) 篇" + (slots.total >= Slots.dayMax ? "，最多 \(Slots.dayMax) 篇" : "")).foregroundStyle(Color.inkSoft) }
+            SlotRows(topics: s.topics ?? [], slots: Binding(get: { slots }, set: { var w = week; w["\(day)"] = $0; put(w) })) { t, _ in "可选 \(t.fit) 篇" }.disabled(model.steerBusy)
+            if slots.total > 0 { Button { var w = week; for k in 1...5 { w["\(k)"] = slots }; put(w); model.toast = "周一到周五已改成一样，保存后生效" } label: { Text("周一到周五都这样推").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large).disabled(model.steerBusy) }
+        }
+        .navigationBarBackButtonHidden(dirty)
+        .toolbar {
+            if dirty {
+                ToolbarItem(placement: .cancellationAction) { Button("取消", systemImage: "xmark") { draft = nil }.disabled(model.steerBusy) }
+                ToolbarItem(placement: .confirmationAction) { Button("保存", systemImage: "checkmark") { save(week) }.disabled(moved || model.steerBusy) }
+            }
+        }
+    }
+    private func save(_ week: [String: Slots]) {
+        struct Body: Encodable { let week: [String: Slots], version: String }
+        let b = Body(week: week, version: version)
+        Task { if await model.steerWrite({ try await model.api.write("PUT", "/learning-steer/week", b); return "每周安排已保存" }) { draft = nil; dismiss() } }
     }
 }
 
@@ -520,9 +687,9 @@ struct PlanView: View {
             Page(spacing: 22) {
                 if d.configured {
                     if let a = model.alerts.first { NavigationLink(value: Route.health) { Notice(icon: "flag", text: a.title + (model.alerts.count > 1 ? "，共 \(model.alerts.count) 项运行异常" : ""), tint: model.alerts.contains(where: \.isError) ? .bad : .accentColor) }.buttonStyle(.plain) }
-                    if d.enabled == true, ready < d.perDay ?? 1 { Notice(icon: "flag", text: "可发布的不够下一次发布，请先复核。") }
+                    if d.enabled == true, (d.missing ?? (d.perDay ?? 1) - ready) > 0 { Notice(icon: "flag", text: "\(d.nextDay.map(PushDay.name) ?? "下一次")的可发布文章不够，请先复核。") }
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionTitle("备稿") { Text(d.enabled == true ? "每天 \(d.perDay ?? 1) 篇" : "每日发布未开启").foregroundStyle(Color.inkSoft) }
+                        SectionTitle("备稿") { Text(d.enabled != true ? "每日发布未开启" : d.nextDay.map { "下次 \(PushDay.name($0))，\(d.perDay ?? 0) 篇" } ?? "最近没有安排").foregroundStyle(Color.inkSoft) }
                         if items.isEmpty { ContentUnavailableView("没有备稿", systemImage: "tray").card() } else { RowList(data: items) { x in HStack { RowText(title: x.title, note: "\(x.topic) · \(x.source)"); StageTag(stage: x.stage) } } }
                     }
                     VStack(alignment: .leading, spacing: 12) {

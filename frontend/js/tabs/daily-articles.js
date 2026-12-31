@@ -1,9 +1,11 @@
 import { api } from '../api.js';
 import '../md-lite.js?v=20261229-1';
+import '../topic-art.js?v=20261230-8';
+import '../push-plan.js?v=20261231-1';
 
 // 每日文章（QA Learn 已复核并发布的译文）：学习中心里的今日与往期、网页提示、管理员的备稿情况。
 // 标题和正文来自外部文章与模型译文，一律转义或经 MdLite 渲染。
-const { render, esc } = window.MdLite;
+const { render, esc } = window.MdLite, P = window.PushPlan;
 const DIFF = ['', '入门', '初级', '中级', '高级', '专家'];
 const STAGE = { ready: ['可发布', 'ok'], review: ['待复核', 'hot'], checking: ['自动检查中', ''], translating: ['翻译中', ''], queued: ['待翻译', ''], blocked: ['检查未通过', 'bad'] };
 const CHECK_MS = 10 * 60 * 1000;
@@ -27,13 +29,22 @@ const row = (x, today) => `<button type="button" class="dly-row" data-dly="${x.i
 function drawHome() {
   const el = $('dailyArticles'), d = st.home;
   if (!el) return;
-  el.hidden = !d?.configured || (!d.items.length && !['waiting', 'rest_day'].includes(d.state));
+  el.hidden = !d?.configured || (!d.items.length && !d.today_topics?.length && !['waiting', 'rest_day'].includes(d.state));
   if (el.hidden) { el.innerHTML = ''; return; }
-  const now = d.items.filter((x) => x.day === d.today), old = d.items.filter((x) => x.day !== d.today).slice(0, 3);
-  const none = d.state === 'waiting' ? `今日文章 ${esc(d.publish_at)} 发布` : d.state === 'rest_day' ? '今天休息，可以看看往期文章' : '今天没有新文章';
+  const t = P.today(d), old = d.items.filter((x) => x.day !== d.today).slice(0, 3), first = t.topics.flatMap((y) => y.items).find((x) => !x.read);
+  const name = (y) => `<span class="${y.items.length ? '' : 'soon'}">${esc(y.name)}<b>${y.items.length || y.coming}</b></span>`;
+  const later = t.coming ? (d.state === 'waiting' ? `${esc(d.publish_at)} 发布` : `还有 ${t.coming} 篇会陆续发布`) : '';
   el.innerHTML = `<div class="lrn-section-head"><h3>每日文章</h3>${d.items.length ? '<button type="button" class="dly-link" data-dly-list>全部往期</button>' : ''}</div>
-    <div class="dly-home">${now.length ? now.map((x) => `<button type="button" class="dly-today ${x.read ? 'done' : ''}" data-dly="${x.id}"><span>${tag(x.topic, 'hot')}${x.read ? tag('已读', 'ok') : ''}</span><strong>${esc(x.title)}</strong><small>${lvl(x.difficulty)}${esc([x.source, `约 ${Number(x.minutes) || 1} 分钟`].join(' · '))}</small><em>${x.read ? '再读一遍' : '开始阅读'}</em></button>`).join('') : `<div class="dly-wait"><svg class="ui-ic" aria-hidden="true"><use href="#i-clock"/></svg><b>${none}</b></div>`}
-    ${old.length ? `<div class="dly-old">${old.map((x) => row(x, d.today)).join('')}</div>` : ''}</div>`;
+    ${t.topics.length ? `<div class="dly-sum"><p><b>今天 ${t.count + t.coming} 篇</b><span>${[t.count && `约 ${t.minutes} 分钟`, t.count && (t.left ? (t.left < t.count ? `还有 ${t.left} 篇没读` : '') : '已全部读完'), later].filter(Boolean).join('，')}</span></p><div>${t.topics.map(name).join('')}</div></div>`
+      : `<div class="dly-wait"><svg class="ui-ic" aria-hidden="true"><use href="#i-clock"/></svg><b>${esc(P.quiet(d))}</b></div>`}
+    ${t.count ? `<div class="dly-board">${t.topics.filter((y) => y.items.length).map((y) => `<section><h4>${esc(y.name)}<span>${y.items.length} 篇${y.coming ? `，还有 ${y.coming} 篇稍后发布` : ''}</span></h4><div class="dly-cards">${y.items.map((x) => cardHtml(x, x === first)).join('')}</div></section>`).join('')}</div>` : ''}
+    ${old.length ? `<div class="dly-old">${old.map((x) => row(x, d.today)).join('')}</div>` : ''}`;
+  window.TopicArt?.scan(el);
+}
+/** 画面、配色由主题与编号决定，和手机上同一篇一样。没读过的第一篇用大图。 */
+function cardHtml(x, big) {
+  const art = x.topic_id >= 1 && x.topic_id <= 6 ? x.topic_id : 0;
+  return `<button type="button" class="dly-card ${big ? 'big' : ''} ${x.read ? 'done' : ''}" data-dly="${x.id}" style="${window.TopicArt.ink(art, x.id)}"><span class="art"><canvas data-art="${art}" data-seed="${x.id}" aria-hidden="true"></canvas></span><span class="txt"><strong>${esc(x.title)}</strong>${big && x.reason ? `<span class="why">${esc(x.reason)}</span>` : ''}<small>${lvl(x.difficulty)}${esc([x.source, `约 ${Number(x.minutes) || 1} 分钟`].join(' · '))}</small><em>${x.read ? '再读一遍' : '开始阅读'}</em></span>${x.read ? tag('已读', 'ok') : ''}</button>`;
 }
 async function loadHome() {
   try { st.home = await json('/daily-articles'); } catch { if (!st.home) st.home = { configured: false, items: [] }; }
@@ -106,14 +117,14 @@ const seen = (day) => { try { return localStorage.getItem(noticeKey()) === day; 
 const setSeen = (day) => { try { localStorage.setItem(noticeKey(), day); } catch { /* 无存储时本页内不再提示 */ } st.noticed = day; };
 function hideNotice() { $('dailyNotice')?.remove(); }
 function notify(d) {
-  const x = d.items.find((i) => !i.read);
+  const x = d.items.find((i) => !i.read), t = P.today(d);
   if (!x || seen(d.today) || st.noticed === d.today) return;
   setSeen(d.today);
   if ($('tab-learning') && !$('tab-learning').classList.contains('hidden')) return; // 已经在看学习中心
   hideNotice();
   const el = Object.assign(document.createElement('div'), { id: 'dailyNotice', className: 'dly-notice' });
   el.setAttribute('role', 'status');
-  el.innerHTML = `<small>今日文章 · ${esc(x.topic)}</small><strong>${esc(x.title)}</strong><div><button type="button" class="secondary" data-dly-close>稍后再看</button><button type="button" data-dly-go="${x.id}">阅读</button></div>`;
+  el.innerHTML = `<small>今天 ${t.count} 篇 · ${t.topics.filter((y) => y.items.length).map((y) => `${esc(y.name)} ${y.items.length}`).join('，')}</small><strong>${esc(x.title)}</strong><div><button type="button" class="secondary" data-dly-close>稍后再看</button><button type="button" data-dly-go="${x.id}">阅读</button></div>`;
   el.addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -177,10 +188,10 @@ export async function plan(el, top) {
   top.innerHTML = alertsHtml(h); el.innerHTML = d?.configured ? planHtml(d) : '';
 }
 function planHtml(d) {
-  const n = (k) => d.items.filter((x) => x.stage === k).length, ready = n('ready'), warn = d.enabled && ready < d.per_day;
+  const n = (k) => d.items.filter((x) => x.stage === k).length, ready = n('ready'), warn = d.enabled && (d.missing ?? d.per_day - ready) > 0;
   const parts = Object.entries(STAGE).filter(([k]) => n(k)).map(([k, [t]]) => `${n(k)} 篇${t}`);
   const ev = d.evaluation || {}, broken = d.sources.filter((s) => s.error || s.gap_at);
-  return `<details class="dly-plan ${warn ? 'warn' : ''}"><summary><b>来源与备稿</b><span>${d.enabled ? (parts.join('，') || '没有备稿') : '还没有开启每日发布'}${warn ? '。可发布的不够下一次发布，请先复核' : ''}${ev.paused ? '。AI 评估已暂停，需要处理' : ''}${broken.length ? `。${broken.length} 个来源同步异常` : ''}</span></summary>
+  return `<details class="dly-plan ${warn ? 'warn' : ''}"><summary><b>来源与备稿</b><span>${d.enabled ? (parts.join('，') || '没有备稿') : '还没有开启每日发布'}${warn ? `。${d.next_day ? P.name(d.next_day) : '下一次'}的可发布文章不够，请先复核` : ''}${ev.paused ? '。AI 评估已暂停，需要处理' : ''}${broken.length ? `。${broken.length} 个来源同步异常` : ''}</span></summary>
     ${d.items.length ? `<ol>${d.items.map((x) => `<li>${tag(...(STAGE[x.stage] || [x.stage]))}<span>${esc(x.title)}</span><small>${esc(x.topic)} · ${esc(x.source)}</small></li>`).join('')}</ol>` : ''}
     <table><thead><tr><th>来源</th><th>全部文章</th><th>还没拉取</th><th>最近同步</th></tr></thead><tbody>${d.sources.map((s) => `<tr><td>${esc(s.name)}</td><td>${s.total ?? '—'}</td><td>${s.remaining ?? '—'}</td><td>${s.error ? `失败：${esc(s.error)}` : esc(time(s.synced_at))}${s.gap_at ? '，中间可能有遗漏' : ''}</td></tr>`).join('')}</tbody></table>
     <p class="muted">今天 AI 评估 ${ev.used ?? 0} / ${ev.daily_calls ?? 0} 次${ev.enabled ? '' : '（未开启）'}</p></details>`;
