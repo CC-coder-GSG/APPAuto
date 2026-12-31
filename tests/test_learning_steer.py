@@ -19,6 +19,8 @@ WRITES = [
     ("put", "/learning-steer/queue", {"ids": [2, 1], "base": [1, 2]}, "steer_order"),
     ("delete", "/learning-steer/queue/3", None, "steer_drop"),
     ("put", "/learning-steer/articles/5/level", {"level": 1}, "steer_level"),
+    ("post", "/learning-steer/published/3/withdraw", {"reason": "译文意思反了"}, "steer_withdraw"),
+    ("post", "/learning-steer/published/3/restore", None, "steer_restore"),
     ("put", "/learning-steer/week", {"week": {"1": {"1": 1, "5": 2}, "6": {}}, "version": "17"}, "steer_week"),
     ("put", "/learning-steer/days/2027-01-04", {"slots": {"1": 2}, "version": ""}, "steer_day"),
     ("put", "/learning-steer/days/2027-01-05", {"slots": {}, "version": ""}, "steer_day"),
@@ -65,7 +67,7 @@ def steer(db_session, monkeypatch):
 
 
 def test_admin_only(steer):
-    for method, url, body, _ in [("get", "/learning-steer", None, ""), ("get", "/learning-steer/candidates", None, ""), ("get", "/learning-steer/articles/5", None, ""), ("get", "/learning-steer/similar", None, ""), *WRITES]:
+    for method, url, body, _ in [("get", "/learning-steer", None, ""), ("get", "/learning-steer/candidates", None, ""), ("get", "/learning-steer/articles/5", None, ""), ("get", "/learning-steer/similar", None, ""), ("get", "/learning-steer/published", None, ""), *WRITES]:
         assert steer.client.request(method, url, **({"json": body} if body else {})).status_code == 401
         assert steer.send(method, url, body, "member").status_code == 403
     assert steer.calls == []
@@ -116,6 +118,41 @@ def test_day_plan_is_forwarded_exactly(steer):
     n = len(steer.calls)
     r = steer.send("put", "/learning-steer/pace", {"per_day": 3, "base": 1})  # 没更新的 App
     assert r.status_code == 410 and "更新 App" in r.json()["detail"] and len(steer.calls) == n
+
+
+def test_evaluation_quota_is_optional(steer):
+    """旧版手机 App 不带每天评估几篇，不能因此被改掉。"""
+    assert steer.send("put", "/learning-steer/topics/1", TOPIC).status_code == 200
+    assert "eval_daily" not in steer.calls[-1]
+    steer.send("put", "/learning-steer/topics/1", {**TOPIC, "eval_daily": 0})
+    assert steer.calls[-1]["eval_daily"] == 0
+    n = len(steer.calls)
+    assert [steer.send("put", "/learning-steer/topics/1", {**TOPIC, "eval_daily": x}).status_code for x in (-1, 1000, "x")] == [422] * 3
+    assert len(steer.calls) == n
+    steer.state["reply"] = {"status": "eval_over"}
+    r = steer.send("put", "/learning-steer/topics/1", {**TOPIC, "eval_daily": 9})
+    assert r.status_code == 409 and "总次数" in r.json()["detail"]
+
+
+def test_withdraw_and_restore(steer):
+    from app.services import daily_article_service as das
+
+    steer.state["reply"] = {"status": "ok", "total": 1, "items": [{"id": 3, "title": "<b>x", "withdrawn_by": "omniqa:7:boss"}, {"id": 2, "withdrawn_by": None}]}
+    r = steer.send("get", "/learning-steer/published?offset=20").json()
+    assert [x["withdrawn_by"] for x in r["items"]] == ["boss", None] and steer.calls[-1]["offset"] == 20
+    steer.state["reply"] = {"status": "ok"}
+    das._cache[("list",)] = (0.0, {"status": "ok"})
+    assert steer.send("post", "/learning-steer/published/3/withdraw", {"reason": "  译文 \n 反了 "}).status_code == 200
+    assert (steer.calls[-1]["issue_id"], steer.calls[-1]["reason"]) == (3, "译文 反了") and not das._cache  # 读者马上看不到
+    n = len(steer.calls)
+    for body in ({}, {"reason": "短"}, {"reason": "   "}, {"reason": "长" * 201}):
+        assert steer.send("post", "/learning-steer/published/3/withdraw", body).status_code == 422
+    assert len(steer.calls) == n
+    steer.state["reply"] = {"status": "stale"}
+    assert "已经撤下" in steer.send("post", "/learning-steer/published/3/withdraw", {"reason": "译错了"}).json()["detail"]
+    assert "已经恢复" in steer.send("post", "/learning-steer/published/3/restore").json()["detail"]
+    steer.state["reply"] = {"status": "bad_request"}
+    assert steer.send("get", "/learning-steer/published").status_code == 503  # 还没有升级的 QA Learn
 
 
 def test_errors(steer):

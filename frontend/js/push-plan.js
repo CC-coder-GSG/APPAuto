@@ -12,7 +12,15 @@
   root.PushPlan = {
     MAX, DAY_MAX, WEEK, weekday, total,
     /** 这天还要推几篇：逐个板块算，换过板块的日子已推的不能抵别的板块。queued 是各板块已排好的篇数。 */
-    left(x, queued = {}) { return Object.entries(x?.slots || {}).reduce((s, [id, n]) => s + Math.max(0, Number(n) - (Number(x.done?.[id]) || 0) - (queued[id] || 0)), 0); },
+    left(x, queued = {}) { return Object.entries(x?.slots || {}).reduce((s, [id, n]) => s + (x.closed?.[id] ? 0 : Math.max(0, Number(n) - (Number(x.done?.[id]) || 0) - (queued[id] || 0))), 0); },
+    /** 这天到点时因为没有准备好而少推的板块。 */
+    skipped: (x, topics) => topics.filter((t) => x?.closed?.[t.id] && x.closed[t.id].want > x.closed[t.id].sent).map((t) => ({ id: t.id, name: t.name, lack: x.closed[t.id].want - x.closed[t.id].sent })),
+    /** 一个板块下次推送准备得怎么样：[标签, 样式, 说明]。 */
+    gap(g) {
+      if (g.ready >= g.want) return ["已备好", "ok", `${g.want} 篇可以推`];
+      const at = [g.reviewing && `${g.reviewing} 篇等你复核`, g.held && `${g.held} 篇等你判断是否重复`, g.working && `${g.working} 篇在翻译或检查`].filter(Boolean).join("，") || "还没有选出文章，指定一篇或调整方向";
+      return [g.ready ? `缺 ${g.want - g.ready} 篇` : "没有文章", "bad", at];
+    },
     /** 1月4日 周一 */
     name: (day) => `${parts(day)[1]}月${parts(day)[2]}日 周${WEEK[weekday(day) - 1]}`,
     date: (day) => parts(day)[2],

@@ -9,12 +9,13 @@
   <link rel="stylesheet" href="/static/learning.css?v=20261127-lrn-1">
   <link rel="stylesheet" href="/static/css/content-review.css?v=20261230-3">
   <link rel="stylesheet" href="/static/css/daily-articles.css?v=20261231-1">
-  <link rel="stylesheet" href="/static/css/learning-steer.css?v=20261231-2">
+  <link rel="stylesheet" href="/static/css/learning-steer.css?v=20261231-3">
+  <link rel="stylesheet" href="/static/css/learning-quiz-ai.css?v=20261231-1">
   <script src="/static/vendor/echarts.min.js"></script>
   <script src="/static/vendor/html2pdf.bundle.min.js"></script>
   <script src="/static/vendor/xlsx.full.min.js"></script>
   <script src="/static/js/select-memory.js?v=20260622-1"></script>
-  <script type="module" src="/static/js/app.js?v=20261231-plan-1"></script>
+  <script type="module" src="/static/js/app.js?v=20261231-quiz-1"></script>
   <script src="/static/js/weave-motion.js?v=20261230-hub-2" defer></script>
   <script src="/static/js/shell.js?v=20261230-hub-2" defer></script>
   <script>
@@ -425,9 +426,11 @@
       <button type="button" role="tab" data-hub="home" class="active" aria-selected="true" aria-controls="learningHome"><svg class="ui-ic" aria-hidden="true"><use href="#i-book"/></svg>学习内容</button>
       <button type="button" role="tab" data-hub="steer" aria-selected="false" aria-controls="learningSteerView" tabindex="-1"><svg class="ui-ic" aria-hidden="true"><use href="#i-compass"/></svg>学习安排</button>
       <button type="button" role="tab" data-hub="review" aria-selected="false" aria-controls="learningReviewView" tabindex="-1"><svg class="ui-ic" aria-hidden="true"><use href="#i-edit"/></svg>内容复核<span id="tabContentReviewBadge" class="nav-badge hidden"></span></button>
+      <button type="button" role="tab" data-hub="quiz" aria-selected="false" aria-controls="learningQuizAiView" tabindex="-1"><svg class="ui-ic" aria-hidden="true"><use href="#i-check"/></svg>AI 出题</button>
     </div>
     <div id="learningSteerView" class="hidden" role="tabpanel" aria-label="学习安排"><div id="learningAlerts"></div><div id="learningSteerRoot"></div><div id="learningPlan"></div></div>
     <div id="learningReviewView" class="hidden" role="tabpanel" aria-label="内容复核"><div id="contentReviewRoot" class="crv"></div></div>
+    <div id="learningQuizAiView" class="hidden" role="tabpanel" aria-label="AI 出题"><div id="learningQuizAiRoot"></div></div>
 
     <div id="learningHome" class="lrn-home">
       <div id="learningTodo" class="lrn-todo" hidden></div>
@@ -2239,7 +2242,7 @@
 
 </div>
 
-<script src="/static/learning.js?v=20261230-hub-2"></script>
+<script src="/static/learning.js?v=20261231-hub-3"></script>
 <script>
 // 企业微信清单链接（#build-verify=<id>）：页面一加载就暂存到本标签页，之后无论从哪条路径跳登录页（未登录 / 登录过期的 401 / SSE 401），登录回来都能接着打开；build-verify-drawer.js 打开后清除
 if(/^#build-verify=\d+$/.test(location.hash)) sessionStorage.setItem('omniqa.pendingHash', location.hash);

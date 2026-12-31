@@ -345,5 +345,7 @@ canvas[data-art].on { opacity: 1; }
 
 /* 疑似重复：两篇一组 */
 .list.sim { margin-bottom: 14px; } .sim .kind { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; } .sim .kind span { font-weight: 400; color: var(--faint); }
-.sim .row .d { -webkit-line-clamp: 4; } .sim .h.gone { color: var(--faint); text-decoration: line-through; }
+.sim .row .d { -webkit-line-clamp: 4; } .h.gone { color: var(--faint); text-decoration: line-through; }
 .sim .pick { padding: 0 16px 14px; } .sim .pick .btn { width: 100%; } .sim .pick .s { display: block; margin-top: 6px; font-size: 13px; color: var(--faint); } .sim .pick:last-child { padding-top: 14px; box-shadow: inset 0 1px 0 var(--line); } .sim .pick + .row { box-shadow: inset 0 1px 0 var(--line); }
+/* AI 出题 */
+.ans.off > :not(.hd) { opacity: .4; } .ans .hd .btn { flex: none; } .opts { margin: 0; padding-left: 1.6em; font-size: 15.5px; line-height: 1.7; } .opts li { padding: 3px 0; overflow-wrap: anywhere; } .opts .yes { color: #2c6e49; font-weight: 600; } .opts b { margin-left: 8px; font-size: 12.5px; }

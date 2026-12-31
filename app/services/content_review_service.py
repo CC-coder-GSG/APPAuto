@@ -167,6 +167,8 @@ class ContentReviewService:
             }
         if status == "unchanged":
             return {"status": "unchanged", "message": "内容没有变化"}
+        if status == "revising":
+            raise HTTPException(status_code=409, detail=f"这篇已经有更新的一版（编号 {body.get('document_id')}），请在那一版上修改")
         if status in ("stale", "not_found", "not_reviewable"):
             raise HTTPException(status_code=409, detail="这份译文已被处理或修改过，请刷新后在最新版本上修改")
         if status == "bad_request":

@@ -36,6 +36,7 @@ class TopicPayload(BaseModel):
     level_max: int = Field(ge=1, le=5)
     directions: list[int] = Field(max_length=20)
     allow_code: bool
+    eval_daily: Optional[int] = Field(default=None, ge=0, le=999)  # 每天评估几篇；旧版手机 App 不带
     version: Version
 
     @model_validator(mode="after")
@@ -83,6 +84,17 @@ class AutoPayload(BaseModel):
     score: Optional[int] = Field(ge=60, le=100)  # 空表示关闭自动通过
     marks: int = Field(ge=0, le=20)
     version: Version
+
+
+class WithdrawPayload(BaseModel):
+    reason: str = Field(min_length=2, max_length=200)
+
+    @model_validator(mode="after")
+    def check(self):
+        self.reason = " ".join(self.reason.split())
+        if len(self.reason) < 2:
+            raise ValueError("请写明撤下的原因")
+        return self
 
 
 class SimilarRulePayload(BaseModel):
@@ -160,7 +172,7 @@ def retry_similar(user: User = Depends(admin), db: Session = Depends(get_db)):
 
 @router.put("/topics/{topic_id}")
 def set_topic(payload: TopicPayload, topic_id: int = Path(ge=1, le=99), user: User = Depends(admin), db: Session = Depends(get_db)):
-    return LearningSteerService(db).write("set", user, topic_id, topic=topic_id, **payload.model_dump())
+    return LearningSteerService(db).write("set", user, topic_id, topic=topic_id, **{k: v for k, v in payload.model_dump().items() if k != "eval_daily" or v is not None})
 
 
 @router.put("/week")
@@ -197,6 +209,21 @@ def reorder(payload: OrderPayload, user: User = Depends(admin), db: Session = De
 @router.delete("/queue/{issue_id}")
 def remove(issue_id: int = Path(ge=1, le=MAX_ID), user: User = Depends(admin), db: Session = Depends(get_db)):
     return LearningSteerService(db).write("drop", user, issue_id, issue_id=issue_id)
+
+
+@router.get("/published")
+def published(offset: int = Query(default=0, ge=0, le=100000), _: User = Depends(admin), db: Session = Depends(get_db)):
+    return LearningSteerService(db).published(offset)
+
+
+@router.post("/published/{issue_id}/withdraw")
+def withdraw(payload: WithdrawPayload, issue_id: int = Path(ge=1, le=MAX_ID), user: User = Depends(admin), db: Session = Depends(get_db)):
+    return LearningSteerService(db).write("withdraw", user, issue_id, issue_id=issue_id, reason=payload.reason)
+
+
+@router.post("/published/{issue_id}/restore")
+def restore(issue_id: int = Path(ge=1, le=MAX_ID), user: User = Depends(admin), db: Session = Depends(get_db)):
+    return LearningSteerService(db).write("restore", user, issue_id, issue_id=issue_id)
 
 
 @router.put("/articles/{article_id}/level")

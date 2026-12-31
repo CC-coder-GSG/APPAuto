@@ -84,6 +84,15 @@ const steer = { configured: true, supported: true, enabled: false, per_day: 1, p
       const badge = () => page.textContent('#tabLearningBadge'); await page.waitForFunction(() => document.getElementById('tabLearningBadge').textContent === '3'); mode = 'fail'; await page.evaluate(() => window.OmniQAContentReviewTab.refreshBadge()); assert.equal(await badge(), '3');
       mode = 'slow'; await page.evaluate(() => { window.OmniQAContentReviewTab.refreshBadge(); }); while (!free) await page.waitForTimeout(20); await page.evaluate(() => window.OmniQAContentReviewTab.refreshBadge()); free(); await page.waitForTimeout(150); assert.equal(await badge(), '3');
     },
+    async '人工通过的译文可以再改；已有新版本时去新版改'() {
+      let x = doc(7, { gate_status: 'ready', audit_id: 'a7', review: { decision: 'allow', reviewer: '王敏', reviewed_at: '2026-12-30T10:00:00Z', reason: '准确' } }); const { page, calls } = await open('admin', 1440, { 'GET /content-review/items': () => ({ configured: true, pending_count: 0, items: [x] }), 'GET /content-review/items/7': () => x });
+      await page.evaluate(() => { window.OmniQAContentReviewTab.focus(7, 'all'); return showTab('content-review'); }); await page.waitForSelector('[data-edit=start]'); assert.ok((await page.innerText('.crv-main')).includes('已经通过的译文也可以再改')); assert.equal(await page.locator('[data-decide=allow]').count(), 0); await page.click('[data-edit=start]'); await page.fill('[data-sec="1"]', '改过的正文'); await page.click('[data-edit=save]'); await page.waitForTimeout(200); assert.ok(calls.some((c) => c[0] === 'POST' && c[1].endsWith('/revision')));
+      x = { ...x, siblings: [{ document_id: 9, translation_version: '1.0.1-r1', gate_status: 'review' }] }; const b = await open('admin', 1440, { 'GET /content-review/items': () => ({ configured: true, pending_count: 0, items: [x] }), 'GET /content-review/items/7': () => x }); await b.page.evaluate(() => { window.OmniQAContentReviewTab.focus(7, 'all'); return showTab('content-review'); }); await b.page.waitForSelector('.crv-pair'); assert.equal(await b.page.locator('[data-edit=start]').count(), 0);
+    },
+    async 'AI 出题分页：只有管理员看得到，窄屏不溢出'() {
+      const { page } = await open('admin', 390, { 'GET /learning-quiz-ai': () => ({ supported: true, enabled: true, paused: null, daily: 20, used: 0, total: 0, items: [] }) }); await page.evaluate(() => showTab('learning')); await page.click('[data-hub=quiz]'); await page.waitForSelector('#learningQuizAiRoot [data-new]'); assert.ok(await page.isHidden('#learningHome')); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const u = await open('user'); await u.page.evaluate(() => showTab('learning')); assert.ok(await u.page.isHidden('[data-hub=quiz]'));
+    },
     async '窄屏三个分页都不横向溢出'() { const { page } = await open('admin', 390); for (const v of ['learning', 'learning-steer', 'content-review']) { await page.evaluate((x) => showTab(x), v); await page.waitForTimeout(300); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), v); } },
   };
   let bad = 0;

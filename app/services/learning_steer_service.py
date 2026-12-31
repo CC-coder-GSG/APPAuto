@@ -15,6 +15,7 @@ from app.models import User
 from app.services import qa_learn_client
 from app.services.audit_service import audit
 from app.services.content_review_service import _reviewer_name, is_configured
+from app.services.daily_article_service import clear_cache
 
 logger = logging.getLogger(__name__)
 
@@ -23,12 +24,18 @@ ERRORS = {
     "stale": (409, "刚刚有别人改过，页面已更新，请核对后再操作"),
     "already_published": (409, "这篇文章已经推送过了"),
     "day_full": (409, "加上今天已经推送的，一天不能超过 10 篇，请减少后再保存"),
+    "eval_over": (409, "各板块加起来超过了每天能评估的总次数，请先把别的板块调低"),
+    "quiz_off": (409, "AI 出题还没有开启"),
+    "quiz_gone": (404, "这次出题已经删除，请刷新后再看"),
     "bad_request": (400, "提交的内容不完整，请检查后重试"),
 }
 
 # 同一个状态在个别操作里的意思不同，说得更具体些
 SPECIFIC = {
     ("similar_decide", "already_published"): (409, "要去掉的那篇已经推送过，只能留它，或者两篇都留"),
+    ("withdraw", "stale"): (409, "这篇已经撤下了，请刷新"),
+    ("restore", "stale"): (409, "这篇已经恢复了，请刷新"),
+    ("quiz_new", "not_found"): (409, "选的文章里有的刚被撤下，请重新选择"),
     ("similar_decide", "not_found"): (404, "这一组已经不在了，可能原文有更新，请刷新后再看"),
 }
 
@@ -91,10 +98,22 @@ class LearningSteerService:
             x["decided_by"] = _reviewer_name(x["decided_by"]) if x.get("decided_by") else None
         return out
 
+    def published(self, offset: int) -> dict:
+        """推送过的文章，含撤下的。"""
+        body = self._call("published", offset=offset)
+        if body["status"] == "bad_request":  # 编号已校验过，只可能是还没有升级的 QA Learn
+            raise HTTPException(status_code=503, detail="QA Learn 还没有升级到可以撤下文章的版本")
+        out = self._body(body)
+        for x in out.get("items") or []:
+            x["withdrawn_by"] = _reviewer_name(x["withdrawn_by"]) if x.get("withdrawn_by") else None
+        return out
+
     def write(self, op: str, actor: User, target: Any, **data: Any) -> dict:
         body = self._call(op, user_id=actor.id, username=actor.username, **data)
         if op == "pin" and body["status"] == "already_pinned":  # 重复点击
             return {"status": "ok", "dropped": 0}
         self._body(body, op)
+        if op in ("withdraw", "restore", "day"):
+            clear_cache()  # 读者马上看到
         audit(self.db, action=f"learning_steer.{op}", target_type="qa_learn_steer", actor_id=actor.id, target_id=str(target), detail=str(data)[:500])
         return {"status": "ok", "dropped": (body.get("plan") or {}).get("dropped") or 0}

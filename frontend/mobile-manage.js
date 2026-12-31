@@ -74,7 +74,9 @@ window.MobileManage = function (M) {
         <div class="list">${d.calendar ? `<a class="row" href="#/steer/week"><span class="m"><span class="h">每周安排</span><span class="s">${`${P.weekText(d.week)}，节假日不推`}</span></span>${ic("next")}</a>` : ""}${d.auto ? `<a class="row" href="#/steer/auto"><span class="m"><span class="h">自动通过</span><span class="s">${esc(autoNow(d.auto))}</span></span>${ic("next")}</a>` : ""}
           ${d.auto?.unseen ? `<button class="row" data-act="unseen"><span class="m"><span class="h">${Number(d.auto.unseen)} 篇自动通过的还没人看过</span></span>${ic("next")}</button>` : ""}
           ${d.similar ? `<a class="row" href="#/steer/similar"><span class="m"><span class="h">疑似重复</span><span class="s">${esc(W.trouble(d.similar) || W.rule(d.similar))}</span></span>${d.similar.pending ? `<span class="val">${num(d.similar.pending)} 组</span>` : ""}${ic("next")}</a>` : ""}
+          ${d.gaps ? `<a class="row" href="#/steer/sent"><span class="m"><span class="h">推送过的文章</span><span class="s">撤下、恢复或修改</span></span>${ic("next")}</a><a class="row" href="#/steer/quiz"><span class="m"><span class="h">AI 出题</span><span class="s">根据学过的文章出题，挑选后再用</span></span>${ic("next")}</a>` : ""}
           <div class="row"><span class="m"><span class="h">AI 分级</span><span class="s">${g.paused ? `已暂停：${esc(g.paused)}` : !g.waiting ? "全部完成" : g.enabled ? `还有 ${Number(g.waiting)} 篇在排队` : `还有 ${Number(g.waiting)} 篇，AI 分级未开启`}</span></span><span class="val">${Number(g.graded)} / ${g.graded + g.waiting}</span></div></div>
+        ${d.gaps?.length ? `<div class="sec"><h2>各板块准备情况</h2></div><p class="hint" style="margin:0 0 10px">到推送时还没准备好的板块，当天就不推，其他板块照常。</p><div class="list">${d.gaps.map((g) => { const [t, c, why] = P.gap(g); return `<a class="row" href="#${g.reviewing && c === "bad" ? "/review" : `/steer/topic/${Number(g.topic_id)}`}"><span class="m"><span class="h">${esc(topicOf(g.topic_id)?.name)}</span><span class="s">${P.name(g.day)}，${esc(why)}</span></span>${tagOf([t, c])}${ic("next")}</a>`; }).join("")}</div>` : ""}
         ${d.calendar ? `<div class="sec"><h2>推送日历</h2><span>点某一天单独安排</span></div>${calendar(d)}` : ""}
         <div class="sec"><h2>接下来推送</h2><span>${d.queue.length} 篇</span></div>
         ${d.queue.length ? queueHtml(d) : empty("还没有排任何文章", "从下面的板块里选一篇")}
@@ -113,23 +115,24 @@ window.MobileManage = function (M) {
     if (!now()) return go("/steer", true);
     let e = null;
     const paint = () => {
-      const d = st.d, x = now(), slots = e?.slots || x.slots, sum = P.total(slots), dirty = e && !P.same(e.slots, x.slots), moved = e && e.ver !== x.version, done = P.total(x.done), mine = d.queue.filter((q) => q.day === day);
+      const d = st.d, x = now(), slots = e?.slots || x.slots, sum = P.total(slots), dirty = e && !P.same(e.slots, x.slots), moved = e && e.ver !== x.version, done = P.total(x.done), mine = d.queue.filter((q) => q.day === day), skip = dirty ? [] : P.skipped(x, d.topics);
       ctx.draw(`${navbar(P.name(day), "/steer")}<p class="hint" style="margin:4px 0 14px">${esc(P.why(x))}${x.own && x.set_by ? `，${esc(x.set_by)} 设定` : ""}${done ? `。已经推了 ${done} 篇，减少篇数不会撤回` : ""}</p>
+        ${skip.length ? `<div class="notice">${ic("flag")}<div>到推送时间还没准备好，已跳过：${skip.map((t) => `${esc(t.name)} ${t.lack} 篇`).join("、")}</div><button class="btn quiet" data-act="late">现在补推</button></div>` : ""}
         ${moved ? '<p class="err" role="alert">你修改期间，别人改过这一天</p><button class="btn quiet wide" data-act="reset" style="margin:8px 0 14px">载入最新安排</button>' : ""}
-        <div class="list">${d.topics.map((t) => { const n = Number(slots[t.id]) || 0, have = mine.filter((q) => q.topic_id === t.id).length + (Number(x.done[t.id]) || 0); return slotRow(t, n, sum, !t.total ? "还没有文章" : n && !dirty ? (have >= n ? "文章已排好" : `已排 ${have} 篇，还差 ${n - have} 篇`) : `可选 ${Number(t.fit)} 篇`); }).join("")}</div>
+        <div class="list">${d.topics.map((t) => { const n = Number(slots[t.id]) || 0, have = mine.filter((q) => q.topic_id === t.id).length + (Number(x.done[t.id]) || 0); return slotRow(t, n, sum, !t.total ? "还没有文章" : x.closed?.[t.id] && !dirty ? `推了 ${Number(x.closed[t.id].sent)} 篇` : n && !dirty ? (have >= n ? "文章已排好" : `已排 ${have} 篇，还差 ${n - have} 篇`) : `可选 ${Number(t.fit)} 篇`); }).join("")}</div>
         <p class="hint" style="margin:10px 4px 0">${sum ? `这天共 ${sum} 篇${sum >= P.DAY_MAX ? "，最多 10 篇" : ""}` : "这天不推送"}</p>
         ${dirty ? `<div class="btns"><button class="btn quiet" data-act="reset">取消</button><button class="btn" data-act="save" ${moved ? "disabled" : ""}>保存</button></div>` : `<div class="btns">${x.own ? '<button class="btn quiet" data-act="week">恢复每周安排</button>' : ""}${sum ? '<button class="btn quiet" data-act="off">这天不推</button>' : ""}</div>`}
         ${mine.length ? `<div class="sec"><h2>这天的文章</h2><span>${mine.length} 篇</span></div><div class="list">${mine.map((q) => `<a class="row" href="#/steer/read/${q.article_id}"><span class="m"><span class="h">${esc(label(q))}</span><span class="s">${facts(q, [topicOf(q.topic_id)?.name])}</span></span>${ic("next")}</a>`).join("")}</div>` : ""}`);
     };
-    const save = async (b, slots, version) => {
-      if (await steerWrite(b, () => send("PUT", `/learning-steer/days/${day}`, { slots, version }), () => (slots === null ? "已恢复每周安排" : P.total(slots) ? `这天推 ${P.total(slots)} 篇，已保存` : "这天不推送"))) e = null;
+    const save = async (b, slots, version, done) => {
+      if (await steerWrite(b, () => send("PUT", `/learning-steer/days/${day}`, { slots, version }), () => (done ? done : slots === null ? "已恢复每周安排" : P.total(slots) ? `这天推 ${P.total(slots)} 篇，已保存` : "这天不推送"))) e = null;
       if (ctx.live()) { if (now()) paint(); else go("/steer", true); }
     };
     page({
       sync: async () => { await loadSteer(); if (ctx.live()) { if (now()) paint(); else go("/steer", true); } },
       on: {
         slot: (b) => { if (busy) return; const x = now(), cur = e || { slots: x.slots, ver: x.version }, id = b.dataset.id, d = b.dataset.d; e = { ...cur, slots: P.put(cur.slots, id, (Number(cur.slots[id]) || 0) + Number(d)) }; paint(); $(`[data-act=slot][data-id="${id}"][data-d="${d}"]`)?.focus(); },
-        reset: () => { if (busy) return; e = null; paint(); }, save: (b) => save(b, e.slots, e.ver), off: (b) => save(b, {}, now().version), week: (b) => save(b, null, now().version),
+        reset: () => { if (busy) return; e = null; paint(); }, save: (b) => save(b, e.slots, e.ver), off: (b) => save(b, {}, now().version), late: (b) => save(b, now().slots, now().version, "几分钟内会补推已准备好的文章"), week: (b) => save(b, null, now().version),
       },
     });
     st.ids = [];
@@ -300,7 +303,8 @@ window.MobileManage = function (M) {
     }
     function paint() {
       const t = topicOf(id);
-      ctx.draw(`${navbar(t.name, "/steer")}<div class="list"><a class="row" href="#/steer/topic/${id}/way"><span class="lead">${ic("steer")}</span><span class="m"><span class="h">调整方向</span><span class="s">${esc(wayText(t))}${t.steered_by ? `，${esc(t.steered_by)} 设定` : ""}</span></span>${ic("next")}</a></div>
+      const ev = t.evaluation;
+      ctx.draw(`${navbar(t.name, "/steer")}<div class="list"><a class="row" href="#/steer/topic/${id}/way"><span class="lead">${ic("steer")}</span><span class="m"><span class="h">调整方向</span><span class="s">${esc(wayText(t))}${t.steered_by ? `，${esc(t.steered_by)} 设定` : ""}</span></span>${ic("next")}</a>${ev ? `<div class="row"><span class="m"><span class="h">今天评估新文章</span><span class="s">${ev.waiting ? `还有 ${num(ev.waiting)} 篇没评估过` : "没有等待评估的"}</span></span><span class="val">${num(ev.used)} / ${num(ev.daily)}</span></div>` : ""}</div>
         ${t.total ? `<div class="levels" role="group" aria-label="按难度筛选">${t.levels.map((l) => `<button data-act="level" data-v="${l.level}" aria-pressed="${String(l.level) === f.level}" ${l.left || String(l.level) === f.level ? "" : "disabled"}><span>${LV(l.level)}</span><b>${l.left}</b><small>${l.published ? `已推 ${l.published}` : l.level === t.next_level ? "接下来" : ""}</small></button>`).join("")}</div>
         <label class="search">${ic("search")}<input id="sq" type="search" maxlength="100" placeholder="搜索标题或简介" aria-label="搜索标题或简介" value="${esc(f.q)}"></label>
         <div class="list" style="margin-bottom:16px">${pickRow("dir", "方向", [["", "全部"], ...t.options.map((o) => [o.id, `${o.name}（${o.left}）`])], f.direction)}${flip("fits", f.fits, "只看符合方向的")}</div><div id="found" aria-live="polite">${listHtml()}</div>` : `<div style="height:14px"></div>${empty("这个板块还没有通过评估的文章", "方向可以先定好，采集到合适的文章后会出现在这里")}`}`);
@@ -324,13 +328,14 @@ window.MobileManage = function (M) {
     st.d = null;
     if (!(await need(ctx, "调整方向", parent))) return;
     if (!topicOf(id)) return go("/steer", true);
-    const draft = () => { const t = topicOf(id); return { active: t.active, allow_code: t.allow_code, level_min: t.level_min, level_max: t.level_max, directions: [...t.directions], version: String(t.version) }; };
+    const draft = () => { const t = topicOf(id); return { active: t.active, allow_code: t.allow_code, level_min: t.level_min, level_max: t.level_max, directions: [...t.directions], ...(t.evaluation ? { eval_daily: t.evaluation.daily } : {}), version: String(t.version) }; };
+    const room = () => Math.max(0, st.d.eval_cap - st.d.topics.reduce((s, x) => s + (x.id === id ? 0 : x.evaluation.daily), 0)); // 各板块合计不能超过每天的总次数
     let e = draft();
     function paint() {
       const t = topicOf(id), moved = String(t.version) !== e.version;
       app.className = "no-tabs has-actions";
       ctx.draw(`${navbar(`${t.name}的方向`, parent)}${moved ? `<div class="notice" role="alert"><div>你填写期间，这个板块的方向已被改为“${esc(wayText(t))}”。请载入最新设置后再改。</div><button class="btn quiet" data-act="latest">载入</button></div>` : ""}
-        <div class="list">${flip("active", e.active, "推送这个板块", "关掉后系统不再自动选")}${flip("allow_code", e.allow_code, "可以推需要懂代码的", "关掉后只推不用写代码的")}${pickRow("level_min", "最低难度", ALL.map((i) => [i, LV(i)]), e.level_min)}${pickRow("level_max", "最高难度", ALL.map((i) => [i, LV(i)]), e.level_max)}</div>
+        <div class="list">${flip("active", e.active, "推送这个板块", "关掉后系统不再自动选")}${flip("allow_code", e.allow_code, "可以推需要懂代码的", "关掉后只推不用写代码的")}${pickRow("level_min", "最低难度", ALL.map((i) => [i, LV(i)]), e.level_min)}${pickRow("level_max", "最高难度", ALL.map((i) => [i, LV(i)]), e.level_max)}${t.evaluation ? pickRow("eval_daily", "每天评估新文章", Array.from({ length: Math.max(room(), e.eval_daily) + 1 }, (_, i) => [i, `${i} 篇`]), e.eval_daily, false, `每天总共 ${num(st.d.eval_cap)} 篇，各板块分开算`) : ""}</div>
         ${t.options.length ? `<div class="sec"><h2>只推这些方向</h2><span>都不选表示不限</span></div><div class="list">${t.options.map((o) => `<button class="row" role="checkbox" aria-checked="${e.directions.includes(o.id)}" data-act="dir" data-id="${o.id}"><span class="box" aria-hidden="true">${ic("check")}</span><span class="m"><span class="h">${esc(o.name)}</span><span class="s">${esc(o.hint)}</span></span><span class="val">${Number(o.left)} 篇</span></button>`).join("")}</div>` : ""}
         <p class="hint">系统自动选的会按新方向调整，你指定的不受影响。</p><div class="actions"><div><button class="btn" data-act="save" ${moved ? "disabled" : ""}>保存方向</button></div></div>`);
     }
@@ -343,7 +348,7 @@ window.MobileManage = function (M) {
           if (await steerWrite(b, () => send("PUT", `/learning-steer/topics/${id}`, e), (r) => `方向已保存${r.dropped ? `，撤下 ${r.dropped} 篇不符合的` : ""}`)) { if (st.f) st.f.items = null; if (ctx.live()) back(parent); } else if (ctx.live()) paint();
         },
       },
-      change: (x) => { if (x.target.id.startsWith("level_")) e[x.target.id] = Number(x.target.value); },
+      change: (x) => { if (x.target.id.startsWith("level_") || x.target.id === "eval_daily") e[x.target.id] = Number(x.target.value); },
     });
     paint();
   }
@@ -378,6 +383,116 @@ window.MobileManage = function (M) {
       change: async (e) => { if (e.target.id === "level") { await steerWrite(e.target, () => send("PUT", `/learning-steer/articles/${id}/level`, { level: Number(e.target.value) }), () => "难度已更正，AI 不会再改"); await again(); } },
     });
     paint();
+  }
+  // ── 推送过的文章 ──
+  async function steerSent(ctx) {
+    if (!(await need(ctx, "推送过的文章", "/steer"))) return;
+    let d = st.sent || null, error = "", seq = 0;
+    const row = (x) => `<div class="row two"><a href="#/steer/read/${x.article_id}"><span class="m"><span class="h ${x.withdrawn ? "gone" : ""}">${esc(x.title)}</span><span class="s">${[P.name(x.day), topicOf(x.topic_id)?.name, x.source].filter(Boolean).map(esc).join(" · ")}</span>${x.withdrawn && x.reason ? `<span class="s">${esc(x.withdrawn_by || "")}：${esc(x.reason)}</span>` : ""}${x.withdrawn || x.revision || !(x.reviewed || x.original) ? `<span class="tags">${x.withdrawn ? tagOf(["已撤下", "bad"]) : ""}${x.revision ? tagOf(["有修改稿", "hot"]) : ""}${x.reviewed || x.original ? "" : tagOf(["没有人工复核", ""])}</span>` : ""}</span></a><button class="more" data-act="sent" data-id="${x.id}" aria-label="处理：${esc(x.title)}">${ic("more")}</button></div>`;
+    const paint = () => ctx.draw(`${navbar("推送过的文章", "/steer")}<p class="hint" style="margin:4px 0 14px">有问题的可以撤下或修改。撤下后读者马上看不到，不会自动换一篇补上。</p>
+      ${error ? empty(error) : !d ? skeleton : d.items.length ? `<div class="list">${d.items.map(row).join("")}</div>${d.items.length < d.total ? '<button class="btn quiet wide" data-act="more" style="margin-top:14px">更早的</button>' : ""}` : empty("还没有推送过文章")}`);
+    async function load(more) {
+      const my = ++seq;
+      try {
+        const got = await getJson(`/learning-steer/published${more ? `?offset=${d.items.length}` : ""}`);
+        if (my !== seq) return;
+        if (more) { const had = new Set(d.items.map((x) => x.id)); got.items = d.items.concat(got.items.filter((x) => !had.has(x.id))); }
+        d = st.sent = { ...got, items: got.items || [] }; error = "";
+      } catch (e) { if (e.auth || my !== seq) return; if (d) toast(e.message); else error = e.message; }
+      if (ctx.live()) paint();
+    }
+    page({
+      sync: () => load(),
+      on: {
+        more: (b) => { b.disabled = true; load(true); },
+        sent: async (b) => {
+          const x = d.items.find((y) => y.id === Number(b.dataset.id));
+          const k = await menu(x.title, [x.revision ? ["fix", "复核修改稿", "通过后读者看到的会换成新的一版"] : ["fix", x.original ? "查看复核记录" : "修改"], x.can_restore && ["back", "恢复", "读者又能看到"], !x.withdrawn && ["off", "撤下", "读者马上看不到，以后可以恢复", "bad"]]);
+          if (!k || !ctx.live()) return;
+          if (k === "fix") return go(`/review/${x.revision?.document_id || x.document_id}`);
+          if (k === "off") return go(`/steer/sent/${x.id}`);
+          await steerWrite(null, () => post(`/learning-steer/published/${x.id}/restore`, {}), () => "已恢复，读者又能看到了"); await load();
+        },
+      },
+    });
+    paint(); await load();
+  }
+  const WHY_OFF = ["译文意思不对", "内容过时", "不适合我们"];
+  async function steerOff(ctx) {
+    const id = Number(ctx.args[0]), x = st.sent?.items.find((y) => y.id === id);
+    if (!x || x.withdrawn) return go("/steer/sent", true);
+    ctx.draw(`${navbar("", "/steer/sent")}<article class="art"><h1>撤下这篇文章</h1><p class="by">${esc(x.title)}</p></article>
+      <div class="sec"><h2>原因</h2><span>必填</span></div><div class="chips">${WHY_OFF.map((r) => `<button data-act="chip">${r}</button>`).join("")}</div><textarea class="inp" id="why" rows="3" maxlength="200" aria-label="原因"></textarea>
+      <p class="hint">撤下后读者马上看不到，不会自动换一篇补上。以后可以恢复。</p><button class="btn wide bad" data-act="save" disabled>确认撤下</button>`);
+    const sync = () => { $("[data-act=save]").disabled = $("#why").value.trim().length < 2; };
+    page({ input: sync, on: { chip: (b) => { $("#why").value = b.textContent; sync(); }, save: async (b) => { if (await steerWrite(b, () => post(`/learning-steer/published/${id}/withdraw`, { reason: $("#why").value.trim() }), () => "已撤下，读者看不到了") && ctx.live()) back("/steer/sent"); } } });
+  }
+
+  // ── AI 出题 ──
+  const Q = window.QuizMaker, AI = "/learning-quiz-ai", qz = { d: null, form: null };
+  async function quizSets(ctx) {
+    const paint = () => {
+      const d = qz.d, bad = d && Q.trouble(d);
+      ctx.draw(`${navbar("AI 出题", "/steer", d && d.supported && d.enabled ? `<button data-act="newSet" aria-label="出一份题">${ic("plus")}</button>` : "")}<p class="hint" style="margin:4px 0 14px">根据推送过的文章出题，你逐题看过、选用后才会变成答题活动。建议等大家读完再开始答题。</p>
+        ${!d ? skeleton : `${bad ? `<div class="notice">${ic("flag")}<div>${esc(bad)}${d.paused ? "。处理好以后，在没出成的那份里点“重新出题”继续" : ""}</div></div>` : `<p class="hint" style="margin:0 0 10px">今天已调用 AI ${num(d.used)} / ${num(d.daily)} 次，每篇文章一次</p>`}
+        ${d.items.length ? `<div class="list">${d.items.map((x) => `<a class="row" href="#/steer/quiz/${esc(x.id)}"><span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc(Q.progress(x))}</span><span class="tags">${tagOf(Q.tag(x))}</span></span>${ic("next")}</a>`).join("")}</div>` : bad ? "" : empty("还没有出过题", "点右上角，先选几篇大家学过的文章")}`}`);
+    };
+    const load = async () => { const d = await getJson(AI); qz.d = d; if (ctx.live()) paint(); };
+    page({ sync: load, on: { newSet: () => { qz.form = null; go("/steer/quiz/new"); } } }); paint(); await load();
+  }
+  async function quizNew(ctx) {
+    ctx.draw(navbar("出一份题", "/steer/quiz") + skeleton);
+    let a; [a, qz.d] = await Promise.all([getJson(`${AI}/articles`), getJson(AI)]);
+    if (!ctx.live()) return;
+    if (!a.items.length) return ctx.draw(navbar("出一份题", "/steer/quiz") + empty("还没有推送过文章", "推送以后才能出题"));
+    const f = (qz.form ||= { id: Q.id(), title: Q.title(a.items[0].day), per: 3, kinds: ["single_choice", "multiple_choice"], pick: [] }); // 没收到回音再提交时编号不变，不会重复出题
+    const box = (act, id, on, head, sub) => `<button class="row" role="checkbox" aria-checked="${on}" data-act="${act}" data-id="${id}"><span class="box" aria-hidden="true">${ic("check")}</span><span class="m"><span class="h">${head}</span>${sub ? `<span class="s">${sub}</span>` : ""}</span></button>`;
+    const paint = () => {
+      const n = f.pick.length; app.className = "no-tabs has-actions";
+      ctx.draw(`${navbar("出一份题", "/steer/quiz")}<label class="field">名称<input id="q-title" maxlength="100" value="${esc(f.title)}"></label><div class="list">${pickRow("q-per", "每篇出几道", [1, 2, 3, 4, 5, 6, 8, 10].map((i) => [i, `${i} 道`]), f.per)}</div>
+        <div class="sec"><h2>题型</h2></div><div class="list">${Object.entries(Q.KINDS).map(([k, t]) => box("kind", k, f.kinds.includes(k), t)).join("")}</div>
+        <div class="sec"><h2>学过的文章</h2><span>已选 ${n} 篇，最多 20 篇</span></div><div class="list">${a.items.map((x) => box("pick", x.id, f.pick.includes(x.id), esc(x.title), `${P.name(x.day)} · ${num(x.read_count)} / ${num(a.members)} 人读完${x.questions ? ` · 出过 ${num(x.questions)} 道` : ""}`)).join("")}</div>
+        ${a.items.length < a.total ? '<button class="btn quiet wide" data-act="more" style="margin-top:14px">更早的文章</button>' : ""}
+        <p class="hint">每道题都要能在文章里找到依据，找不到的会自动去掉，所以可能比要求的少。</p>
+        <div class="actions"><div><p class="state">${esc(Q.trouble(qz.d) || Q.cost(qz.d, n))}</p><button class="btn fit" data-act="save" ${n && f.kinds.length && !Q.trouble(qz.d) ? "" : "disabled"}>开始出题</button></div></div>`);
+    };
+    const flipIn = (key, v) => { f[key] = f[key].includes(v) ? f[key].filter((x) => x !== v) : [...f[key], v]; paint(); };
+    page({
+      input: (e) => { if (e.target.id === "q-title") f.title = e.target.value; }, change: (e) => { if (e.target.id === "q-per") f.per = Number(e.target.value); },
+      on: {
+        kind: (b) => flipIn("kinds", b.dataset.id),
+        pick: (b) => { const id = Number(b.dataset.id); if (!f.pick.includes(id) && f.pick.length >= 20) return toast("一次最多选 20 篇"); flipIn("pick", id); $(`[data-act=pick][data-id="${id}"]`)?.focus({ preventScroll: true }); },
+        more: (b) => run(b, async () => { const m = await getJson(`${AI}/articles?offset=${a.items.length}`), had = new Set(a.items.map((x) => x.id)); a = { ...m, items: a.items.concat(m.items.filter((x) => !had.has(x.id))) }; if (ctx.live()) paint(); }),
+        save: (b) => run(b, async () => { if (!f.title.trim()) return toast("请填写名称"); await post(AI, { set_id: f.id, title: f.title.trim(), issues: f.pick, per_article: f.per, kinds: Object.keys(Q.KINDS).filter((k) => f.kinds.includes(k)) }); qz.form = null; toast("已开始出题，每篇一般一分钟内完成"); if (ctx.live()) go(`/steer/quiz/${f.id}`, true); }),
+      },
+    });
+    paint();
+  }
+  async function quizSet(ctx) {
+    const id = ctx.args[0], url = `${AI}/${id}`, off = new Set(); let x = null, name = "", timer = 0;
+    ctx.draw(navbar("", "/steer/quiz") + skeleton);
+    const card = (q, i) => `<article class="ans ${off.has(q.id) && !x.quiz ? "off" : ""}"><div class="hd"><span>${i + 1}. ${Q.KINDS[q.kind] || ""}</span>${x.quiz ? "" : `<button class="btn quiet fit" data-act="use" data-id="${q.id}" aria-pressed="${!off.has(q.id)}" aria-label="第 ${i + 1} 题">${off.has(q.id) ? "不用" : "选用"}</button>`}</div><div class="p">${esc(q.prompt)}</div>
+      ${q.options.length ? `<ol class="opts" type="A">${q.options.map((o) => `<li class="${Q.correct(q, o) ? "yes" : ""}">${esc(o)}${Q.correct(q, o) ? "<b>正确答案</b>" : ""}</li>`).join("")}</ol>` : ""}<dl class="kv">${q.options.length ? "" : `<dt>参考答案</dt><dd>${q.answers.map(esc).join("、")}</dd>`}<dt>解析</dt><dd>${esc(q.explanation)}</dd><dt>依据</dt><dd>${esc(q.evidence)}</dd></dl></article>`;
+    const paint = () => {
+      const all = Q.all(x), n = all.filter((q) => !off.has(q.id)).length, mine = x.quiz?.creator_id === uid(); let i = 0;
+      app.className = `no-tabs${all.length && !x.quiz ? " has-actions" : ""}`;
+      ctx.draw(`${navbar("", "/steer/quiz", x.quiz ? "" : `<button data-act="tools" aria-label="更多操作">${ic("more")}</button>`)}<article class="art"><h1>${esc(x.title)}</h1><p class="by">${esc(Q.progress(x))}</p><p class="by">${esc(Q.readers(x))}</p></article>
+        ${x.quiz ? `<div class="notice ok">${ic("check")}<div>已导入答题活动“${esc(x.quiz.title)}”${x.quiz.status !== "draft" ? "" : mine ? "，还没有开始" : "，只有导入的人能编辑和开始"}</div>${x.quiz.status === "draft" && mine ? `<a class="btn quiet" href="#/quiz/${Number(x.quiz.id)}/edit">去编辑</a>` : ""}</div>` : ""}
+        ${x.failed && !x.quiz ? `<div class="notice bad">${ic("x")}<div>${num(x.failed)} 篇没有出成</div><button class="btn quiet" data-act="retry">重新出题</button></div>` : ""}
+        ${x.parts.map((p) => `<div class="sec"><h2>${esc(p.title)}</h2></div><p class="hint" style="margin:0 0 10px">${esc(Q.part(p))}${p.rejected?.length ? `（${p.rejected.map(esc).join("、")}）` : ""}${p.withdrawn ? "。这篇文章已经撤下，题目请谨慎使用" : ""}</p>${p.questions.map((q) => card(q, i++)).join("")}`).join("")}
+        ${all.length && !x.quiz ? `<label class="field" style="margin-top:20px">答题活动名称<input id="q-name" maxlength="200" value="${esc(name)}"></label><div class="actions"><div><p class="state">选用 ${n} 道，每道 10 分</p><button class="btn fit" data-act="import" ${n ? "" : "disabled"}>导入为草稿</button></div></div>` : ""}`);
+    };
+    const load = async () => { clearTimeout(timer); const d = await getJson(url); if (!ctx.live()) return; if (!x) name = d.title; x = d; paint(); if (x.waiting) timer = setTimeout(() => { if (ctx.live() && !busy) load().catch((e) => !e.auth && toast(e.message)); }, 10000); };
+    const redo = async (b) => { if (await ask({ title: "重新出题？", text: Q.again(x), ok: "重新出题" })) { await run(b, () => post(`${url}/retry`, {})); if (ctx.live()) await load(); } };
+    page({
+      sync: load, leave: () => clearTimeout(timer), input: (e) => { if (e.target.id === "q-name") name = e.target.value; },
+      on: {
+        retry: redo, use: (b) => { const q = Number(b.dataset.id); off[off.has(q) ? "delete" : "add"](q); paint(); $(`[data-act=use][data-id="${q}"]`)?.focus({ preventScroll: true }); },
+        tools: async () => { if ((await menu(x.title, [["del", "删除这次出的题", "题目会一起删除，不能恢复", "bad"]])) === "del") await run(null, async () => { await send("DELETE", url); toast("已删除"); if (ctx.live()) go("/steer/quiz", true); }); },
+        import: async (b) => { if (!name.trim()) return toast("请填写答题活动名称"); await run(b, async () => { await post(`${url}/use`, { title: name.trim(), questions: Q.all(x).filter((q) => !off.has(q.id)).map((q) => q.id) }); toast("已导入为草稿，开始之前其他人看不到"); }); if (ctx.live()) await load(); },
+      },
+    });
+    await load();
   }
   async function steerPlan(ctx) {
     ctx.draw(navbar("来源与备稿", "/review") + skeleton);
@@ -878,7 +993,7 @@ window.MobileManage = function (M) {
       },
     },
     routes: [
-      [/^\/steer$/, steer], [/^\/steer\/auto$/, steerAuto], [/^\/steer\/similar$/, steerSimilar], [/^\/steer\/similar\/rule$/, steerRule], [/^\/steer\/week$/, steerWeek], [/^\/steer\/day\/(\d{4}-\d{2}-\d{2})$/, steerDay], [/^\/steer\/plan$/, steerPlan], [/^\/steer\/topic\/(\d+)$/, steerTopic], [/^\/steer\/topic\/(\d+)\/way$/, steerWay], [/^\/steer\/read\/(\d+)$/, steerRead],
+      [/^\/steer$/, steer], [/^\/steer\/auto$/, steerAuto], [/^\/steer\/similar$/, steerSimilar], [/^\/steer\/similar\/rule$/, steerRule], [/^\/steer\/week$/, steerWeek], [/^\/steer\/day\/(\d{4}-\d{2}-\d{2})$/, steerDay], [/^\/steer\/plan$/, steerPlan], [/^\/steer\/sent$/, steerSent], [/^\/steer\/sent\/(\d+)$/, steerOff], [/^\/steer\/quiz$/, quizSets], [/^\/steer\/quiz\/new$/, quizNew], [/^\/steer\/quiz\/([0-9a-f-]{36})$/, quizSet], [/^\/steer\/topic\/(\d+)$/, steerTopic], [/^\/steer\/topic\/(\d+)\/way$/, steerWay], [/^\/steer\/read\/(\d+)$/, steerRead],
       [/^\/learn\/new\/(course|material)$/, contentForm], [/^\/learn\/(\d+)\/edit$/, contentForm],
       [/^\/quiz\/(new|\d+)\/edit(?:\/for\/(\d+))?$/, (c) => editList(c, "quiz", num1(c.args[0]), num1(c.args[1]))], [/^\/quiz\/(new|\d+)\/edit\/(\d+)$/, (c) => editQuestion(c, "quiz", num1(c.args[0]), num1(c.args[1]))], [/^\/quiz\/(\d+)\/preview$/, preview],
       [/^\/stats\/(\d+)$/, quizAdmin], [/^\/stats\/(\d+)\/sub\/(\d+)$/, gradeSub],

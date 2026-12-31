@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import '../md-lite.js?v=20261229-1';
 import '../topic-art.js?v=20261230-8';
-import '../push-plan.js?v=20261231-1';
+import '../push-plan.js?v=20261231-3';
 
 // 每日文章（QA Learn 已复核并发布的译文）：学习中心里的今日与往期、网页提示、管理员的备稿情况。
 // 标题和正文来自外部文章与模型译文，一律转义或经 MdLite 渲染。
@@ -143,21 +143,22 @@ async function checkHealth() {
   let d;
   try { d = await json('/daily-articles/health'); } catch { return; }
   const bad = d.alerts.filter((x) => x.level === 'error'), old = known(), fresh = bad.filter((x) => !old.includes(x.code));
+  const lack = (x) => /^gap_/.test(x.code);
   setKnown(bad.map((x) => x.code));
   if (!bad.length) $('opsNotice')?.remove();
   if (!fresh.length || window.OmniQALearningHub?.isOpen('steer')) return;
   $('opsNotice')?.remove();
   const el = Object.assign(document.createElement('div'), { id: 'opsNotice', className: 'dly-notice ops' });
   el.setAttribute('role', 'alert');
-  el.innerHTML = `<small>QA Learn 运行异常</small><strong>${esc(fresh[0].title)}${fresh.length > 1 ? `，另有 ${fresh.length - 1} 项` : ''}</strong><div><button type="button" class="secondary" data-ops-close>知道了</button><button type="button" data-ops-go>查看</button></div>`;
+  el.innerHTML = `<small>${lack(fresh[0]) ? '推送提醒' : 'QA Learn 运行异常'}</small><strong>${esc(fresh[0].title)}${fresh.length > 1 ? `，另有 ${fresh.length - 1} 项` : ''}</strong><div><button type="button" class="secondary" data-ops-close>知道了</button><button type="button" data-ops-go>查看</button></div>`;
   el.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; el.remove(); if ('opsGo' in b.dataset) window.showTab?.('learning-steer'); });
   document.body.append(el);
 }
 const alertsHtml = (d) => {
   const n = d?.alerts?.length; if (!n) return '';
   // 有需要马上处理的才用醒目样式并展开；只是留意的收成一行
-  const bad = d.alerts.some((x) => x.level === 'error');
-  return `<details class="dly-alerts ${bad ? 'bad' : ''}" ${bad ? 'open' : ''}><summary>${bad ? '运行异常，需要处理' : `有 ${n} 项运行情况可以留意`}</summary><ul>${d.alerts.map((x) => `<li>${tag(...(x.level === 'error' ? ['需要处理', 'bad'] : ['留意', 'hot']))}<div><b>${esc(x.title)}</b><span>${esc(x.detail)}</span>${x.since ? `<small>从 ${esc(time(x.since))} 开始</small>` : ''}</div></li>`).join('')}</ul></details>`;
+  const err = d.alerts.filter((x) => x.level === 'error'), bad = err.length, gap = bad && err.every((x) => /^gap_/.test(x.code));
+  return `<details class="dly-alerts ${bad ? 'bad' : ''}" ${bad ? 'open' : ''}><summary>${gap ? '有板块快到推送时间，还没有文章' : bad ? '运行异常，需要处理' : `有 ${n} 项运行情况可以留意`}</summary><ul>${d.alerts.map((x) => `<li>${tag(...(x.level === 'error' ? ['需要处理', 'bad'] : ['留意', 'hot']))}<div><b>${esc(x.title)}</b><span>${esc(x.detail)}</span>${x.since ? `<small>从 ${esc(time(x.since))} 开始</small>` : ''}</div></li>`).join('')}</ul></details>`;
 };
 
 /** 失败时不打扰用户，下次再查。 */

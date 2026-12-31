@@ -712,7 +712,8 @@
   const zhOnly = (x) => own(x) || !!x.original; // 中文原文：只有一份正文，没有译文
   const passed = (x) => x.gate_status === "ready" && x.auto_pass; // 自动通过、还没有人看过：可以确认、修改或撤下
   const stale = (x) => x.gate_status === "stale_source" && x.auto_pass; // 原文已更新、旧译文还在读者那里：只能撤下
-  const editable = (x) => (["review", "blocked"].includes(x.gate_status) || passed(x)) && x.audit_id && (own(x) || !zhOnly(x));
+  const newer = (x) => (x.siblings || []).some((s) => s.document_id > x.document_id && ["audit_required", "review", "blocked", "ready"].includes(s.gate_status)); // 改过的新版本：要改就改它
+  const editable = (x) => ["review", "blocked", "ready"].includes(x.gate_status) && !(x.gate_status === "ready" && newer(x)) && x.audit_id && (own(x) || !zhOnly(x));
   const gateTag = (x) => { const [t, c] = passed(x) ? ["自动通过", "ok"] : GATE[x.gate_status] || [x.gate_status, ""]; return `<span class="tag ${c}">${esc(t)}</span>`; };
   async function review(ctx) {
     const tabs = () => [["pending", "待复核", S.review?.pending_count], ...(S.review?.auto_count == null ? [] : [["auto", "自动通过", S.review.auto_count || undefined]]), ["done", "已处理"], ["all", "全部"]];
@@ -759,6 +760,7 @@
         <article class="art">${gateTag(x)}<h1>${esc(rev.secs[0] ?? x.title)}</h1>${can ? `<a class="fix" href="#/review/${id}/edit/0">修改标题</a>` : ""}${solo ? `<p class="by">${own(x) ? "团队自编课程" : "中文原文，未翻译"}</p>` : `<p class="by" lang="en">${esc(x.source_title)}</p>`}<p class="by">${esc([own(x) ? "" : x.source_author, when(x.published_at), `版本 ${x.translation_version}`].filter(Boolean).join(" · "))}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看原文</a>` : ""}</p></article>
         ${x.review ? `<div class="notice ${x.review.decision === "allow" ? "ok" : "bad"}">${ic(x.review.decision === "allow" ? "check" : "x")}<div><strong>${esc(x.review.reviewer)} ${x.review.decision === "allow" ? "已通过" : "已退回"}</strong>，${when(x.review.reviewed_at)}<br>${esc(x.review.reason)}</div></div>` : ""}
         ${passed(x) ? `<div class="notice ok">${ic("check")}<div><strong>已自动通过</strong>，${when(x.auto_pass.passed_at)}<br>评分 ${num(x.auto_pass.score)}（门槛 ${num(x.auto_pass.min_score)}），自动检查标出 ${num(x.auto_pass.marks)} 处。还没有人看过；发现问题可以修改，或直接退回，已经推送的会马上撤下。</div></div>` : ""}
+        ${x.gate_status === "ready" && x.review && can ? '<p class="hint">已经通过的译文也可以再改。改完要重新复核，通过之前读者看到的还是这一版。</p>' : ""}
         ${x.gate_status === "stale_source" ? `<div class="notice">${ic("flag")}<div>${stale(x) ? "原文已经更新，这份自动通过的旧译文仍可能在读者那里。需要的话可以退回，会马上撤下。" : "原文已经更新，这份译文不再需要复核。"}</div></div>` : ""}
         ${x.errors.length ? `<div class="notice bad">${ic("x")}<div>自动检查发现错误，不能直接通过。请修改标出的段落，或退回重新翻译。</div></div>` : ""}
         ${x.gate_status === "audit_required" ? `<div class="notice">${ic("review")}<div>正在自动检查，约一分钟后可以复核，页面会自动更新。</div></div>` : ""}

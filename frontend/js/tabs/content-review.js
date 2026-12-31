@@ -70,7 +70,9 @@ async function openItem(id, quiet) {
 
 // ── 修改译文：在页面上改好后一次保存，QA Learn 另存为新版本并重新自动检查 ──
 const stale = (x) => x?.gate_status === 'stale_source' && x.auto_pass; // 原文已更新、旧译文还在读者那里：只能撤下
-const editable = (x) => (['review', 'blocked'].includes(x?.gate_status) || passed(x)) && x.audit_id && (own(x) || !zh(x)); // 转载的中文文章不改原文
+/** 通过后又改过、还没有结论或已经通过的新版本：要改就改它。 */
+const newer = (x) => (x?.siblings || []).find((s) => s.document_id > x.document_id && ['audit_required', 'review', 'blocked', 'ready'].includes(s.gate_status));
+const editable = (x) => ['review', 'blocked', 'ready'].includes(x?.gate_status) && !(x.gate_status === 'ready' && newer(x)) && x.audit_id && (own(x) || !zh(x)); // 转载的中文文章不改原文
 const changed = () => {
   const e = st.edit, x = st.item;
   if (!e) return null;
@@ -135,6 +137,7 @@ function drawItem(x) {
     ${x.errors.length ? '<div class="crv-note bad">自动检查发现错误，不能直接通过。请修改标出的段落，或退回重新翻译。</div>' : ''}
     ${x.gate_status === 'audit_required' ? '<div class="crv-note">正在自动检查，约一分钟后可以复核，页面会自动更新。</div>' : ''}
     ${x.revised_by ? `<div class="crv-note">${esc(x.revised_by)} 在上一版译文基础上修改。</div>` : ''}
+    ${x.gate_status === 'ready' && x.review ? `<div class="crv-note">已经通过的译文也可以再改。改完要重新复核，通过之前读者看到的还是这一版。</div>` : ''}
     ${x.superseded_by ? `<div class="crv-note">这一版已被修改，<a href="#" data-open="${x.superseded_by}">查看最新版</a></div>` : ''}
     ${loose.length ? `<div class="crv-note hot">${loose.map((f) => `<strong>${esc(f.label)}</strong>：${esc(f.hint)}`).join('<br>')}</div>` : ''}
     ${flagged.length ? `<div class="crv-note hot">要重点核对：${flagged.map((s) => `<a href="#crv-s${s.no}" data-jump="${s.no}">第 ${s.no} 段</a>`).join('、')}</div>` : ''}
