@@ -129,3 +129,21 @@ def test_use_leaves_nothing_behind_on_failure(ai):
     ai.replies["steer_quiz"] = bad
     assert ai.send("post", f"{URL}/use", {"title": "t", "questions": [5]}).status_code == 409
     assert ai.db.query(LearningQuiz).count() == 0
+
+
+def test_reviewed_draft_can_be_edited_before_start(ai):
+    """审核时挑过的题，导入后还能改、加、删；点开始之前组员看不到。"""
+    ai.replies["steer_quiz"] = detail()
+    qid = ai.send("post", f"{URL}/use", {"title": "测验", "questions": [5, 6]}).json()["quiz_id"]
+    url = f"/learning/quizzes/{qid}"
+    edited = {"question_type": "single_choice", "prompt": "发现问题后先做什么？", "score": 20, "options": ["先复现", "先提单"], "correct_answers": ["先复现"]}
+    added = {"question_type": "short_answer", "prompt": "写一条你最近发现的缺陷", "score": 30, "options": [], "correct_answers": []}
+    r = ai.send("put", url, {"title": "测验", "questions": [edited, added]})
+    assert r.status_code == 200, r.text
+    ai.db.expire_all()
+    quiz = ai.db.get(LearningQuiz, qid)
+    assert [(q.question_type.value, q.prompt, q.score) for q in quiz.questions] == [("single_choice", "发现问题后先做什么？", 20), ("short_answer", "写一条你最近发现的缺陷", 30)]
+    assert ai.send("get", url, user="a").status_code == 404
+    assert ai.send("post", f"{url}/start").status_code == 200
+    assert ai.send("get", url, user="a").status_code == 200
+    assert ai.send("put", url, {"title": "测验", "questions": [edited]}).status_code >= 400  # 开始后不能再改
