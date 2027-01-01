@@ -1,5 +1,10 @@
 package com.omniqa.learning.ui
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -119,6 +124,12 @@ import kotlinx.coroutines.launch
     }
 }
 
+/** 封面上的字滚到返回按钮那一带时淡出，免得叠在一起。 */
+@Composable private fun Modifier.fadeAbove(line: Dp): Modifier {
+    var y by remember { mutableFloatStateOf(Float.MAX_VALUE) }
+    return onGloballyPositioned { y = it.positionInRoot().y }.graphicsLayer { alpha = ((y - line.toPx()) / 28.dp.toPx() + 1f).coerceIn(0f, 1f) }
+}
+
 /** 文章页：画面一直铺到状态栏下面，正文是压在上面的圆角纸张。 */
 @Composable fun ArtPage(topic: Int?, id: Int, kind: String, title: String, meta: String, actions: @Composable RowScope.() -> Unit = {}, bottom: (@Composable RowScope.() -> Unit)? = null, state: LazyListState = kept("scroll") { LazyListState() }, content: LazyListScope.() -> Unit) {
     val p = palette
@@ -134,9 +145,9 @@ import kotlinx.coroutines.launch
                     Art(topic, id, Modifier.matchParentSize().artShade())
                     Column(Modifier.page().heightIn(min = 360.dp).padding(top = top + 96.dp, bottom = 50.dp), Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
                         val shade = Shadow(Color.Black.copy(alpha = 0.4f), Offset(0f, 2f), 14f)
-                        Text(kind, style = Type.sub.semi().copy(shadow = shade), color = Color.White.copy(alpha = 0.94f))
-                        Select { Text(title, Modifier.semantics { heading() }, style = Type.title.copy(shadow = shade), color = Color.White) }
-                        Text(meta, style = Type.sub.copy(shadow = shade), color = Color.White.copy(alpha = 0.9f))
+                        Text(kind, Modifier.fadeAbove(top + 56.dp), style = Type.sub.semi().copy(shadow = shade), color = Color.White.copy(alpha = 0.94f))
+                        Select { Text(title, Modifier.fadeAbove(top + 56.dp).semantics { heading() }, style = Type.title.copy(shadow = shade), color = Color.White) }
+                        Text(meta, Modifier.fadeAbove(top + 56.dp), style = Type.sub.copy(shadow = shade), color = Color.White.copy(alpha = 0.9f))
                     }
                     Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(p.canvas))
                 }
