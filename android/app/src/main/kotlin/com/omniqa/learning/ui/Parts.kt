@@ -1,5 +1,7 @@
 package com.omniqa.learning.ui
 
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -229,6 +231,7 @@ fun <T> LazyListScope.rows(data: List<T>, name: String, id: (T) -> Any, top: Dp 
     Row(modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Text(text, style = style, color = color); if (tip != null) Tip(tip) }
 
 /** 指着某个位置的气泡，优先放在上方，放不下换到下方。at 是相对锚点的范围，为空就指着整个锚点。 */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable fun Bubble(dismiss: () -> Unit, at: IntRect? = null, content: @Composable ColumnScope.() -> Unit) {
     val p = palette
     val place = remember(at) {
@@ -242,7 +245,7 @@ fun <T> LazyListScope.rows(data: List<T>, name: String, id: (T) -> Any, top: Dp 
         }
     }
     Popup(place, dismiss, androidx.compose.ui.window.PopupProperties(focusable = true)) {
-        Column(Modifier.padding(10.dp).shadow(14.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp)).background(if (p.dark) p.sunken else p.surface).widthIn(max = 300.dp).padding(18.dp), Arrangement.spacedBy(6.dp), content = content)
+        Column(Modifier.semantics { testTagsAsResourceId = true }.padding(10.dp).shadow(14.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp)).background(if (p.dark) p.sunken else p.surface).widthIn(max = 300.dp).padding(18.dp), Arrangement.spacedBy(6.dp), content = content)
     }
 }
 

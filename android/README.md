@@ -1,30 +1,56 @@
 # QA 学习安卓 App
 
-全屏显示平台的 `/mobile` 页面，与 iOS App 使用同一套账号、内容和接口。页面改动随平台更新，不用重装 App；只有外壳改动才需要重新打包。
+原生 Kotlin + Jetpack Compose，最低 Android 8.0。与 iOS App、手机网页使用同一套平台接口和账号，功能、文字和操作规则与 iOS 一致。1.x 版是显示手机网页的外壳，2.0 起换成原生，包名不变，可以直接覆盖安装。
 
-## 构建
+功能：
+
+- 学习：今日与往期文章、对照阅读、术语注释、课程与资料、附件预览、搜索、每日提醒
+- 考试：答题、成绩；出题、预览、开始与结束、批阅、发布成绩
+- 创作：新建和编辑课程、上传附件（文件或照片）、用分享码生成与获取文件、关联答题
+- 管理（仅管理员）：学习安排、译文复核、疑似重复、推送过的文章、AI 出题、书籍上传与分节、来源与备稿、运行异常
+- 历史主题与考核：旧版学习中心留下的资料、考核和成绩
+
+## 构建与安装
+
+需要 JDK 17 以上和 Android SDK 36。
 
 ```powershell
 cd android
-.\gradlew.bat assembleDebug testDebugUnitTest
+.\gradlew.bat testDebugUnitTest assembleRelease
 ```
 
-输出文件：`app/build/outputs/apk/debug/app-debug.apk`。覆盖安装时要用同一台电脑打包（签名一致），否则需要先卸载旧版。
+发给组员用 `app/build/outputs/apk/release/app-release.apk`（体积小、运行快）；自己调试用 `assembleDebug`。两种包目前都用打包电脑上的调试签名，所以覆盖安装时要用同一台电脑打包，否则需要先卸载旧版，没交卷的答案和草稿会丢失。
 
-## 服务器地址
+## 需要知道的
 
-首次打开直接使用 `https://qa.geonest.site`，公司内外都能用。需要改用别的地址时，在登录页或“我的”里点服务器地址；连接失败时也会出现同样的页面。填写后先测试能否连上再保存，内网地址要带端口，例如 `192.168.2.229:8000`。
+- 首次打开连接 `https://qa.geonest.site`，可在登录页或“我的”中修改；内网地址要带端口，例如 `192.168.2.229:8000`。从 1.x 升级时沿用原来的服务器地址和提醒开关，需要重新登录一次。
+- 手机端共用一个登录：同一账号在另一台手机登录后，这一台会退出，网页端不受影响。
+- 每日提醒默认关闭，在“我的”里打开。由系统安排检查时间，不保证准点；App 被“强行停止”后不再检查。管理员还会收到需要处理的告警。
+- 在微信、企业微信、文件管理里打开 EPUB 时可以选“QA 学习”，核对后再上传（仅管理员）。
+- 未交卷的答案，以及没保存的课程、题目、批阅和复核修改只存在本机，卸载会丢失。书籍的授权依据不存手机。
+- PPT、Word 由平台转成 PDF 后在 App 内查看，需要平台服务器装有 LibreOffice；没有安装时可用手机上的其他应用打开。
 
-## 外壳负责什么
+## 开发
 
-| 文件 | 内容 |
+| 目录 | 内容 |
 |---|---|
-| `MainActivity` | 全屏与挖孔区、软键盘、WebView、附件下载与打开、选择文件上传、给页面用的接口 |
-| `Rules` | 只允许打开本平台的附件地址，清理下载文件名 |
-| `ServerPanel` / `ServerCheck` | 服务器设置与连接失败页、地址整理与连接测试 |
-| `PaperView` | 设置页和启动封面的动态背景 |
-| `Reminder` | 每日文章提醒；管理员还会收到需要处理的告警。规则与 iOS 端一致 |
+| `core` | 接口、数据模型、草稿与登录保存、Markdown、提醒；`AppModel` 管登录状态、共用数据和页面栈 |
+| `ui` | 各页面；`Parts.kt` 是共用控件，`Theme.kt` 是明暗两套颜色和字号 |
+| `tools` | `topic-art.cjs` 从网页的画面代码生成 `ui/TopicArt.kt`；改画面只改 `frontend/js/topic-art.js`，再运行 `node android/tools/topic-art.cjs` |
+| `test` / `androidTest` | 单元测试 / 端到端流程 |
 
-- 页面一直铺到状态栏、挖孔和手势条下面。外壳通过 `window.onInsets("上,右,下,左")` 告诉页面这些区域的尺寸，页面用 `--sat` 等变量避让；连接的平台还是旧版页面时，外壳自动留出边距。
-- 每日文章提醒默认关闭，在“我的”里打开。时间由系统安排，不保证准点；App 被“强行停止”后不再检查。
-- PPT、Word 等文件由平台转成 PDF 后在 App 内查看，需要平台服务器装有 LibreOffice；没有安装时可下载后用手机上的其他应用打开。
+- 页面不用导航库：每个标签一个 `Screen` 栈，`kept` 存这一页的数据、滚动位置和没填完的表单。取数据用 `screen.scope`，离开页面就取消；提交、上传用 `model.scope`，离开页面也会做完。
+- 固定说明放进标题或选项旁的说明图标（`Tip`），不在页面上写解释句；状态、错误原因和操作后果直接显示。
+- 动态封面共用一个绘制线程，最多占一半时间；系统关闭动画时只画一帧。
+
+端到端流程会真实交卷、复核和上传，只接受 127.0.0.1 上的测试服务器，没有指定时自动跳过：
+
+```powershell
+.\gradlew.bat assembleDebug assembleDebugAndroidTest
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb reverse tcp:端口 tcp:端口
+adb shell am instrument -w -e server http://127.0.0.1:端口 com.omniqa.learning.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+需要电子书的用例另加 `-e book /data/local/tmp/书.epub`，文件先用 `adb push` 放进去。

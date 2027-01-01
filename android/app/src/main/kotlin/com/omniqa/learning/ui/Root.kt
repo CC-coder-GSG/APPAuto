@@ -1,5 +1,7 @@
 package com.omniqa.learning.ui
 
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
@@ -78,9 +80,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable fun Root() {
     val model = LocalModel.current
-    Box(Modifier.fillMaxSize().background(palette.canvas)) {
+    Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }.background(palette.canvas)) {
         when (val phase = model.phase) {
             AppModel.Phase.Launching -> { LaunchedEffect(Unit) { model.start() }; Box(Modifier.fillMaxSize().backdrop(), Alignment.Center) { Spin(size = 40.dp) } }
             is AppModel.Phase.SignedOut -> Login(phase.message)
