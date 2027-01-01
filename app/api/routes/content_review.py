@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db
 from app.models import User
 from app.services.content_review_service import ContentReviewService, is_configured
-from app.services.learning_book_service import with_images, without_images
+from app.services.learning_book_service import public_base, with_images, without_images
 from app.services.permission_service import ensure_admin
 
 router = APIRouter(prefix="/content-review", tags=["content-review"])
@@ -74,7 +74,7 @@ def get_item(
     db: Session = Depends(get_db),
 ):
     ensure_admin(current_user)
-    return with_images(ContentReviewService(db).get_item(document_id), str(request.base_url).rstrip("/"))
+    return with_images(ContentReviewService(db).get_item(document_id), public_base(request))
 
 
 @router.post("/audits/{audit_id}/decision")

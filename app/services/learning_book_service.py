@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO, Optional
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -54,6 +54,13 @@ ERRORS = {
 # 图片标签带不了登录信息，所以用会过期的签名地址；正文里只保存占位网址
 def _sign(key: str, name: str, until: int) -> str:
     return hmac.new(settings.secret_key.encode(), f"learning-book:{key}/{name}:{until}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def public_base(request: Request) -> str:
+    """访问者用的网址。从备用线路转来时框架不认它的协议头，图片会变成 http，手机打不开，所以这里自己看一眼。
+    协议头只影响返回给提交者本人的图片网址，伪造它没有用处。"""
+    base = str(request.base_url).rstrip("/")
+    return base.replace("http://", "https://", 1) if request.headers.get("x-forwarded-proto") == "https" else base
 
 
 def with_images(value: Any, base: str) -> Any:

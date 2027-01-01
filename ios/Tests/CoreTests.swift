@@ -189,6 +189,40 @@ import XCTest
         XCTAssertEqual(s.evalRoom(1), 20, "各板块合计不超过总次数"); XCTAssertEqual(s.gaps?.first?.topicId, 1)
     }
 
+    @MainActor func testIncomingBook() throws {
+        let model = AppModel(), desk = model.books
+        _ = Unmanaged.passRetained(model) // 正式运行时它一直存在；测试里销毁会触发系统库的崩溃
+        let fm = FileManager.default, dir = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let pdf = dir.appending(path: "a.pdf"), a = dir.appending(path: "测试 之道.EPUB"), b = dir.appending(path: "b.epub")
+        for f in [pdf, a, b] { try Data("PK".utf8).write(to: f) }
+        XCTAssertFalse(desk.receive(pdf)); XCTAssertNil(desk.incoming)
+        XCTAssertTrue(desk.receive(a)); XCTAssertEqual(desk.incoming?.lastPathComponent, "测试 之道.EPUB")
+        let old = try XCTUnwrap(desk.incoming)
+        XCTAssertTrue(desk.receive(b)); XCTAssertFalse(fm.fileExists(atPath: old.path(percentEncoded: false)), "只留最近一份")
+        let now = try XCTUnwrap(desk.incoming); XCTAssertTrue(fm.fileExists(atPath: now.path(percentEncoded: false)))
+        XCTAssertFalse(desk.receive(dir.appending(path: "没有.epub"))); XCTAssertNil(desk.incoming, "读不到时不留旧的")
+        XCTAssertTrue(desk.receive(b)); let last = try XCTUnwrap(desk.incoming); desk.discard()
+        XCTAssertNil(desk.incoming); XCTAssertFalse(fm.fileExists(atPath: last.path(percentEncoded: false)))
+    }
+
+    func testBookPlan() throws {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+        let part = { (s: Int, e: Int, c: String, on: Bool, sent: Bool) in #"{"start":\#(s),"end":\#(e),"title":"T\#(s)","chapter":"\#(c)","on":\#(on),"sent":\#(sent),"locked":\#(sent),"minutes":45,"stage":\#(sent ? #""published""# : "null"),"day":\#(sent ? #""2027-01-05""# : "null")}"# }
+        var b = try d.decode(Book.self, from: Data(#"{"key":"k","version":3,"title":"测试之道（第2版）","author":"甲","publisher":null,"language":"en","rights":"","theme":"","level":2,"ai":false,"translate":false,"file_name":"a.epub","images":3,"lost_images":0,"created_by":"x","created_at":"2027-01-01T00:00:00+00:00","state":null,"notice":null,"parts":[\#([part(0, 3, "一", true, true), part(3, 6, "一", false, false), part(6, 9, "二", true, false), part(9, 12, "二", true, false)].joined(separator: ","))]}"#.utf8))
+        XCTAssertEqual(b.facts, "甲，外文，不翻译，4 节，3 张图"); XCTAssertEqual(b.chapters.map(\.parts.count), [2, 2]); XCTAssertEqual(Book.span(b.todo), "1.5 小时"); XCTAssertEqual(b.parts[0].tag?.text, "1月5日推送")
+        XCTAssertNil(b.before(3), "上一节已经导入，不能并进去"); XCTAssertNil(b.before(0)); XCTAssertEqual(b.before(6)?.start, 3)
+        XCTAssertEqual(b.merged(6).map(\.start), [0, 3, 9]); XCTAssertTrue(b.merged(6)[1].on, "并进来的一节选过，就算选过")
+        let blocks = [6, 7, 8].map { Book.Block(i: $0, md: $0 == 8 ? "## 小`标题`" : "x", level: $0 == 8 ? 2 : 0) }
+        XCTAssertEqual(b.cut(6, at: 8, blocks).map(\.title), ["T0", "T3", "T6", "小标题", "T9"]); XCTAssertEqual(b.cut(6, at: 7, blocks)[3].title, "T6（续）")
+        b.flip(b.chapters[0]); XCTAssertEqual(b.parts.map(\.on), [true, true, true, true], "已导入的不动")
+        var f = BookInfo(b); XCTAssertEqual(f.theme, "测试之道"); XCTAssertEqual(f.lack, "请写明授权依据"); f.rights = "出版社同意"; XCTAssertNil(f.lack); f.theme = String(repeating: "长", count: 31); XCTAssertNotNil(f.lack)
+        let s = try d.decode(BookShelf.self, from: Data(#"{"configured":true,"supported":true,"topics":[{"id":7,"name":"书籍","weekly":0}],"items":[{"key":"k","title":"T","author":null,"language":"zh","created_by":"boss","created_at":"2027-01-01T00:00:00+00:00","has_file":true,"parts":4,"chosen":3,"sent":2,"progress":{"state":"active","total":2,"published":1,"waiting":0,"review":1,"next":"N","last_day":null,"theme":"M"}}]}"#.utf8))
+        XCTAssertNotNil(s.noDay); XCTAssertEqual(s.items[0].said, "导入 2 节，推送了 1 节，还有 1 节没导入，1 节待复核，下一节：N"); XCTAssertEqual(s.items[0].origin, "主题“M”，boss 1月1日上传")
+        XCTAssertNotNil(try d.decode(BookShelf.self, from: Data(#"{"configured":false,"supported":false,"topics":[],"items":[]}"#.utf8)).trouble)
+    }
+
     func testQuizPicks() throws {
         let q = { (id: Int, kind: String, options: [String], answers: [String]) in QuizMaker.Question(id: id, kind: kind, prompt: "p\(id)", options: options, answers: answers, explanation: nil, evidence: nil) }
         let all = [q(1, "single_choice", ["甲", "乙"], ["乙"]), q(2, "fill_blank", [], ["FIX"]), q(3, "single_choice", ["甲", "乙"], ["甲"])]

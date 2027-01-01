@@ -7,18 +7,21 @@ import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -68,6 +71,10 @@ public class MainActivity extends Activity {
     private final Set<Long> opening = new HashSet<>();
     /** 页面在等的选文件结果。每次都必须回应，否则页面上的选择框以后都打不开。 */
     private ValueCallback<Uri[]> picking;
+    /** 其他应用交来、还没有上传的电子书。页面在别的线程读名字。 */
+    private volatile Uri shared;
+    private volatile String sharedName = "";
+    private volatile boolean useShared;
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag") // 收的是系统下载广播，13 以下没有这个参数
     @Override
@@ -88,7 +95,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(downloads, done, Context.RECEIVER_EXPORTED);
         else registerReceiver(downloads, done);
 
-        String page = state != null ? state.getString("page") : pageOf(getIntent());
+        String page = state != null ? state.getString("page") : takeShared(getIntent()) ? BOOKS : pageOf(getIntent());
         openWeb(page);
         Reminder.schedule(this);
     }
@@ -178,8 +185,26 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        String page = pageOf(intent);
-        if (page != null) js("location.hash='" + page + "'");
+        String page = takeShared(intent) ? BOOKS : pageOf(intent);
+        if (page != null) js("location.hash='" + page + "';window.onSharedFile&&window.onSharedFile()");
+    }
+
+    private static final String BOOKS = "/steer/books";
+
+    /** 收下微信等应用交来的电子书，到“书籍”页由用户确认后再上传。只接受其他应用提供的 content 地址。 */
+    private boolean takeShared(Intent intent) {
+        String action = intent == null ? null : intent.getAction();
+        Uri file = Intent.ACTION_VIEW.equals(action) ? intent.getData() : Intent.ACTION_SEND.equals(action) ? (Uri) intent.getParcelableExtra(Intent.EXTRA_STREAM) : null;
+        if (file == null) return false;
+        String name = null;
+        if (ContentResolver.SCHEME_CONTENT.equals(file.getScheme()) && !(file.getAuthority() + ".").startsWith(getPackageName() + "."))
+            try (Cursor c = getContentResolver().query(file, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (c != null && c.moveToFirst()) name = c.getString(0);
+            } catch (RuntimeException error) { name = null; }
+        if (!Rules.isBook(name)) { toast(name == null ? "没能读取这个文件，请重新打开一次" : "目前只支持 EPUB 格式的电子书"); return false; }
+        sharedName = Rules.fileName(name);
+        shared = file;
+        return true;
     }
 
     @Override
@@ -351,6 +376,7 @@ public class MainActivity extends Activity {
         public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
             finishPick(null);
             picking = callback;
+            if (useShared && shared != null) { useShared = false; finishPick(new Uri[] {shared}); return true; }
             // 类型不在系统里限制：不少手机把 .md、.csv 认成别的类型会选不到，由页面和服务器检查
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                 .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
@@ -406,6 +432,17 @@ public class MainActivity extends Activity {
         /** 1.3.0 起：页面据此显示“添加附件”。 */
         @JavascriptInterface
         public boolean canUpload() { return true; }
+
+        /** 1.5.0 起：其他应用交来、还没有上传的电子书的文件名，没有时为空。 */
+        @JavascriptInterface
+        public String sharedFile() { return shared == null ? "" : sharedName; }
+
+        /** 下一次选文件直接用收到的那一份。 */
+        @JavascriptInterface
+        public void useShared(boolean on) { useShared = on; }
+
+        @JavascriptInterface
+        public void dropShared() { shared = null; useShared = false; }
 
         @JavascriptInterface
         public boolean openFile(String path, String name, String token) {

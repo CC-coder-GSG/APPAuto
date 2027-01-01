@@ -9,8 +9,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-    MARKETING_VERSION: "1.8.0"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "1.9.0"
+    CURRENT_PROJECT_VERSION: "9"
     DEVELOPMENT_TEAM: QG29823A84
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1"
@@ -35,6 +35,9 @@ targets:
         CFBundleDisplayName: QA 学习
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # 微信、企业微信和“文件”里的“用其他应用打开”据此列出本应用；收到的是一份拷贝
+        CFBundleDocumentTypes: [{ CFBundleTypeName: EPUB 电子书, CFBundleTypeRole: Viewer, LSHandlerRank: Alternate, LSItemContentTypes: [org.idpf.epub-container] }]
+        LSSupportsOpeningDocumentsInPlace: false
         UILaunchScreen: { UIColorName: Canvas }
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIBackgroundModes: [fetch]

@@ -21,6 +21,9 @@ final class Rules {
         return out;
     }
 
+    /** 从其他应用收到的文件只认 EPUB。 */
+    static boolean isBook(String name) { return name != null && name.trim().toLowerCase(java.util.Locale.ROOT).endsWith(".epub"); }
+
     static String fileName(String name) {
         String safe = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
         return safe.isEmpty() || safe.startsWith(".") ? "附件" + safe : safe;

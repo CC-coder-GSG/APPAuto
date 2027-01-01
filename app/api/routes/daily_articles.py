@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db
 from app.models import User
 from app.services.daily_article_service import DailyArticleService, is_configured
-from app.services.learning_book_service import with_images
+from app.services.learning_book_service import public_base, with_images
 from app.services.permission_service import ensure_admin, ensure_tab_access
 
 router = APIRouter(prefix="/daily-articles", tags=["daily-articles"])
@@ -58,7 +58,7 @@ def health(current_user: User = Depends(get_current_user), db: Session = Depends
 
 @router.get("/{issue_id}")
 def get_article(request: Request, issue_id: int = Path(ge=1, le=MAX_ID), user: User = Depends(reader), db: Session = Depends(get_db)):
-    return with_images(DailyArticleService(db).get_article(user, issue_id), str(request.base_url).rstrip("/"))
+    return with_images(DailyArticleService(db).get_article(user, issue_id), public_base(request))
 
 
 @router.post("/{issue_id}/read")

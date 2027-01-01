@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.models import User
-from app.services.learning_book_service import LearningBookService, image_file, is_configured, with_images
+from app.services.learning_book_service import LearningBookService, image_file, is_configured, public_base, with_images
 from app.services.permission_service import ensure_admin
 
 router = APIRouter(prefix="/learning-books", tags=["learning-books"])
@@ -19,10 +19,6 @@ Key = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
 def admin(current_user: User = Depends(get_current_user)) -> User:
     ensure_admin(current_user)
     return current_user
-
-
-def base_url(request: Request) -> str:
-    return str(request.base_url).rstrip("/")
 
 
 def _line(value: str) -> str:
@@ -122,7 +118,7 @@ def detail(key: Key, _: User = Depends(admin), db: Session = Depends(get_db)):
 
 @router.get("/{key}/text")
 def text(key: Key, request: Request, start: int = Query(ge=0), end: int = Query(ge=1), _: User = Depends(admin), db: Session = Depends(get_db)):
-    return with_images(LearningBookService(db).text(key, start, end), base_url(request))
+    return with_images(LearningBookService(db).text(key, start, end), public_base(request))
 
 
 @router.put("/{key}")

@@ -23,6 +23,7 @@ struct RootView: View {
             }
         }
         .animation(.smooth, value: model.phase)
+        .onOpenURL { model.receive($0) }
         .overlay(alignment: .top) { ToastView(text: $model.toast) }
         #if DEBUG
         .preferredColorScheme(UserDefaults.standard.bool(forKey: "dark") ? .dark : nil) // 界面测试用
@@ -80,6 +81,9 @@ struct MainTabs: View {
                 case .steerPushed: SteerPushedView()
                 case .quizSets: QuizSetsView()
                 case .quizSet(let id): QuizSetView(id: id)
+                case .books: BooksView()
+                case .book(let id): BookView(id: id)
+                case .bookPart(let key, let start): BookPartView(key: key, start: start)
                 case .plan: PlanView()
                 case .oldTopics: OldTopicsView()
                 case .oldTopic(let id): OldTopicView(id: id)

@@ -4,12 +4,12 @@ enum AppTab: Hashable { case today, learn, exam, review, search }
 
 enum Route: Hashable {
     case daily(Int), archive, content(Int), result(Int), stats(Int), review(Int), health
-    case steer, steerDay(String), steerWeek, steerSimilar, steerTopic(Int), steerRead(Int), steerPushed, quizSets, quizSet(String), plan, sheet(quiz: Int, id: Int)
+    case steer, steerDay(String), steerWeek, steerSimilar, steerTopic(Int), steerRead(Int), steerPushed, quizSets, quizSet(String), books, book(String), bookPart(String, Int), plan, sheet(quiz: Int, id: Int)
     case oldTopics, oldTopic(Int), oldGrade(Int), oldRank(Int)
 
     /// 这些页面底部有自己的操作条，不显示导航栏。
     var hidesTabBar: Bool {
-        switch self { case .daily, .review, .stats, .sheet, .steerRead, .quizSet, .oldGrade: true; default: false }
+        switch self { case .daily, .review, .stats, .sheet, .steerRead, .quizSet, .book, .bookPart, .oldGrade: true; default: false }
     }
 }
 
@@ -36,6 +36,7 @@ enum Route: Hashable {
     private(set) var steerBusy = false
     /// 学习安排里从哪个列表点进来的，阅读页据此上一篇、下一篇。
     var reading: [Int] = []
+    @ObservationIgnored private(set) lazy var books = BookDesk(self)
 
     /// 平台能直接推送到这台手机。
     private(set) var pushReady = false
@@ -84,6 +85,7 @@ enum Route: Hashable {
         phase = .ready
         if Reminder.isOn { Push.start() }
         if let wanted { openDaily(wanted) }
+        showIncoming()
     }
 
     /// 返回平台是否会推送。旧版平台没有这个接口，按不会处理。
@@ -102,11 +104,11 @@ enum Route: Hashable {
 
     /// 只清本机登录。服务端的退出接口会把网页会话一起注销，因此不调用。
     func signOut(_ message: String? = nil) {
-        if message == nil { stopPush(); wanted = nil } // 登录过期时继续推送，点开后重新登录即可
+        if message == nil { stopPush(); wanted = nil; books.discard() } // 登录过期时继续推送，点开后重新登录即可
         token = nil
         Keychain.token = nil
         Reminder.forget()
-        user = nil; quizzes = nil; contents = []; daily = .empty; pendingReviews = 0; alerts = []; reviewSeen = nil; steer = nil; reading = []; reviewTab = "pending"
+        user = nil; quizzes = nil; contents = []; daily = .empty; pendingReviews = 0; alerts = []; reviewSeen = nil; steer = nil; reading = []; books.forget(); reviewTab = "pending"
         paths = [:]; tab = .today; taking = nil; draftIDs = []
         phase = .signedOut(message)
     }
@@ -250,6 +252,18 @@ enum Route: Hashable {
         Binding(get: { self.paths[t] ?? [] }, set: { self.paths[t] = $0 })
     }
     func open(_ route: Route, in t: AppTab) { tab = t; paths[t] = [route] }
+    /// 其他应用用“用其他应用打开”交来的文件。没登录时先留着，登录后再问要不要上传。
+    func receive(_ file: URL) {
+        guard file.isFileURL else { return }
+        guard books.receive(file) else { return }
+        if phase == .ready { showIncoming() } else if case .signedOut = phase { toast = "登录后就可以上传这本书" }
+    }
+    private func showIncoming() {
+        guard books.incoming != nil else { return }
+        guard user?.isAdmin == true else { books.discard(); toast = "只有管理员可以上传书籍"; return }
+        taking = nil
+        if tab != .review || paths[.review] != [.books] { open(.books, in: .review) }
+    }
     func openHealth() { taking = nil; open(.health, in: .today) }
     func openDaily(_ id: Int) { wanted = id; taking = nil; open(.daily(id), in: .today) }
 }

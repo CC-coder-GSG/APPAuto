@@ -127,6 +127,7 @@ struct SteerView: View {
             if s.gaps != nil {
                 NavigationLink(value: Route.steerPushed) { HStack { RowText(title: "推送过的文章", note: "撤下、恢复或修改"); Chevron() } }.buttonStyle(.row)
                 NavigationLink(value: Route.quizSets) { HStack { RowText(title: "AI 出题", note: "根据学过的文章出题，挑选后再用"); Chevron() } }.buttonStyle(.row)
+                NavigationLink(value: Route.books) { HStack { RowText(title: "书籍", note: "上传电子书，拆成小节按顺序推送"); Chevron() } }.buttonStyle(.row)
             }
             if let g = s.grading {
                 HStack {

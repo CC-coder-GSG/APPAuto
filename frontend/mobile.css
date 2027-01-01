@@ -349,3 +349,7 @@ canvas[data-art].on { opacity: 1; }
 .sim .pick { padding: 0 16px 14px; } .sim .pick .btn { width: 100%; } .sim .pick .s { display: block; margin-top: 6px; font-size: 13px; color: var(--faint); } .sim .pick:last-child { padding-top: 14px; box-shadow: inset 0 1px 0 var(--line); } .sim .pick + .row { box-shadow: inset 0 1px 0 var(--line); }
 /* AI 出题 */
 .ans.off > :not(.hd) { opacity: .4; } .ans .hd .btn { flex: none; } .opts { margin: 0; padding-left: 1.6em; font-size: 15.5px; line-height: 1.7; } .opts li { padding: 3px 0; overflow-wrap: anywhere; } .opts .yes { color: #2c6e49; font-weight: 600; } .opts b { margin-left: 8px; font-size: 12.5px; }
+/* 书籍 */
+.row.two.part > .tick { flex: none; padding: 14px 6px 14px 16px; } .row.two.part > a { padding: 14px 16px 14px 8px; } .tick[aria-checked=true] > .box { background: var(--btn); color: #fff; box-shadow: none; } .tick:disabled { opacity: .45; } .part.off .h { color: var(--soft); font-weight: 500; } .part .tag { flex: none; }
+.sec > button { flex: none; min-height: 44px; margin: -12px 0; padding: 0 4px; font-size: 14px; font-weight: 600; color: var(--accent-ink); } .row:disabled { opacity: .6; }
+.cutline { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin: 4px 0; font-size: 13.5px; font-weight: 600; color: var(--accent-ink); } .cutline::before, .cutline::after { content: ""; flex: 1; border-top: 1px dashed var(--line2); } .cutline.at::before, .cutline.at::after { border-top: 1.5px solid var(--accent); } .cutline:active { opacity: .6; }

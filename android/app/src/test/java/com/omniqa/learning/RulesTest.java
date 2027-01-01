@@ -43,6 +43,12 @@ public class RulesTest {
     }
 
     @Test
+    public void onlyBooksFromOtherApps() {
+        for (String ok : new String[] {"a.epub", "测试 之道(1).EPUB "}) assertTrue(ok, Rules.isBook(ok));
+        for (String bad : new String[] {null, "", "a.pdf", "a.epub.apk", "epub"}) assertFalse(String.valueOf(bad), Rules.isBook(bad));
+    }
+
+    @Test
     public void fileAddress() {
         for (String ok : new String[] {"/learning/content-files/5/download", "/learning/materials/12/download"}) assertTrue(ok, Rules.isFilePath(ok));
         for (String bad : new String[] {null, "", "/learning/content-files/0/download", "/learning/content-files/-1/download", "/learning/content-files/5/preview", "@evil.com/learning/content-files/5/download", "/learning/content-files/5/download?x=1", "/learning/materials/../users/1/download", "https://evil.com/learning/materials/1/download"}) assertFalse(String.valueOf(bad), Rules.isFilePath(bad));

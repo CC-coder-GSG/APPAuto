@@ -221,6 +221,16 @@ def test_images_open_only_with_valid_signature(books, monkeypatch):
     assert books.client.get(url).status_code == 404
 
 
+def test_image_links_are_https_even_through_the_backup_line(books):
+    """备用线路转来时框架不认协议头，图片地址仍要是 https，否则手机打不开。"""
+    b = books.upload().json()
+    token = books.client.post("/auth/token", data={"username": "boss", "password": "pass"}).json()["access_token"]
+    url = f"/learning-books/{b['key']}/text?start=0&end={b['parts'][0]['end']}"
+    for head, scheme in (({"X-Forwarded-Proto": "https"}, "https"), ({"X-Forwarded-Proto": "http"}, "http"), ({"X-Forwarded-Proto": "evil"}, "http")):
+        md = "".join(x["md"] for x in books.client.get(url, headers={"Authorization": f"Bearer {token}", **head}).json()["blocks"])
+        assert f"({scheme}://testserver/learning-books/media/" in md
+
+
 def test_import_needs_rights_then_registers_in_order(books):
     b = books.upload().json()
     assert books.run(b).status_code == 400 and books.calls == []

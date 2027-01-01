@@ -347,6 +347,101 @@ import XCTest
         toast("已恢复")
     }
 
+    /// 还没登录时，从系统“文件”里共享一本书给本应用 → 登录 → 上传 → 删除
+    func testOpenIn() throws {
+        guard let name = ProcessInfo.processInfo.environment["SHARE"] else { throw XCTSkip("没有在“文件”里放测试用的电子书") }
+        find(app.textFields["用户名"])
+        let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        files.launch()
+        let item = files.cells.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+        if !item.waitForExistence(timeout: 4) {
+            files.tabBars.buttons.element(boundBy: files.tabBars.buttons.count - 1).tap()
+            let local = files.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'iPhone' AND (label CONTAINS '我的' OR label CONTAINS 'On My')")).firstMatch
+            if local.waitForExistence(timeout: 4) { local.tap() }
+        }
+        find(item).press(forDuration: 1.2)
+        find(files.buttons.matching(NSPredicate(format: "label BEGINSWITH '共享' OR label BEGINSWITH '分享' OR label BEGINSWITH 'Share'")).firstMatch).tap()
+        let me = files.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'QA 学习'")).firstMatch
+        find(me, 15)
+        shot("86-share-sheet")
+        me.tap()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        toast("登录后就可以上传这本书")
+        login("admin", "admin")
+        find(text("从其他应用收到"), 20)
+        shot("87-incoming")
+        app.buttons["上传"].tap()
+        find(app.buttons["去填写"], 60)
+        find(app.buttons["更多"]).tap()
+        find(app.buttons["删除这本书"]).tap()
+        find(text("不能恢复"))
+        app.buttons.matching(identifier: "删除").allElementsBoundByIndex.last { $0.isHittable }!.tap()
+        find(app.buttons["上传电子书"])
+        XCTAssertFalse(text("从其他应用收到").exists)
+    }
+
+    /// 上传电子书 → 填授权 → 勾选、改名、分开、合并 → 导入 → 停用
+    func testBooks() throws {
+        guard let file = ProcessInfo.processInfo.environment["BOOK"] else { throw XCTSkip("没有指定测试用的电子书") }
+        app.terminate(); app.launchArguments += ["-bookFile", file]; app.launch()
+        login("admin", "admin")
+        find(app.tabBars.buttons["管理"], 15).tap()
+        find(button("学习安排")).tap()
+        find(text("推送日历"))
+        reach(button("书籍"))
+        find(app.navigationBars["书籍"])
+        find(app.buttons["上传电子书"]).tap()
+        find(app.buttons["去填写"], 60)
+        find(text("请先填写"))
+        shot("80-book")
+        app.buttons["去填写"].tap()
+        find(app.navigationBars["书籍信息"])
+        app.buttons["保存"].tap()
+        find(text("请写明授权依据"))
+        type("授权依据", "公版书，仅用于测试")
+        shot("81-book-info")
+        app.buttons["保存"].tap()
+        find(app.buttons["导入"], 15)
+        find(text("节，约"))
+        let boxes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '选用：'"))
+        for w in app.buttons.matching(NSPredicate(format: "label BEGINSWITH '全不选：'")).allElementsBoundByIndex.prefix(1) where w.isHittable { w.tap() }
+        let first = find(boxes.firstMatch), before = first.isSelected
+        first.tap()
+        XCTAssertNotEqual(first.isSelected, before)
+        app.buttons.matching(NSPredicate(format: "label CONTAINS '分钟' AND NOT label BEGINSWITH '选用：'")).firstMatch.tap()
+        find(app.switches["选用这一节"])
+        shot("82-book-part")
+        app.buttons["改名"].tap()
+        find(app.alerts["改名"]).textFields.firstMatch.typeText("（改过）")
+        app.alerts["改名"].buttons["保存"].tap()
+        toast("已改名")
+        find(text("（改过）"))
+        app.buttons["分开"].tap()
+        reach(app.buttons["从这里分开"].firstMatch)
+        toast("已分开")
+        find(app.buttons["并到上一节"])
+        shot("83-book-cut")
+        Thread.sleep(forTimeInterval: 3)
+        app.buttons["并到上一节"].tap()
+        find(app.buttons["合并"]).tap()
+        toast("已合并")
+        find(app.buttons["下一节"]).tap()
+        find(app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH '2 / '")).firstMatch)
+        app.navigationBars.buttons.firstMatch.tap()
+        find(app.buttons["导入"]).tap()
+        find(app.buttons["都看过了，导入后不用再复核"])
+        shot("84-book-send")
+        app.buttons["都看过了，导入后不用再复核"].tap()
+        find(text("连载中"), 60)
+        shot("85-book-active")
+        find(app.buttons["更多"]).tap()
+        find(app.buttons["停用"]).tap()
+        find(text("组员也会马上看不到"))
+        app.buttons.matching(identifier: "停用").allElementsBoundByIndex.last { $0.isHittable }!.tap()
+        find(text("已停用"))
+        XCTAssertFalse(app.buttons["导入"].exists)
+    }
+
     /// 选文章出题 → 改一道、加一道、去掉一道 → 导入草稿
     func testQuizMaker() {
         login("admin", "admin")

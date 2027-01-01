@@ -76,7 +76,7 @@ window.MobileManage = function (M) {
         <div class="list">${d.calendar ? `<a class="row" href="#/steer/week"><span class="m"><span class="h">每周安排</span><span class="s">${`${P.weekText(d.week)}，节假日不推`}</span></span>${ic("next")}</a>` : ""}${d.auto ? `<a class="row" href="#/steer/auto"><span class="m"><span class="h">自动通过</span><span class="s">${esc(autoNow(d.auto))}</span></span>${ic("next")}</a>` : ""}
           ${d.auto?.unseen ? `<button class="row" data-act="unseen"><span class="m"><span class="h">${Number(d.auto.unseen)} 篇自动通过的还没人看过</span></span>${ic("next")}</button>` : ""}
           ${d.similar ? `<a class="row" href="#/steer/similar"><span class="m"><span class="h">疑似重复</span><span class="s">${esc(W.trouble(d.similar) || W.rule(d.similar))}</span></span>${d.similar.pending ? `<span class="val">${num(d.similar.pending)} 组</span>` : ""}${ic("next")}</a>` : ""}
-          ${d.gaps ? `<a class="row" href="#/steer/sent"><span class="m"><span class="h">推送过的文章</span><span class="s">撤下、恢复或修改</span></span>${ic("next")}</a><a class="row" href="#/steer/quiz"><span class="m"><span class="h">AI 出题</span><span class="s">根据学过的文章出题，挑选后再用</span></span>${ic("next")}</a>` : ""}
+          ${d.gaps ? `<a class="row" href="#/steer/sent"><span class="m"><span class="h">推送过的文章</span><span class="s">撤下、恢复或修改</span></span>${ic("next")}</a><a class="row" href="#/steer/quiz"><span class="m"><span class="h">AI 出题</span><span class="s">根据学过的文章出题，挑选后再用</span></span>${ic("next")}</a><a class="row" href="#/steer/books"><span class="m"><span class="h">书籍</span><span class="s">上传电子书，拆成小节按顺序推送</span></span>${ic("next")}</a>` : ""}
           <div class="row"><span class="m"><span class="h">AI 分级</span><span class="s">${g.paused ? `已暂停：${esc(g.paused)}` : !g.waiting ? "全部完成" : g.enabled ? `还有 ${Number(g.waiting)} 篇在排队` : `还有 ${Number(g.waiting)} 篇，AI 分级未开启`}</span></span><span class="val">${Number(g.graded)} / ${g.graded + g.waiting}</span></div></div>
         ${d.gaps?.length ? `<div class="sec"><h2>各板块准备情况</h2></div><p class="hint" style="margin:0 0 10px">到推送时还没准备好的板块，当天就不推，其他板块照常。</p><div class="list">${d.gaps.map((g) => { const [t, c, why] = P.gap(g); return `<a class="row" href="#${g.reviewing && c === "bad" ? "/review" : `/steer/topic/${Number(g.topic_id)}`}"><span class="m"><span class="h">${esc(topicOf(g.topic_id)?.name)}</span><span class="s">${P.name(g.day)}，${esc(why)}</span></span>${tagOf([t, c])}${ic("next")}</a>`; }).join("")}</div>` : ""}
         ${d.calendar ? `<div class="sec"><h2>推送日历</h2><span>点某一天单独安排</span></div>${calendar(d)}` : ""}
@@ -522,6 +522,183 @@ window.MobileManage = function (M) {
     });
     await load();
   }
+  // ── 书籍 ──
+  const B = window.BookPlan, BOOKS = "/learning-books", bk = { d: null, b: null, f: null, up: null, run: null, dirty: false, timer: 0, saving: null, paint: null };
+  const bookWarn = (t) => `<div class="notice">${ic("flag")}<div>${esc(t)}</div></div>`;
+  /** 换成服务器上的最新内容。正在填的书籍信息不覆盖。 */
+  function takeBook(b) { if (bk.b?.key !== b.key || !bk.f || !B.edited(bk.b, bk.f)) bk.f = B.info(b); bk.b = b; bk.dirty = false; }
+  async function loadBook(key) { const [d, b] = await Promise.all([getJson(BOOKS), getJson(`${BOOKS}/${key}`)]); bk.d = d; if (!bk.dirty && !bk.run) takeBook(b); }
+  /** 勾选先在页面上生效，停手后一起保存；离开页面时马上保存。返回 false 表示没有存上，已换回服务器上的内容。 */
+  function saveSoon() { bk.dirty = true; clearTimeout(bk.timer); bk.timer = setTimeout(flushBook, 700); }
+  async function flushBook() {
+    clearTimeout(bk.timer);
+    while (bk.saving) await bk.saving.catch(() => {});
+    if (!bk.dirty || !bk.b) return true;
+    const b = bk.b, sent = JSON.stringify(B.plan(b));
+    bk.saving = send("PUT", `${BOOKS}/${b.key}/parts`, { version: b.version, parts: B.plan(b) }).then((r) => r.json());
+    try { const r = await bk.saving; b.version = r.version; if (JSON.stringify(B.plan(b)) === sent) bk.dirty = false; } catch (e) {
+      bk.saving = null; bk.dirty = false; if (!e.auth) toast(e.message);
+      if (bk.b === b) await loadBook(b.key).catch(() => {});
+      bk.paint?.(); return false;
+    } finally { bk.saving = null; }
+    return bk.dirty && bk.b === b ? flushBook() : true;
+  }
+  /** 改动一本书：先存好勾选，成功后换成返回的内容；没成功时以服务器为准。 */
+  async function bookWrite(b, job, said) {
+    let ok = false;
+    await run(b, async () => { if (!(await flushBook())) return; try { const r = await (await job()).json(); if (r.parts) takeBook(r); ok = true; } finally { if (!ok && bk.b) await loadBook(bk.b.key).catch(() => {}); } });
+    if (ok && said) toast(said);
+    bk.paint?.();
+    return ok;
+  }
+  /** 各页开头：没有这本书的数据就先取；离开页面时存好勾选。 */
+  async function needBook(ctx, parent) {
+    const key = ctx.args[0];
+    if (bk.b?.key !== key || !bk.d) { ctx.draw(navbar("", parent) + skeleton); await flushBook(); await loadBook(key); }
+    return ctx.live();
+  }
+  const bookPageOn = (ctx, paint, more) => { bk.paint = () => { if (ctx.live()) paint(); }; page({ sync: async () => { if (busy || bk.dirty || bk.run) return; await loadBook(ctx.args[0]); bk.paint?.(); }, leave: () => { bk.paint = null; flushBook(); }, ...more }); paint(); };
+
+  async function books(ctx) {
+    const paint = () => {
+      const d = bk.d, bad = d && B.trouble(d), up = bk.up, given = shell.sharedFile?.() || ""; // 安卓外壳 1.5.0 起能接收微信等应用交来的文件
+      ctx.draw(`${navbar("书籍", "/steer", d && !up ? `<button data-act="pickBook" aria-label="上传电子书">${ic("plus")}</button>` : "")}<p class="hint" style="margin:4px 0 14px">上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题。</p><input type="file" id="book" hidden accept=".epub,application/epub+zip">
+        ${given && !up ? `<div class="list"><div class="row"><span class="m"><span class="h">${esc(given)}</span><span class="s">从其他应用收到，还没有上传</span></span></div></div><div class="btns" style="margin-bottom:20px"><button class="btn quiet" data-act="dropBook">不上传</button><button class="btn" data-act="pickGiven">上传</button></div>` : ""}${up ? `<div class="up" style="--p:${up.p}"><span>${esc(up.name)}</span><i></i><b role="status">${up.p < 1 ? `正在上传 ${Math.round(up.p * 100)}%` : "正在拆分章节，大书要等一会儿"}</b></div>` : ""}
+        ${!d ? skeleton : `${bad ? bookWarn(bad) : ""}${d.items.length ? `<div class="list">${d.items.map((x) => { const t = `<span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc(B.progress(x))}</span><span class="s">${esc(B.origin(x))}</span><span class="tags">${tagOf(B.tag(x))}</span></span>`; return x.has_file ? `<a class="row" href="#/steer/books/${esc(x.key)}">${t}${ic("next")}</a>` : `<div class="row">${t}</div>`; }).join("")}</div>` : empty("还没有上传过书", "点右上角，从手机里选一本 EPUB 电子书")}`}
+        <p class="hint">目前支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。同时有几本时，学完一本再开始下一本。</p>`);
+    };
+    const load = async () => { const d = await getJson(BOOKS); bk.d = d; bk.paint?.(); };
+    bk.paint = () => { if (ctx.live()) paint(); };
+    window.onSharedFile = () => bk.paint?.(); // 已经停在这一页时，外壳收到文件后通知
+    page({
+      sync: load, leave: () => { bk.paint = null; window.onSharedFile = null; },
+      on: {
+        pickBook: () => { if (oldShell()) return toast("请先把 App 更新到 1.3.0，才能从手机选文件"); shell.useShared?.(false); $("#book").click(); },
+        pickGiven: () => { shell.useShared(true); $("#book").click(); }, // 外壳直接交出收到的文件，不再打开文件选择
+        dropBook: () => { shell.dropShared(); paint(); },
+      },
+      change: async (e) => {
+        const file = e.target.id === "book" && e.target.files[0];
+        if (!file || bk.up) return;
+        e.target.value = "";
+        const wrong = B.fileTrouble(file); if (wrong) return toast(wrong);
+        bk.up = { name: file.name, p: 0 }; paint();
+        try {
+          const b = await upload(BOOKS, file, file.name, (p) => { bk.up.p = p / 100; bk.paint?.(); });
+          shell.dropShared?.(); await flushBook(); bk.b = null; takeBook(b); toast(`已分成 ${b.parts.length} 节，请核对`);
+          if (ctx.live()) go(`/steer/books/${b.key}`);
+        } catch (err) { toast(err.message); } finally { bk.up = null; if (bk.paint) { bk.paint(); load().catch(() => {}); } }
+      },
+    });
+    paint(); await load();
+  }
+  async function bookPage(ctx) {
+    if (!(await needBook(ctx, "/steer/books"))) return;
+    const key = ctx.args[0], url = `${BOOKS}/${key}`;
+    const row = (p) => `<div class="row two part ${p.on ? "" : "off"}"><button class="tick" role="checkbox" aria-checked="${p.on}" data-act="on" data-id="${p.start}" ${p.locked ? "disabled" : ""} aria-label="选用：${esc(p.title)}"><span class="box" aria-hidden="true">${ic("check")}</span></button><a href="#/steer/books/${key}/part/${p.start}"><span class="m"><span class="h">${esc(p.title)}</span><span class="s">${num(p.minutes)} 分钟</span></span>${B.partTag(p) ? tagOf(B.partTag(p)) : ""}</a></div>`;
+    const why = (b) => B.trouble(bk.d) || (!b.rights ? "先填写主题名和授权依据" : "");
+    function bar(b) {
+      const r = bk.run, todo = B.todo(b), no = why(b);
+      if (r) return `<div class="actions"><div><p class="state" role="status">正在导入，${r.done} / ${r.total} 节</p></div></div>`;
+      if (b.state === "stopped" || (!todo.length && B.sent(b))) return "";
+      return `<div class="actions"><div><p class="state">${esc(!todo.length ? "先勾选要学的章节" : no || `选了 ${todo.length} 节，约 ${B.span(todo)}`)}</p>${!b.rights ? `<a class="btn fit" href="#/steer/books/${key}/info">去填写</a>` : `<button class="btn fit" data-act="import" ${no || !todo.length ? "disabled" : ""}>${B.sent(b) ? "继续导入" : "导入"}</button>`}</div></div>`;
+    }
+    function paint() {
+      const b = bk.b, foot = bar(b), none = B.noDay(bk.d);
+      app.className = `no-tabs${foot ? " has-actions" : ""}`;
+      ctx.draw(`${navbar("", "/steer/books", b.state || !B.used(b) ? `<button data-act="tools" aria-label="更多操作">${ic("more")}</button>` : "")}<article class="art"><h1>${esc(b.title)}</h1><p class="by">${esc(B.facts(b))}</p>${b.state ? `<span class="tags">${tagOf(B.STATE[b.state])}</span>` : ""}</article>
+        ${b.notice ? bookWarn(`${b.notice}，推送情况暂时看不到`) : ""}${b.lost_images ? bookWarn(`有 ${num(b.lost_images)} 张图片没能取出，预览时请留意`) : ""}${none ? bookWarn(none) : ""}
+        <div class="list" style="margin-top:16px"><a class="row" href="#/steer/books/${key}/info"><span class="m"><span class="h">书籍信息、主题和授权</span><span class="s">${b.rights ? esc([`书籍 · ${b.theme}`, B.LEVEL[b.level], b.ai ? "可以用 AI 出题" : "不交给 AI"].filter(Boolean).join("，")) : "还没有填写，填好才能导入"}</span></span>${b.rights ? "" : tagOf(["请先填写", "hot"])}${ic("next")}</a></div>
+        ${B.chapters(b).map((c) => `<div class="sec"><h2>${esc(c.name || "开头")}</h2>${c.free.length ? `<button data-act="all" data-id="${c.parts[0].start}">${c.all ? "全不选" : "全选"}</button>` : ""}</div><div class="list">${c.parts.map(row).join("")}</div>`).join("")}${foot}`);
+    }
+    const refocus = (b) => $(`[data-act=${b.dataset.act}][data-id="${b.dataset.id}"]`)?.focus({ preventScroll: true });
+    async function importAll(b) {
+      if (!(await flushBook())) return;
+      const book = bk.b, todo = B.todo(book), head = "导入后这些章节的分法和标题不能再改。";
+      const way = book.translate ? await ask({ title: `导入 ${todo.length} 节？`, text: `${head}正文会交给 AI 翻译和分级，每节翻译后要复核。`, ok: "导入" }) && "check"
+        : await ask({ title: `导入 ${todo.length} 节？`, text: head, ok: "", html: `<div class="list menu"><button class="row" data-pick="check"><span class="m"><span class="h">导入，每节推送前再复核</span><span class="s">还没有逐节看过时选这个</span></span></button><button class="row" data-pick="seen"><span class="m"><span class="h">导入，不用再复核</span><span class="s">选中的章节我都看过，轮到时直接推送</span></span></button></div>` });
+      if (!way || bk.b !== book || bk.run) return;
+      const r = (bk.run = { done: 0, total: todo.length }); bk.paint?.();
+      try { // 离开这一页也接着导；中途断了，下次从没导入的接着来
+        for (let left = 1; left > 0;) { left = (await (await post(`${url}/import`, { version: book.version, previewed: way === "seen" })).json()).left; r.done = r.total - left; bk.paint?.(); }
+        toast(`已导入 ${r.total} 节，按顺序推送`);
+      } catch (e) { if (!e.auth) toast(`${e.message}。已导入 ${r.done} 节，可以接着导入`); }
+      bk.run = null; await loadBook(key).catch(() => {}); bk.paint?.();
+    }
+    bookPageOn(ctx, paint, { on: {
+      on: (b) => { if (bk.run) return; const p = bk.b.parts.find((x) => x.start === Number(b.dataset.id)); p.on = !p.on; saveSoon(); paint(); refocus(b); },
+      all: (b) => { if (bk.run) return; B.flipChapter(bk.b, Number(b.dataset.id)); saveSoon(); paint(); refocus(b); },
+      import: importAll,
+      tools: async () => {
+        if (bk.run) return toast("正在导入，请稍等");
+        const s = bk.b.state, k = await menu(bk.b.title, [s === "active" && ["paused", "暂停连载", "还没推送的章节先不推"], s && s !== "active" && ["active", s === "paused" ? "继续连载" : "恢复使用"], s && s !== "stopped" && ["stopped", "停用", "已经推送的章节，组员也看不到", "bad"], !B.used(bk.b) && ["del", "删除这本书", "上传的文件和分节一起删除", "bad"]]);
+        if (k === "del") { if (await ask({ title: "删除这本书？", text: "上传的文件和分节会一起删除，不能恢复。", ok: "删除", danger: true })) await run(null, async () => { clearTimeout(bk.timer); bk.dirty = false; await send("DELETE", url); bk.b = null; toast("已删除"); if (ctx.live()) go("/steer/books", true); }); return; }
+        const [title, text, said] = B.ASK[k] || [];
+        if (!said || (title && !(await ask({ title, text, ok: k === "stopped" ? "停用" : "暂停", danger: k === "stopped" })))) return;
+        if (await bookWrite(null, () => send("PUT", `${url}/state`, { state: k }), said)) { await loadBook(key).catch(() => {}); bk.paint?.(); }
+      },
+    } });
+  }
+  async function bookInfo(ctx) {
+    const parent = `/steer/books/${ctx.args[0]}`;
+    if (!(await needBook(ctx, parent))) return;
+    function paint() {
+      const b = bk.b, f = bk.f, zh = b.language === "zh";
+      app.className = "no-tabs has-actions";
+      ctx.draw(`${navbar("书籍信息", parent)}<label class="field">书名<input data-f="title" maxlength="190" value="${esc(f.title)}"></label><label class="field">作者<input data-f="author" maxlength="200" value="${esc(f.author)}"></label>
+        <label class="field">主题名<input data-f="theme" maxlength="30" value="${esc(f.theme)}"></label><p class="hint" style="margin:-8px 0 16px">归在“书籍”板块，大家阅读时看到“书籍 · <span id="b-theme">${esc(f.theme || "主题名")}</span>”</p>
+        <label class="field">授权依据<textarea class="inp" data-f="rights" rows="3" maxlength="1000" placeholder="例如：2026年12月出版社邮件同意，可在团队内部分发学习">${esc(f.rights)}</textarea></label><p class="hint" style="margin:-8px 0 16px">只存在平台服务器上，只有管理员能看到，不会发给 AI</p>
+        <div class="list">${pickRow("b-level", "难度", [1, 2, 3, 4, 5].map((i) => [i, `${i} ${B.LEVEL[i]}`]), f.level)}${zh ? "" : pickRow("b-tr", "翻译", [["", "不翻译，直接看原文"], ["1", "用 AI 译成中文"]], f.translate ? "1" : "", false, b.state ? "已经排上或推送的不变，后面的按新的来" : "翻译后要复核才会推送")}
+          <button type="button" class="row" role="switch" aria-checked="${f.ai}" data-act="ai" ${f.translate ? "disabled" : ""}><span class="m"><span class="h">授权允许把正文交给外部 AI</span><span class="s">${f.translate ? "翻译必须交给 AI，推送后也可以出题" : "打开后，推送过的章节可以用 AI 出题"}。只发标题、主题名和正文，不发授权依据</span></span><span class="switch" aria-hidden="true"></span></button></div>
+        <p class="err" role="alert"></p><div class="actions"><div><button class="btn" data-act="save" ${B.changed(b, f) ? "" : "disabled"}>保存</button></div></div>`);
+      $$("textarea").forEach(grow);
+    }
+    bookPageOn(ctx, paint, {
+      sync: null,
+      input: ({ target: t }) => { const k = t.dataset.f; if (!k) return; bk.f[k] = t.value; if (k === "theme") $("#b-theme").textContent = t.value || "主题名"; if (t.tagName === "TEXTAREA") grow(t); $(".err").textContent = ""; $("[data-act=save]").disabled = !B.changed(bk.b, bk.f); },
+      change: ({ target: t }) => { if (t.id === "b-level") bk.f.level = Number(t.value); else if (t.id === "b-tr") { bk.f.translate = t.value === "1"; bk.f.ai = bk.f.translate || Boolean(bk.b.ai); } else return; paint(); },
+      on: {
+        ai: () => { bk.f.ai = !bk.f.ai; paint(); $("[data-act=ai]").focus({ preventScroll: true }); },
+        save: async (b) => { const lack = B.lack(bk.f); if (lack) { $(".err").textContent = lack; return; } const f = { ...bk.f }; if (await bookWrite(b, () => send("PUT", `${BOOKS}/${bk.b.key}`, { version: bk.b.version, ...f }), "已保存")) { bk.f = B.info(bk.b); if (ctx.live()) back(parent); } },
+      },
+    });
+  }
+  /** 读一节：选用、改名、合并到上一节、从段落之间分开。 */
+  async function bookPart(ctx) {
+    const key = ctx.args[0], start = Number(ctx.args[1]), parent = `/steer/books/${key}`, url = `${BOOKS}/${key}`; let x = null, end = 0, cutting = false;
+    if (!(await needBook(ctx, parent))) return;
+    const at = () => bk.b.parts.findIndex((p) => p.start === start), to = (n) => `/steer/books/${key}/part/${n}`;
+    if (at() < 0) return go(parent, true);
+    function paint() {
+      const i = at(); if (i < 0) return go(parent, true);
+      const b = bk.b, p = b.parts[i], into = B.before(b, start);
+      if (x && end !== p.end) { x = null; read(); }
+      app.className = "no-tabs";
+      ctx.draw(`${navbar(`${i + 1} / ${b.parts.length}`, parent, `<button data-act="step" data-d="-1" aria-label="上一节" ${i ? "" : "disabled"}>${ic("up")}</button><button data-act="step" data-d="1" aria-label="下一节" ${i < b.parts.length - 1 ? "" : "disabled"}>${ic("down")}</button>`)}
+        <article class="art"><p class="by">${esc([p.chapter, `${p.minutes} 分钟`].filter(Boolean).join(" · "))}</p><h1>${esc(p.title)}</h1>${B.partTag(p) ? `<span class="tags">${tagOf(B.partTag(p))}</span>` : ""}</article>
+        ${p.locked ? '<p class="hint">已经导入，正文有错请到“复核”里修改。</p>' : `<div class="list" style="margin-top:14px"><button type="button" class="row" role="switch" aria-checked="${p.on}" data-act="on"><span class="m"><span class="h">选用这一节</span></span><span class="switch" aria-hidden="true"></span></button></div>
+        <div class="btns"><button class="btn quiet" data-act="name">改名</button>${into ? '<button class="btn quiet" data-act="merge">并到上一节</button>' : ""}<button class="btn quiet" data-act="cutting" aria-pressed="${cutting}">${cutting ? "不分了" : "分开"}</button></div>${cutting ? '<p class="hint" role="status">点段落之间的“从这里分开”，下面的内容会成为新的一节。</p>' : ""}`}
+        <div class="read" style="margin-top:18px">${!x ? skeleton : x.error ? empty("没有加载出来", x.error) : x.blocks.map((k, n) => `${n && cutting && !p.locked ? `<button class="cutline ${k.level ? "at" : ""}" data-act="cut" data-id="${k.i}" aria-label="从第 ${n + 1} 段分开">从这里分开</button>` : ""}<div class="md" ${b.language === "zh" ? "" : 'lang="en"'}>${MdLite.render(k.md)}</div>`).join("")}</div>`);
+    }
+    async function read() {
+      const p = bk.b.parts[at()]; end = p.end; let r;
+      try { r = await getJson(`${url}/text?start=${p.start}&end=${p.end}`); } catch (e) { if (e.auth) return; r = { blocks: [], error: e.message }; }
+      if (ctx.live() && end === p.end) { x = r; paint(); }
+    }
+    bookPageOn(ctx, paint, { on: {
+      step: (b) => { const n = bk.b.parts[at() + Number(b.dataset.d)]; if (n) go(to(n.start), true); },
+      on: () => { if (bk.run) return; const p = bk.b.parts[at()]; p.on = !p.on; saveSoon(); paint(); $("[data-act=on]").focus({ preventScroll: true }); },
+      cutting: () => { cutting = !cutting; paint(); },
+      name: async () => {
+        const p = bk.b.parts[at()], title = await ask({ title: "改名", html: `<label class="field" style="margin-top:14px">标题<input id="n" maxlength="200" value="${esc(p.title)}"></label><p class="err" role="alert"></p>`, ok: "保存", read: (box) => { const v = $("#n", box).value.trim(); if (!v) $(".err", box).textContent = "每一节都要有标题"; return v || null; } });
+        if (title && title !== p.title) await bookWrite(null, () => send("PUT", `${url}/parts`, { version: bk.b.version, parts: B.plan(bk.b).map((q) => (q.start === start ? { ...q, title } : q)) }), "已改名");
+      },
+      merge: async () => { const into = B.before(bk.b, start); if (await ask({ title: "并到上一节？", text: `内容会接在“${into.title}”后面。`, ok: "合并" })) { bk.paint = null; if (await bookWrite(null, () => send("PUT", `${url}/parts`, { version: bk.b.version, parts: B.merge(bk.b, start) }), "已合并")) { if (ctx.live()) go(to(into.start), true); } else if (ctx.live()) route(); } },
+      cut: async (b) => { const n = Number(b.dataset.id); if (await bookWrite(b, () => send("PUT", `${url}/parts`, { version: bk.b.version, parts: B.cut(bk.b, start, x.blocks, n) }), "已分开，可以给新的一节改名") && ctx.live()) go(to(n), true); },
+    } });
+    await read();
+  }
+
   async function steerPlan(ctx) {
     ctx.draw(navbar("来源与备稿", "/review") + skeleton);
     const show = async () => {
@@ -1020,7 +1197,7 @@ window.MobileManage = function (M) {
       },
     },
     routes: [
-      [/^\/steer$/, steer], [/^\/steer\/auto$/, steerAuto], [/^\/steer\/similar$/, steerSimilar], [/^\/steer\/similar\/rule$/, steerRule], [/^\/steer\/week$/, steerWeek], [/^\/steer\/day\/(\d{4}-\d{2}-\d{2})$/, steerDay], [/^\/steer\/plan$/, steerPlan], [/^\/steer\/sent$/, steerSent], [/^\/steer\/sent\/(\d+)$/, steerOff], [/^\/steer\/quiz$/, quizSets], [/^\/steer\/quiz\/new$/, quizNew], [/^\/steer\/quiz\/([0-9a-f-]{36})$/, quizSet], [/^\/steer\/topic\/(\d+)$/, steerTopic], [/^\/steer\/topic\/(\d+)\/way$/, steerWay], [/^\/steer\/read\/(\d+)$/, steerRead],
+      [/^\/steer$/, steer], [/^\/steer\/auto$/, steerAuto], [/^\/steer\/similar$/, steerSimilar], [/^\/steer\/similar\/rule$/, steerRule], [/^\/steer\/week$/, steerWeek], [/^\/steer\/day\/(\d{4}-\d{2}-\d{2})$/, steerDay], [/^\/steer\/plan$/, steerPlan], [/^\/steer\/sent$/, steerSent], [/^\/steer\/sent\/(\d+)$/, steerOff], [/^\/steer\/books$/, books], [/^\/steer\/books\/([0-9a-f]{32})$/, bookPage], [/^\/steer\/books\/([0-9a-f]{32})\/info$/, bookInfo], [/^\/steer\/books\/([0-9a-f]{32})\/part\/(\d+)$/, bookPart], [/^\/steer\/quiz$/, quizSets], [/^\/steer\/quiz\/new$/, quizNew], [/^\/steer\/quiz\/([0-9a-f-]{36})$/, quizSet], [/^\/steer\/topic\/(\d+)$/, steerTopic], [/^\/steer\/topic\/(\d+)\/way$/, steerWay], [/^\/steer\/read\/(\d+)$/, steerRead],
       [/^\/learn\/new\/(course|material)$/, contentForm], [/^\/learn\/(\d+)\/edit$/, contentForm],
       [/^\/quiz\/(new|\d+)\/edit(?:\/for\/(\d+))?$/, (c) => editList(c, "quiz", num1(c.args[0]), num1(c.args[1]))], [/^\/quiz\/(new|\d+)\/edit\/(\d+)$/, (c) => editQuestion(c, "quiz", num1(c.args[0]), num1(c.args[1]))], [/^\/quiz\/(\d+)\/preview$/, preview],
       [/^\/stats\/(\d+)$/, quizAdmin], [/^\/stats\/(\d+)\/sub\/(\d+)$/, gradeSub],
