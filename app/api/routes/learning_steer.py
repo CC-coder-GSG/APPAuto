@@ -3,12 +3,13 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.models import User
+from app.services.learning_book_service import with_images
 from app.services.learning_steer_service import LearningSteerService, is_configured
 from app.services.permission_service import ensure_admin
 
@@ -140,8 +141,8 @@ def candidates(
 
 
 @router.get("/articles/{article_id}")
-def article(article_id: int = Path(ge=1, le=MAX_ID), _: User = Depends(admin), db: Session = Depends(get_db)):
-    return LearningSteerService(db).article(article_id)
+def article(request: Request, article_id: int = Path(ge=1, le=MAX_ID), _: User = Depends(admin), db: Session = Depends(get_db)):
+    return with_images(LearningSteerService(db).article(article_id), str(request.base_url).rstrip("/"))
 
 
 @router.get("/similar")

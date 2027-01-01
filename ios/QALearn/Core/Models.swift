@@ -228,7 +228,12 @@ struct DailyArticle: Codable {
     let original: Bool?
     let reposted: Bool?
     let reviewed: Bool?
+    /// 书籍连载：这是第几节、共几节。
+    let book: BookPart?
     var read: Bool
+    struct BookPart: Codable, Hashable { let no: Int; let total: Int }
+    /// 中文书的一节：简介取自正文开头，不是 AI 写的。
+    var isBookText: Bool { book != nil && original == true }
     /// 团队自己写的课程，没有外部原文。
     var isLesson: Bool { original == true && reposted != true }
     var card: DailyCard { DailyCard(id: id, day: "", topicId: topicId, topic: topic, title: title, source: source, minutes: minutes, difficulty: difficulty, reason: reason, read: read) }

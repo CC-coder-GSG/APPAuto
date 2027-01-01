@@ -9,6 +9,7 @@ from app.api.routes import media
 from app.api.routes import content_review
 from app.api.routes import daily_articles
 from app.api.routes import learning_quiz_ai
+from app.api.routes import learning_books
 from app.api.routes import learning_steer
 from app.api.routes import push_devices
 
@@ -61,5 +62,6 @@ api_router.include_router(media.router)
 api_router.include_router(content_review.router)
 api_router.include_router(daily_articles.router)
 api_router.include_router(learning_steer.router)
+api_router.include_router(learning_books.router)
 api_router.include_router(learning_quiz_ai.router)
 api_router.include_router(push_devices.router)

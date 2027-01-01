@@ -133,8 +133,8 @@ private struct DailyReader: View {
             Text(reason).font(.subheadline).foregroundStyle(Color.inkSoft).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
         } label: {
             HStack {
-                Text(article.isLesson ? "这一课讲什么" : "为什么推荐这篇")
-                if !article.isLesson { Text("AI 生成").font(.footnote).foregroundStyle(.secondary) }
+                Text(article.isBookText ? "这一节讲什么" : article.isLesson ? "这一课讲什么" : "为什么推荐这篇")
+                if !article.isLesson && !article.isBookText { Text("AI 生成").font(.footnote).foregroundStyle(.secondary) }
             }
             .font(.subheadline.weight(.medium)).foregroundStyle(Color.primary)
         }

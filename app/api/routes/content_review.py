@@ -3,13 +3,14 @@ from __future__ import annotations
 from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.models import User
 from app.services.content_review_service import ContentReviewService, is_configured
+from app.services.learning_book_service import with_images, without_images
 from app.services.permission_service import ensure_admin
 
 router = APIRouter(prefix="/content-review", tags=["content-review"])
@@ -67,12 +68,13 @@ def list_items(
 
 @router.get("/items/{document_id}")
 def get_item(
+    request: Request,
     document_id: int = Path(ge=1),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     ensure_admin(current_user)
-    return ContentReviewService(db).get_item(document_id)
+    return with_images(ContentReviewService(db).get_item(document_id), str(request.base_url).rstrip("/"))
 
 
 @router.post("/audits/{audit_id}/decision")
@@ -94,4 +96,4 @@ def revise(
     db: Session = Depends(get_db),
 ):
     ensure_admin(current_user)
-    return ContentReviewService(db).revise(str(audit_id), payload.model_dump(exclude_none=True), current_user)
+    return ContentReviewService(db).revise(str(audit_id), without_images(payload.model_dump(exclude_none=True)), current_user)

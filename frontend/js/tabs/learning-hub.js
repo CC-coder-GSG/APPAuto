@@ -1,7 +1,7 @@
-// 学习中心的分页：学习内容（所有人）、学习安排、内容复核与 AI 出题（仅管理员，服务端同样校验）。
+// 学习中心的分页：学习内容（所有人）、学习安排、书籍、内容复核与 AI 出题（仅管理员，服务端同样校验）。
 // 面板显隐由 learning.js 的 showLearningPanel 统一处理，这里只管分页、页头按钮和角标。
-const PANEL = { steer: 'learningSteerView', review: 'learningReviewView', quiz: 'learningQuizAiView' };
-const TAB = { steer: 'OmniQALearningSteerTab', review: 'OmniQAContentReviewTab', quiz: 'OmniQALearningQuizAiTab' };
+const PANEL = { steer: 'learningSteerView', review: 'learningReviewView', quiz: 'learningQuizAiView', books: 'learningBooksView' };
+const TAB = { steer: 'OmniQALearningSteerTab', review: 'OmniQAContentReviewTab', quiz: 'OmniQALearningQuizAiTab', books: 'OmniQALearningBooksTab' };
 const KEEP = ['learningContentForm', 'quizEditor', 'quizTakePanel']; // 正在填写，点当前分页时不离开
 const st = { panel: 'learningHome', last: 'learningHome', counts: {} };
 const $ = (id) => document.getElementById(id);

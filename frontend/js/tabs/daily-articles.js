@@ -21,7 +21,7 @@ function dayName(day, today) {
   const [y, m, d] = String(day).split('-').map(Number), gap = Math.round((Date.parse(today) - Date.parse(day)) / 864e5);
   return gap === 0 ? '今天' : gap === 1 ? '昨天' : `${String(today).startsWith(`${y}-`) ? '' : `${y}年`}${m}月${d}日`;
 }
-const meta = (x) => [x.source, `约 ${Number(x.minutes) || 1} 分钟`, DIFF[x.difficulty]].filter(Boolean).join(' · ');
+const meta = (x) => [x.source, x.book && `第 ${Number(x.book.no)} / ${Number(x.book.total)} 节`, `约 ${Number(x.minutes) || 1} 分钟`, DIFF[x.difficulty]].filter(Boolean).join(' · ');
 const lvl = (n) => (DIFF[n] ? `<span class="dly-lv"><span class="dots" aria-hidden="true">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</span>${DIFF[n]}</span>` : '');
 const row = (x, today) => `<button type="button" class="dly-row" data-dly="${x.id}"><strong>${esc(x.title)}</strong><span>${esc([dayName(x.day, today), x.topic, meta(x)].join(' · '))}</span>${x.read ? tag('已读', 'ok') : ''}</button>`;
 
@@ -92,7 +92,7 @@ async function openArticle(id) {
 function drawArticle() {
   const x = st.item, pair = !x.original && st.mode === 'pair';
   show(`<article class="dly-art"><div>${tag(x.topic, 'hot')}</div><h2>${esc(x.title)}</h2><p class="muted">${esc(meta(x))}</p>
-    ${x.reason ? `<p class="dly-reason"><b>${x.original && !x.reposted ? '这一课讲什么' : '为什么推荐'}</b>${esc(x.reason)}${x.original && !x.reposted ? '' : '<small>AI 生成</small>'}</p>` : ''}
+    ${x.reason ? `<p class="dly-reason"><b>${x.book && x.original ? '这一节讲什么' : x.original && !x.reposted ? '这一课讲什么' : '为什么推荐'}</b>${esc(x.reason)}${x.original && (x.book || !x.reposted) ? '' : '<small>AI 生成</small>'}</p>` : ''}
     ${x.original ? '' : `<div class="dly-topics" role="group" aria-label="显示方式">${[['zh', '译文'], ['pair', '对照原文']].map(([k, t]) => `<button type="button" data-dly-mode="${k}" aria-pressed="${st.mode === k}">${t}</button>`).join('')}</div>`}
     <div class="dly-body ${pair ? 'pair' : ''}">${x.sections.filter((s, i) => !(x.original && !i && s.zh.trim() === `# ${x.title}`)).map((s) => { const same = String(s.en).trim() === String(s.zh).trim(); return `<div class="dly-sec ${same ? 'same' : ''}"><div class="md">${render(s.zh)}</div>${pair && !same ? `<div class="md en" lang="en">${render(s.en)}</div>` : ''}</div>`; }).join('')}</div>
     ${x.term_notes?.length ? `<section class="dly-notes"><h4>术语注释<small>编辑加注，非原文</small></h4><dl>${x.term_notes.map((t) => `<div><dt>${esc(t.zh)}<span lang="en">${esc(t.en)}</span></dt><dd>${esc(t.note)}</dd></div>`).join('')}</dl></section>` : ''}
