@@ -247,6 +247,52 @@ struct QuizMaker: Codable {
     struct Question: Codable, Identifiable { let id: Int, kind: String, prompt: String, options: [String], answers: [String], explanation: String?, evidence: String? }
 }
 
+/// 导入前的挑选和改动，只存在本机：不用的题、改过的题、自己加的题。规则与网页端一致。
+struct QuizPicks: Codable, Equatable {
+    var off: Set<String> = []
+    var edits: [String: QuestionForm] = [:]
+    var added: [QuestionForm] = []
+
+    struct Row: Identifiable { let id: String, form: QuestionForm, source: QuizMaker.Question?, edited: Bool }
+    func rows(_ all: [QuizMaker.Question]) -> [Row] {
+        all.map { q in let k = String(q.id); return Row(id: k, form: edits[k] ?? QuestionForm(q), source: q, edited: edits[k] != nil) } + added.map { Row(id: $0.id.uuidString, form: $0, source: nil, edited: false) }
+    }
+    func used(_ all: [QuizMaker.Question]) -> [Row] { rows(all).filter { !off.contains($0.id) } }
+    mutating func flip(_ id: String) { if off.remove(id) == nil { off.insert(id) } }
+    /// 存下编辑结果；改回和原题一样就算没改过。
+    mutating func put(_ f: QuestionForm, _ source: QuizMaker.Question?) {
+        if let source { edits[String(source.id)] = f.own() == QuestionForm(source).own() ? nil : f }
+        else if let i = added.firstIndex(where: { $0.id == f.id }) { added[i] = f } else { added.append(f) }
+    }
+    mutating func remove(_ id: String) { added.removeAll { $0.id.uuidString == id }; off.remove(id) }
+
+    struct Own: Encodable, Equatable { let id: Int?, kind: String, prompt: String, options: [String], answers: [String] }
+    /// 没改的只提交题号，改过的和自己加的提交全文。
+    enum Item: Encodable {
+        case same(Int), own(Own)
+        func encode(to e: Encoder) throws { var c = e.singleValueContainer(); switch self { case .same(let id): try c.encode(id); case .own(let o): try c.encode(o) } }
+    }
+    func items(_ all: [QuizMaker.Question]) -> [Item] { used(all).map { r in if let s = r.source, !r.edited { .same(s.id) } else { .own(r.form.own(r.source?.id)) } } }
+}
+
+extension QuestionForm {
+    init(_ q: QuizMaker.Question) {
+        self.init(QuestionKind(rawValue: q.kind) ?? .singleChoice)
+        prompt = q.prompt
+        if !q.options.isEmpty { options = q.options.map { Option(text: $0, right: q.answers.contains($0)) } } else if !q.answers.isEmpty { refs = q.answers.map { Ref(text: $0) } }
+    }
+    func own(_ id: Int? = nil) -> QuizPicks.Own { let b = body; return .init(id: id, kind: b.questionType, prompt: b.prompt, options: b.options, answers: b.correctAnswers) }
+    /// AI 出题里改题、加题时还差什么。
+    var lackOwn: String? {
+        if let s = lack() { return s }
+        if kind == .multipleChoice, filledOptions.count(where: \.right) < 2 { return "多选题至少要有两个正确答案，只有一个请改成单选题" }
+        if prompt.trimmed.count > 2000 { return "题目最多 2000 字" }
+        if kind.isChoice, filledOptions.count > 10 { return "最多 10 个选项" }
+        if kind == .fillBlank, filledRefs.count > 20 { return "参考答案最多 20 个" }
+        return (filledOptions.map(\.text) + filledRefs).contains { $0.count > 500 } ? "每个选项和答案最多 500 字" : nil
+    }
+}
+
 struct QuizSources: Codable {
     let members: Int, total: Int
     var items: [Item]

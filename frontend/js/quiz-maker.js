@@ -39,5 +39,56 @@
     again: (x) => `没有出成的 ${x.failed} 篇会重新出题，每篇再调用一次 AI。`,
     all: (x) => x.parts.flatMap((p) => p.questions),
     correct: (q, o) => q.answers.includes(o),
+
+    // ── 导入前改题、加题 ──
+    /** 改动只存在这台设备上，删除这份题时清掉；导入后留着，草稿删掉了还能重新导入。d = { off: [不用的], edits: { 题号: 改后的题 }, added: [{ key, ...题 }] } */
+    store: (uid, id) => {
+      const k = `quiz-edit:${uid}:${id}`;
+      return {
+        load() { try { const d = JSON.parse(root.localStorage.getItem(k)); if (Array.isArray(d.off) && Array.isArray(d.added) && d.edits) return d; } catch { /* 没有或坏了就重新开始 */ } return { off: [], edits: {}, added: [] }; },
+        save(d) { try { root.localStorage.setItem(k, JSON.stringify(d)); } catch { /* 存不下也不影响这次导入 */ } },
+        drop() { try { root.localStorage.removeItem(k); } catch { /* 同上 */ } },
+      };
+    },
+    /** 合成要显示的题：{ key, q, edited, own }。AI 的题 key 是题号，自己加的是 n1、n2… */
+    rows: (x, d) => [...Q.all(x).map((q) => ({ key: String(q.id), q: { ...q, ...d.edits[q.id] }, edited: !!d.edits[q.id], own: false })), ...d.added.map((q) => ({ key: q.key, q, edited: false, own: true }))],
+    used: (x, d) => Q.rows(x, d).filter((r) => !d.off.includes(r.key)),
+    flip(d, key) { d.off = d.off.includes(key) ? d.off.filter((k) => k !== key) : [...d.off, key]; },
+    send: (x, d) => Q.used(x, d).map(({ key, q, edited, own }) => (edited || own ? { ...(own ? {} : { id: Number(key) }), kind: q.kind, prompt: q.prompt, options: q.options, answers: q.answers } : Number(key))),
+    /** 编辑框里的内容。 */
+    form(q) {
+      const f = { kind: q?.kind || "single_choice", prompt: q?.prompt || "", options: (q?.options || []).map((text) => ({ text, ok: q.answers.includes(text) })), fill: q?.kind === "fill_blank" ? q.answers.join("\n") : "" };
+      while (f.options.length < (q?.options?.length ? 2 : 4)) f.options.push({ text: "", ok: false });
+      return f;
+    },
+    setKind(f, kind) { f.kind = kind; if (kind === "single_choice") { const i = f.options.findIndex((o) => o.ok); f.options.forEach((o, j) => { o.ok = j === i; }); } },
+    mark(f, i) { f.options.forEach((o, j) => { o.ok = f.kind === "single_choice" ? j === i : j === i ? !o.ok : o.ok; }); },
+    /** 返回题目；不合格时返回 { error }。 */
+    check(f) {
+      const prompt = f.prompt.trim(), q = { kind: f.kind, prompt, options: [], answers: [] };
+      if (!prompt) return { error: "请填写题目" };
+      if (f.kind === "fill_blank") {
+        q.answers = [...new Set(f.fill.split("\n").map((s) => s.trim()).filter(Boolean))];
+        return q.answers.length ? q.answers.length > 20 ? { error: "参考答案最多 20 个" } : q : { error: "请至少写一个参考答案" };
+      }
+      if (f.options.some((o) => o.ok && !o.text.trim())) return { error: "标为正确答案的选项还没有填写" };
+      const list = f.options.map((o) => ({ text: o.text.trim(), ok: o.ok })).filter((o) => o.text);
+      q.options = list.map((o) => o.text); q.answers = list.filter((o) => o.ok).map((o) => o.text);
+      if (list.length < 2) return { error: "至少要有两个选项" };
+      if (new Set(q.options).size !== list.length) return { error: "有两个选项一样" };
+      if (!q.answers.length) return { error: "请标出正确答案" };
+      if (f.kind === "multiple_choice" && q.answers.length < 2) return { error: "多选题至少要有两个正确答案，只有一个请改成单选题" };
+      return q;
+    },
+    /** 存下编辑结果。改回和原题一样就算没改过。 */
+    put(x, d, key, q) {
+      const old = Q.all(x).find((o) => String(o.id) === key), same = (a, b) => JSON.stringify([a.kind, a.prompt, a.options, a.kind === "fill_blank" ? a.answers : [...a.answers].sort()]) === JSON.stringify([b.kind, b.prompt, b.options, b.kind === "fill_blank" ? b.answers : [...b.answers].sort()]);
+      if (old) { if (same(old, q)) delete d.edits[key]; else d.edits[key] = q; return key; }
+      const i = d.added.findIndex((o) => o.key === key);
+      if (i >= 0) { d.added[i] = { ...q, key }; return key; }
+      const n = `n${1 + Math.max(0, ...d.added.map((o) => Number(o.key.slice(1)) || 0))}`;
+      d.added.push({ ...q, key: n }); return n;
+    },
+    remove(d, key) { d.added = d.added.filter((o) => o.key !== key); d.off = d.off.filter((k) => k !== key); },
   };
 })(typeof window === "undefined" ? globalThis : window);

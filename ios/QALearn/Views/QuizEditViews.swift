@@ -178,6 +178,8 @@ struct QuizEditor: View {
 struct QuestionEditor: View {
     @Binding var form: QuestionForm
     let old: Bool, no: Int, count: Int
+    /// AI 出题导入前改题：没有分值和批改方式，这些导入后再定。
+    var own = false
     /// true 为下一题（最后一题时再加一题），false 为回到列表。
     let done: (Bool) -> Void
     @State private var error: String?
@@ -187,11 +189,11 @@ struct QuestionEditor: View {
         let one = form.kind == .singleChoice
         Form {
             Section {
-                Picker("题型", selection: Binding(get: { form.kind }, set: { form.change(to: $0) })) { ForEach([QuestionKind.singleChoice, .multipleChoice, .fillBlank, .shortAnswer] + (old ? [.judge] : []), id: \.self) { Text($0.label).tag($0) } }
-                LabeledContent("分值") { TextField("分值", text: $form.score).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 100) }
+                Picker("题型", selection: Binding(get: { form.kind }, set: { form.change(to: $0) })) { ForEach([QuestionKind.singleChoice, .multipleChoice, .fillBlank] + (own ? [] : [.shortAnswer]) + (old ? [.judge] : []), id: \.self) { Text($0.label).tag($0) } }
+                if !own { LabeledContent("分值") { TextField("分值", text: $form.score).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 100) } }
             }
             Section {
-                TextField("题干", text: $form.prompt, axis: .vertical).lineLimit(3...12).focused($typing)
+                TextField("题干", text: $form.prompt, axis: .vertical).lineLimit(3...12).focused($typing).accessibilityLabel("题干")
                 if form.kind == .fillBlank { Button("在题干里加一个填空位") { form.prompt += " ______ " } }
             } header: { Text("题干") } footer: { if let error { Text(error).foregroundStyle(Color.bad) } }
             if form.kind.isChoice {
@@ -201,7 +203,7 @@ struct QuestionEditor: View {
                         HStack(spacing: 12) {
                             Button { form.setRight(o.id) } label: { Image(systemName: o.right ? (one ? "checkmark.circle.fill" : "checkmark.square.fill") : one ? "circle" : "square").font(.title3).foregroundStyle(o.right ? Color.good : .secondary) }
                                 .buttonStyle(.borderless).accessibilityLabel("\(OptionRow.letter(i)) 设为正确答案").accessibilityAddTraits(o.right ? .isSelected : [])
-                            TextField("选项 \(OptionRow.letter(i))", text: $o.text, axis: .vertical).lineLimit(1...6)
+                            TextField("选项 \(OptionRow.letter(i))", text: $o.text, axis: .vertical).lineLimit(1...6).accessibilityLabel("选项 \(OptionRow.letter(i))")
                         }
                     }
                     .onDelete { if form.options.count - $0.count >= 2 { form.options.remove(atOffsets: $0) } else { error = "至少要有两个选项" } }
@@ -211,10 +213,10 @@ struct QuestionEditor: View {
             if form.kind == .judge { Section("正确答案") { Picker("正确答案", selection: $form.yes) { Text("对").tag(true); Text("错").tag(false) }.pickerStyle(.segmented) } }
             if form.kind == .fillBlank {
                 Section {
-                    ForEach($form.refs) { $r in TextField("参考答案", text: $r.text, axis: .vertical).lineLimit(1...4) }.onDelete { if form.refs.count - $0.count >= 1 { form.refs.remove(atOffsets: $0) } }
+                    ForEach($form.refs) { $r in TextField("参考答案", text: $r.text, axis: .vertical).lineLimit(1...4).accessibilityLabel("参考答案") }.onDelete { if form.refs.count - $0.count >= 1 { form.refs.remove(atOffsets: $0) } }
                     Button("添加参考答案", systemImage: "plus") { form.refs.append(.init()) }
-                } header: { Text("参考答案") } footer: { if old { Text("写出任意一个即得分。") } }
-                if !old {
+                } header: { Text("参考答案") } footer: { if old || own { Text("写出任意一个即得分。") } }
+                if !old, !own {
                     Section {
                         Picker("批改方式", selection: $form.mode) { ForEach(QuestionForm.modes, id: \.id) { Text($0.name).tag($0.id) } }
                         if form.mode == "match_count" { LabeledContent("至少写出几个") { TextField("个数", text: $form.count).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(maxWidth: 80) } }
@@ -227,17 +229,17 @@ struct QuestionEditor: View {
         }
         .paper()
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("第 \(no) 题").navigationSubtitle("共 \(count) 题").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(own && no == 0 ? "加一道题" : "第 \(no) 题").navigationSubtitle(own ? "" : "共 \(count) 题").navigationBarTitleDisplayMode(.inline)
         .safeAreaBar(edge: .bottom) { // 键盘弹出时跟着上移，不会被挡住
             GlassEffectContainer(spacing: 12) {
                 HStack(spacing: 12) {
-                    Button { finish(true) } label: { Text(no < count ? "下一题" : "再加一题").frame(maxWidth: .infinity, minHeight: 28) }.buttonStyle(.glass)
-                    Button { finish(false) } label: { Text("完成").frame(maxWidth: .infinity, minHeight: 28) }.buttonStyle(.glassProminent)
+                    if !own { Button { finish(true) } label: { Text(no < count ? "下一题" : "再加一题").frame(maxWidth: .infinity, minHeight: 28) }.buttonStyle(.glass) }
+                    Button { finish(false) } label: { Text(own ? "保存这道题" : "完成").frame(maxWidth: .infinity, minHeight: 28) }.buttonStyle(.glassProminent)
                 }
             }
             .font(.headline).padding(.horizontal, 18).padding(.vertical, 8).frame(maxWidth: 720)
         }
         .onAppear { if form.prompt.isEmpty { typing = true } }
     }
-    private func finish(_ next: Bool) { error = form.lack(old: old); if error == nil { done(next) } }
+    private func finish(_ next: Bool) { error = own ? form.lackOwn : form.lack(old: old); if error == nil { done(next) } }
 }

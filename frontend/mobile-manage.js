@@ -15,6 +15,8 @@ window.MobileManage = function (M) {
   const tagOf = ([t, c]) => `<span class="tag ${c}">${esc(t)}</span>`;
   /** 提交期间按钮变灰，返回结果；失败时说明原因并恢复按钮。 */
   let busy = false;
+  /** 输入框随内容变高。 */
+  const grow = (t) => { t.style.height = "auto"; t.style.height = Math.min(320, t.scrollHeight + 2) + "px"; };
   async function run(b, job) {
     if (busy) { toast("上一步还没有完成，请稍等"); return undefined; }
     busy = true; if (b) b.disabled = true;
@@ -469,27 +471,53 @@ window.MobileManage = function (M) {
     paint();
   }
   async function quizSet(ctx) {
-    const id = ctx.args[0], url = `${AI}/${id}`, off = new Set(); let x = null, name = "", timer = 0;
+    const id = ctx.args[0], url = `${AI}/${id}`, keep = Q.store(uid(), id), dr = keep.load(), L = "ABCDEFGHIJ"; let x = null, name = "", timer = 0, edit = null;
     ctx.draw(navbar("", "/steer/quiz") + skeleton);
-    const card = (q, i) => `<article class="ans ${off.has(q.id) && !x.quiz ? "off" : ""}"><div class="hd"><span>${i + 1}. ${Q.KINDS[q.kind] || ""}</span>${x.quiz ? "" : `<button class="btn quiet fit" data-act="use" data-id="${q.id}" aria-pressed="${!off.has(q.id)}" aria-label="第 ${i + 1} 题">${off.has(q.id) ? "不用" : "选用"}</button>`}</div><div class="p">${esc(q.prompt)}</div>
-      ${q.options.length ? `<ol class="opts" type="A">${q.options.map((o) => `<li class="${Q.correct(q, o) ? "yes" : ""}">${esc(o)}${Q.correct(q, o) ? "<b>正确答案</b>" : ""}</li>`).join("")}</ol>` : ""}<dl class="kv">${q.options.length ? "" : `<dt>参考答案</dt><dd>${q.answers.map(esc).join("、")}</dd>`}<dt>解析</dt><dd>${esc(q.explanation)}</dd><dt>依据</dt><dd>${esc(q.evidence)}</dd></dl></article>`;
-    const paint = () => {
-      const all = Q.all(x), n = all.filter((q) => !off.has(q.id)).length, mine = x.quiz?.creator_id === uid(); let i = 0;
-      app.className = `no-tabs${all.length && !x.quiz ? " has-actions" : ""}`;
-      ctx.draw(`${navbar("", "/steer/quiz", x.quiz ? "" : `<button data-act="tools" aria-label="更多操作">${ic("more")}</button>`)}<article class="art"><h1>${esc(x.title)}</h1><p class="by">${esc(Q.progress(x))}</p><p class="by">${esc(Q.readers(x))}</p></article>
-        ${x.quiz ? `<div class="notice ok">${ic("check")}<div>已导入答题活动“${esc(x.quiz.title)}”${x.quiz.status !== "draft" ? "" : mine ? "，还没有开始" : "，只有导入的人能编辑和开始"}</div>${x.quiz.status === "draft" && mine ? `<a class="btn quiet" href="#/quiz/${Number(x.quiz.id)}/edit">去编辑</a>` : ""}</div>` : ""}
-        ${x.failed && !x.quiz ? `<div class="notice bad">${ic("x")}<div>${num(x.failed)} 篇没有出成</div><button class="btn quiet" data-act="retry">重新出题</button></div>` : ""}
-        ${x.parts.map((p) => `<div class="sec"><h2>${esc(p.title)}</h2></div><p class="hint" style="margin:0 0 10px">${esc(Q.part(p))}${p.rejected?.length ? `（${p.rejected.map(esc).join("、")}）` : ""}${p.withdrawn ? "。这篇文章已经撤下，题目请谨慎使用" : ""}</p>${p.questions.map((q) => card(q, i++)).join("")}`).join("")}
-        ${all.length && !x.quiz ? `<label class="field" style="margin-top:20px">答题活动名称<input id="q-name" maxlength="200" value="${esc(name)}"></label><div class="actions"><div><p class="state">选用 ${n} 道，每道 10 分</p><button class="btn fit" data-act="import" ${n ? "" : "disabled"}>导入为草稿</button></div></div>` : ""}`);
+    const card = ({ key, q, edited, own }, i) => {
+      if (edit?.key === key) return form(own ? "修改自己加的题" : `修改第 ${i + 1} 题`);
+      const off = dr.off.includes(key) && !x.quiz;
+      return `<article class="ans ${off ? "off" : ""}"><div class="hd"><span>${i + 1}. ${Q.KINDS[q.kind] || ""}${edited ? ' <span class="tag hot">已修改</span>' : ""}</span>${x.quiz ? "" : `<button class="btn quiet fit" data-act="use" data-id="${key}" aria-pressed="${!off}" aria-label="第 ${i + 1} 题">${off ? "不用" : "选用"}</button>`}</div><div class="p">${esc(q.prompt)}</div>
+      ${q.options.length ? `<ol class="opts" type="A">${q.options.map((o) => `<li class="${Q.correct(q, o) ? "yes" : ""}">${esc(o)}${Q.correct(q, o) ? "<b>正确答案</b>" : ""}</li>`).join("")}</ol>` : ""}<dl class="kv">${q.options.length ? "" : `<dt>参考答案</dt><dd>${q.answers.map(esc).join("、")}</dd>`}${own ? "" : `<dt>解析</dt><dd>${esc(q.explanation)}</dd><dt>依据</dt><dd>${esc(q.evidence)}</dd>`}</dl>${edited ? '<p class="hint">解析和依据是按 AI 的原题写的</p>' : ""}
+      ${x.quiz || edit ? "" : `<div class="btns"><button class="btn quiet" data-act="change" data-id="${key}" aria-label="修改第 ${i + 1} 题">修改</button>${edited ? `<button class="btn quiet" data-act="undo" data-id="${key}">还原</button>` : ""}${own ? `<button class="btn quiet" data-act="remove" data-id="${key}">删除</button>` : ""}</div>`}</article>`;
     };
-    const load = async () => { clearTimeout(timer); const d = await getJson(url); if (!ctx.live()) return; if (!x) name = d.title; x = d; paint(); if (x.waiting) timer = setTimeout(() => { if (ctx.live() && !busy) load().catch((e) => !e.auth && toast(e.message)); }, 10000); };
+    /** 改题、加题的编辑框，保存和取消在底部。 */
+    const form = (title) => {
+      const f = edit.f, one = f.kind === "single_choice";
+      return `<section class="ans" id="q-form"><div class="hd"><span>${title}</span></div><div class="seg" role="group" aria-label="题型" style="margin:10px 0 14px">${Object.entries(Q.KINDS).map(([k, t]) => `<button data-act="qkind" data-v="${k}" aria-pressed="${f.kind === k}">${t}</button>`).join("")}</div>
+        <label class="field">题目<textarea class="inp" id="q-prompt" rows="4" maxlength="2000">${esc(f.prompt)}</textarea></label>
+        ${f.kind === "fill_blank" ? `<label class="field">参考答案，每行一个，答对任意一个就算对<textarea class="inp" id="q-fill" rows="3" maxlength="4000">${esc(f.fill)}</textarea></label>`
+          : `<div class="sec" style="margin-top:8px"><h2>选项</h2><span>${one ? "点圆圈设为正确答案" : "勾选所有正确答案"}</span></div>${f.options.map((o, i) => `<div class="optline"><button class="mark ${one ? "" : "multi"}" role="${one ? "radio" : "checkbox"}" aria-checked="${o.ok}" data-act="right" data-i="${i}" aria-label="${L[i]} 设为正确答案">${o.ok ? ic("check") : L[i]}</button><textarea class="inp" rows="1" maxlength="500" data-o="${i}" aria-label="选项 ${L[i]}">${esc(o.text)}</textarea><button class="more" data-act="cut" data-i="${i}" aria-label="删除选项 ${L[i]}" ${f.options.length > 2 ? "" : "disabled"}>${ic("x")}</button></div>`).join("")}${f.options.length < 10 ? `<button class="btn quiet wide" data-act="plus">${ic("plus")}加一个选项</button>` : ""}`}
+        <p class="err" role="alert">${esc(edit.error || "")}</p></section>`;
+    };
+    const paint = () => {
+      const rows = Q.rows(x, dr), n = Q.used(x, dr).length, mine = x.quiz?.creator_id === uid(), owns = rows.filter((r) => r.own), at = new Map(rows.map((r, i) => [r.key, [r, i]])), adding = edit && !edit.key;
+      app.className = `no-tabs${edit || (rows.length && !x.quiz) ? " has-actions" : ""}`;
+      ctx.draw(`${navbar("", "/steer/quiz", x.quiz ? "" : `<button data-act="tools" aria-label="更多操作">${ic("more")}</button>`)}<article class="art"><h1>${esc(x.title)}</h1><p class="by">${esc(Q.progress(x))}</p><p class="by">${esc(Q.readers(x))}</p></article>
+        ${x.quiz ? `<div class="notice ok">${ic("check")}<div>已导入答题活动“${esc(x.quiz.title)}”${x.quiz.status !== "draft" ? "" : mine ? "，还没有开始" : "，只有导入的人能编辑和开始"}。下面是导入前的内容，以答题活动里的为准</div>${x.quiz.status === "draft" && mine ? `<a class="btn quiet" href="#/quiz/${Number(x.quiz.id)}/edit">去编辑</a>` : ""}</div>` : ""}
+        ${x.failed && !x.quiz ? `<div class="notice bad">${ic("x")}<div>${num(x.failed)} 篇没有出成</div><button class="btn quiet" data-act="retry">重新出题</button></div>` : ""}
+        ${x.parts.map((p) => `<div class="sec"><h2>${esc(p.title)}</h2></div><p class="hint" style="margin:0 0 10px">${esc(Q.part(p))}${p.rejected?.length ? `（${p.rejected.map(esc).join("、")}）` : ""}${p.withdrawn ? "。这篇文章已经撤下，题目请谨慎使用" : ""}</p>${p.questions.map((q) => card(...at.get(String(q.id)))).join("")}`).join("")}
+        ${owns.length || adding ? `<div class="sec"><h2>自己加的题</h2><span>${owns.length} 道</span></div>${owns.map((r) => card(...at.get(r.key))).join("")}${adding ? form("加一道题") : ""}` : ""}
+        ${x.quiz || edit ? "" : `<button class="btn quiet wide" data-act="add" style="margin-top:14px">${ic("plus")}加一道题</button>`}
+        ${edit ? '<div class="actions"><div><button class="btn quiet" data-act="cancel">取消</button><button class="btn" data-act="saveq">保存这道题</button></div></div>' : rows.length && !x.quiz ? `<label class="field" style="margin-top:20px">答题活动名称<input id="q-name" maxlength="200" value="${esc(name)}"></label><div class="actions"><div><p class="state">选用 ${n} 道，每道 10 分</p><button class="btn fit" data-act="import" ${n ? "" : "disabled"}>导入为草稿</button></div></div>` : ""}`);
+      $$("#q-form textarea").forEach(grow);
+    };
+    const start = (key) => { edit = { key, f: Q.form(key ? Q.rows(x, dr).find((r) => r.key === key)?.q : null), error: "" }; paint(); $("#q-form").scrollIntoView({ block: "start" }); };
+    const store1 = () => { keep.save(dr); paint(); };
+    const load = async () => { clearTimeout(timer); const d = await getJson(url); if (!ctx.live()) return; if (!x) name = d.title; x = d; paint(); if (x.waiting) timer = setTimeout(function again() { if (edit) timer = setTimeout(again, 10000); else if (ctx.live() && !busy) load().catch((e) => !e.auth && toast(e.message)); }, 10000); };
     const redo = async (b) => { if (await ask({ title: "重新出题？", text: Q.again(x), ok: "重新出题" })) { await run(b, () => post(`${url}/retry`, {})); if (ctx.live()) await load(); } };
     page({
-      sync: load, leave: () => clearTimeout(timer), input: (e) => { if (e.target.id === "q-name") name = e.target.value; },
+      sync: () => (edit ? null : load()), leave: () => clearTimeout(timer),
+      input: ({ target: t }) => { if (t.id === "q-name") name = t.value; else if (!edit) return; else if (t.id === "q-prompt") edit.f.prompt = t.value; else if (t.id === "q-fill") edit.f.fill = t.value; else if (t.dataset.o) edit.f.options[Number(t.dataset.o)].text = t.value; else return; if (edit) grow(t); },
       on: {
-        retry: redo, use: (b) => { const q = Number(b.dataset.id); off[off.has(q) ? "delete" : "add"](q); paint(); $(`[data-act=use][data-id="${q}"]`)?.focus({ preventScroll: true }); },
-        tools: async () => { if ((await menu(x.title, [["del", "删除这次出的题", "题目会一起删除，不能恢复", "bad"]])) === "del") await run(null, async () => { await send("DELETE", url); toast("已删除"); if (ctx.live()) go("/steer/quiz", true); }); },
-        import: async (b) => { if (!name.trim()) return toast("请填写答题活动名称"); await run(b, async () => { await post(`${url}/use`, { title: name.trim(), questions: Q.all(x).filter((q) => !off.has(q.id)).map((q) => q.id) }); toast("已导入为草稿，开始之前其他人看不到"); }); if (ctx.live()) await load(); },
+        retry: redo, use: (b) => { const k = b.dataset.id; Q.flip(dr, k); store1(); $(`[data-act=use][data-id="${k}"]`)?.focus({ preventScroll: true }); },
+        change: (b) => start(b.dataset.id), add: () => start(""), cancel: () => { edit = null; paint(); },
+        qkind: (b) => { Q.setKind(edit.f, b.dataset.v); paint(); }, right: (b) => { Q.mark(edit.f, Number(b.dataset.i)); paint(); },
+        plus: () => { edit.f.options.push({ text: "", ok: false }); paint(); $(`[data-o="${edit.f.options.length - 1}"]`).focus(); }, cut: (b) => { edit.f.options.splice(Number(b.dataset.i), 1); paint(); },
+        saveq: () => { const q = Q.check(edit.f); if (q.error) { edit.error = q.error; paint(); $("#q-form .err").scrollIntoView({ block: "center" }); return; } const k = Q.put(x, dr, edit.key, q); edit = null; store1(); $(`[data-act=change][data-id="${k}"]`)?.closest(".ans").scrollIntoView({ block: "center" }); },
+        undo: (b) => { delete dr.edits[b.dataset.id]; store1(); toast("已还原成 AI 的原题"); },
+        remove: async (b) => { const k = b.dataset.id; if (await ask({ title: "删除这道题？", text: "自己加的题删除后不能恢复。", ok: "删除", danger: true })) { Q.remove(dr, k); store1(); } },
+        tools: async () => { if ((await menu(x.title, [["del", "删除这次出的题", "题目会一起删除，不能恢复", "bad"]])) === "del") await run(null, async () => { await send("DELETE", url); keep.drop(); toast("已删除"); if (ctx.live()) go("/steer/quiz", true); }); },
+        import: async (b) => { if (!name.trim()) return toast("请填写答题活动名称"); await run(b, async () => { await post(`${url}/use`, { title: name.trim(), questions: Q.send(x, dr) }); toast("已导入为草稿，开始之前其他人看不到"); }); if (ctx.live()) await load(); },
       },
     });
     await load();
@@ -774,7 +802,6 @@ window.MobileManage = function (M) {
       $$("textarea").forEach(grow);
       if (focus) $(focus)?.focus();
     }
-    const grow = (t) => { t.style.height = "auto"; t.style.height = Math.min(320, t.scrollHeight + 2) + "px"; };
     const ready = () => { const bad = lack(q, old); $(".err").textContent = bad; return !bad; };
     page({
       input: (x) => { const t = x.target, d = t.dataset; if (d.o) q.options[d.o].x = t.value; else if (d.r) q.refs[d.r] = t.value; else if (t.id === "prompt") q.prompt = t.value; else if (t.id === "score") q.score = t.value; else if (t.id === "n") q.n = t.value; else if (t.id === "ref") q.refs[0] = t.value; else return; if (t.tagName === "TEXTAREA") grow(t); keep(); $(".err").textContent = ""; },

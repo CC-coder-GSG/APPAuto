@@ -189,6 +189,19 @@ import XCTest
         XCTAssertEqual(s.evalRoom(1), 20, "各板块合计不超过总次数"); XCTAssertEqual(s.gaps?.first?.topicId, 1)
     }
 
+    func testQuizPicks() throws {
+        let q = { (id: Int, kind: String, options: [String], answers: [String]) in QuizMaker.Question(id: id, kind: kind, prompt: "p\(id)", options: options, answers: answers, explanation: nil, evidence: nil) }
+        let all = [q(1, "single_choice", ["甲", "乙"], ["乙"]), q(2, "fill_blank", [], ["FIX"]), q(3, "single_choice", ["甲", "乙"], ["甲"])]
+        var p = QuizPicks(), f = p.rows(all)[0].form
+        p.put(f, all[0]); XCTAssertTrue(p.edits.isEmpty, "没改动不算改过")
+        f.prompt = " 新题 "; f.change(to: .multipleChoice); XCTAssertNotNil(f.lackOwn); f.options[0].right = true; XCTAssertNil(f.lackOwn); p.put(f, all[0])
+        var mine = QuestionForm(.fillBlank); XCTAssertNotNil(mine.lackOwn); mine.prompt = "填空"; mine.refs[0].text = "甲"; XCTAssertNil(mine.lackOwn); p.put(mine, nil); p.put(mine, nil); p.flip("3")
+        let e = JSONEncoder(); e.keyEncodingStrategy = .convertToSnakeCase; e.outputFormatting = .sortedKeys
+        XCTAssertEqual(String(decoding: try e.encode(p.items(all)), as: UTF8.self), #"[{"answers":["甲","乙"],"id":1,"kind":"multiple_choice","options":["甲","乙"],"prompt":"新题"},2,{"answers":["甲"],"kind":"fill_blank","options":[],"prompt":"填空"}]"#)
+        XCTAssertEqual(try JSONDecoder().decode(QuizPicks.self, from: JSONEncoder().encode(p)), p, "存在本机再读出来不变")
+        p.remove(mine.id.uuidString); p.edits["1"] = nil; XCTAssertEqual(p.rows(all).count, 3); XCTAssertFalse(p.rows(all)[0].edited)
+    }
+
     func testQuizMaker() throws {
         let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
         let m = try d.decode(QuizMaker.self, from: Data(#"{"supported":true,"enabled":true,"paused":null,"daily":20,"used":18,"total":1,"items":[{"id":"a","title":"t","created_by":"x","articles":2,"waiting":0,"failed":1,"questions":3,"members":6,"finished":4,"used_at":null,"quiz":null,"parts":[{"call_id":"c7","title":"A","status":"done","error":null,"rejected":["重复"],"withdrawn":false,"questions":[{"id":1,"kind":"single_choice","prompt":"p","options":["甲","乙"],"answers":["乙"],"explanation":"e","evidence":"v"}]},{"call_id":"c8","title":"B","status":"failed","error":"HTTP_402","questions":[]}]}]}"#.utf8)), x = m.items![0]

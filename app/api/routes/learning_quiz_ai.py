@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Literal
+from typing import Annotated, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, field_validator
@@ -42,16 +42,26 @@ class NewPayload(BaseModel):
         return value
 
 
+class OwnQuestion(BaseModel):
+    """管理员改过的题（带原题编号）或自己加的题（没有编号）。题目是否合理由服务按答题活动的规则检查。"""
+    id: Optional[int] = Field(default=None, ge=1, le=MAX_ID)
+    kind: Literal["single_choice", "multiple_choice", "fill_blank"]
+    prompt: str = Field(max_length=2000)
+    options: list[Annotated[str, Field(max_length=500)]] = Field(default_factory=list, max_length=10)
+    answers: list[Annotated[str, Field(max_length=500)]] = Field(min_length=1, max_length=20)
+
+
 class UsePayload(BaseModel):
     title: str = Field(max_length=200)
-    questions: list[int] = Field(min_length=1, max_length=200)
+    questions: list[Union[int, OwnQuestion]] = Field(min_length=1, max_length=200)
 
     _title = field_validator("title")(clean_title)
 
     @field_validator("questions")
     @classmethod
     def unique(cls, value):
-        if len(set(value)) != len(value):
+        ids = [x for x in (q if isinstance(q, int) else q.id for q in value) if x]
+        if len(set(ids)) != len(ids):
             raise ValueError("有重复的题目")
         return value
 

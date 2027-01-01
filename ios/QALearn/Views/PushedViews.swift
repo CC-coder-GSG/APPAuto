@@ -214,12 +214,15 @@ struct QuizSetView: View {
     let id: String
     @State private var item: QuizMaker.Batch?
     @State private var error: String?
-    @State private var off: Set<Int> = []
+    @State private var picks = QuizPicks()
+    @State private var fixing: Fixing?
     @State private var name = ""
     @State private var busy = false
     @State private var asking: Ask?
     @State private var editing = false
     private enum Ask { case retry, drop }
+    private struct Fixing: Identifiable { var form: QuestionForm, source: QuizMaker.Question?, no: Int; var id: UUID { form.id } }
+    private var key: String { "quizpicks:\(id)" }
 
     var body: some View {
         ZStack {
@@ -233,20 +236,22 @@ struct QuizSetView: View {
             repeat { await load(); do { try await Task.sleep(for: .seconds(10)) } catch { return } } while (item?.waiting ?? 0) > 0
         }
         .confirmationDialog(asking == .drop ? "删除这次出的题？" : "重新出题？", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible, presenting: asking) { a in
-            if a == .drop { Button("删除", role: .destructive) { Task { if await act({ try await model.api.write("DELETE", "/learning-quiz-ai/\(id)"); return "已删除" }) { dismiss() } } } } else { Button("重新出题") { Task { _ = await act { try await model.api.write("POST", "/learning-quiz-ai/\(id)/retry"); return "已重新排队" }; await load() } } }
+            if a == .drop { Button("删除", role: .destructive) { Task { if await act({ try await model.api.write("DELETE", "/learning-quiz-ai/\(id)"); return "已删除" }) { model.keep(nil as QuizPicks?, form: key); dismiss() } } } } else { Button("重新出题") { Task { _ = await act { try await model.api.write("POST", "/learning-quiz-ai/\(id)/retry"); return "已重新排队" }; await load() } } }
         } message: { a in Text(a == .drop ? "题目会一起删除，不能恢复。" : "没有出成的 \(item?.failed ?? 0) 篇会重新出题，每篇再调用一次 AI。") }
         .fullScreenCover(isPresented: $editing, onDismiss: { Task { await load() } }) { if let q = item?.quiz { QuizEditor(target: .quiz(q.id, content: nil)) { _ in } } }
+        .sheet(item: $fixing) { f in OwnQuestionSheet(form: f.form, no: f.no) { picks.put($0, f.source) } }
+        .onChange(of: picks) { if item != nil { model.keep(picks == QuizPicks() ? nil : picks, form: key) } }
     }
 
     private func page(_ x: QuizMaker.Batch) -> some View {
-        let all = x.all, open = x.quiz == nil, no = Dictionary(uniqueKeysWithValues: all.enumerated().map { ($1.id, $0 + 1) }), n = all.count { !off.contains($0.id) }
+        let all = x.all, open = x.quiz == nil, rows = picks.rows(all), at = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.id, ($1, $0 + 1)) }), n = picks.used(all).count, own = rows.filter { $0.source == nil }
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 Text(x.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
                 Text([x.progress, x.readers].compactMap(\.self).joined(separator: "\n")).font(.subheadline).foregroundStyle(Color.inkSoft)
                 if let q = x.quiz {
                     let mine = q.creatorId == model.user?.id, draft = q.status == "draft"
-                    Notice(icon: "checkmark.circle", text: "已导入答题活动“\(q.title)”" + (!draft ? "" : mine ? "，还没有开始" : "，只有导入的人能编辑和开始"), tint: .good)
+                    Notice(icon: "checkmark.circle", text: "已导入答题活动“\(q.title)”" + (!draft ? "" : mine ? "，还没有开始" : "，只有导入的人能编辑和开始") + "。下面是导入前的内容，以答题活动里的为准", tint: .good)
                     if draft, mine { Button { editing = true } label: { Text("去编辑和开始").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large) }
                 } else if x.failed > 0 {
                     Notice(icon: "xmark.octagon", text: "\(x.failed) 篇没有出成", tint: .bad)
@@ -259,9 +264,11 @@ struct QuizSetView: View {
                         if p.withdrawn == true { Text("这篇文章已经撤下，题目请谨慎使用").font(.footnote).foregroundStyle(Color.bad) }
                     }
                     .padding(.top, 10).padding(.horizontal, 4)
-                    ForEach(p.questions) { card($0, no[$0.id] ?? 0, open: open) }
+                    ForEach(p.questions) { if let (r, no) = at[String($0.id)] { card(r, no, open: open) } }
                 }
-                if open, !all.isEmpty {
+                if !own.isEmpty { Text("自己加的题").font(.headline).padding(.top, 10).padding(.horizontal, 4); ForEach(own) { card($0, at[$0.id]?.1 ?? 0, open: open) } }
+                if open { Button { fixing = Fixing(form: QuestionForm(.singleChoice), source: nil, no: 0) } label: { Label("加一道题", systemImage: "plus").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large) }
+                if open, !rows.isEmpty {
                     VStack(alignment: .leading, spacing: 8) { Text("答题活动名称").font(.subheadline).foregroundStyle(Color.inkSoft); TextField("名称", text: $name).font(.body.weight(.semibold)) }.card(padding: 16).padding(.top, 10)
                 }
             }
@@ -271,7 +278,7 @@ struct QuizSetView: View {
         .refreshable { await load() }
         .toolbar { if open { ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis") { Button("删除这次出的题", systemImage: "trash", role: .destructive) { asking = .drop } } } } }
         .safeAreaBar(edge: .bottom) {
-            if open, !all.isEmpty {
+            if open, !rows.isEmpty {
                 VStack(spacing: 6) {
                     Text("选用 \(n) 道，每道 10 分").font(.footnote).foregroundStyle(Color.inkSoft)
                     Button { Task { await use(all) } } label: { Text("导入为草稿").font(.headline).frame(maxWidth: .infinity, minHeight: 30) }.buttonStyle(.glassProminent).controlSize(.large).disabled(busy || n == 0 || name.trimmed.isEmpty)
@@ -281,13 +288,14 @@ struct QuizSetView: View {
         }
     }
 
-    private func card(_ q: QuizMaker.Question, _ no: Int, open: Bool) -> some View {
-        let on = !off.contains(q.id)
+    private func card(_ r: QuizPicks.Row, _ no: Int, open: Bool) -> some View {
+        let on = !picks.off.contains(r.id), q = r.form.own()
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("\(no). \(QuizMaker.kind(q.kind))").font(.footnote).foregroundStyle(Color.inkSoft)
+                if r.edited { Text("已修改").font(.footnote.weight(.semibold)).foregroundStyle(Color.accentColor) }
                 Spacer()
-                if open { Button(on ? "已选用" : "不用", systemImage: on ? "checkmark.circle.fill" : "circle") { if on { off.insert(q.id) } else { off.remove(q.id) } }.font(.subheadline).tint(on ? .accentColor : .inkSoft).accessibilityLabel("第 \(no) 题，\(on ? "已选用" : "不用")") }
+                if open { Button(on ? "已选用" : "不用", systemImage: on ? "checkmark.circle.fill" : "circle") { picks.flip(r.id) }.font(.subheadline).tint(on ? .accentColor : .inkSoft).accessibilityLabel("第 \(no) 题，\(on ? "已选用" : "不用")") }
             }
             Group {
                 Text(q.prompt).font(.body.weight(.semibold))
@@ -296,16 +304,25 @@ struct QuizSetView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 10) { Text(String(UnicodeScalar(UInt8(65 + i)))).foregroundStyle(Color.inkSoft); Text(o).fontWeight(yes ? .semibold : .regular).frame(maxWidth: .infinity, alignment: .leading); if yes { Image(systemName: "checkmark").accessibilityLabel("正确答案") } }.foregroundStyle(yes ? Color.good : .primary)
                 }
                 if q.options.isEmpty { LabeledText("参考答案", q.answers.joined(separator: "、")) }
-                if let e = q.explanation?.nilIfBlank { LabeledText("解析", e) }
-                if let e = q.evidence?.nilIfBlank { LabeledText("依据", e) }
+                if let e = r.source?.explanation?.nilIfBlank { LabeledText("解析", e) }
+                if let e = r.source?.evidence?.nilIfBlank { LabeledText("依据", e) }
+                if r.edited { Text("解析和依据是按 AI 的原题写的").font(.footnote).foregroundStyle(Color.inkSoft) }
             }
             .opacity(on || !open ? 1 : 0.45)
+            if open {
+                HStack(spacing: 22) {
+                    Button("修改") { fixing = Fixing(form: r.form, source: r.source, no: no) }.accessibilityLabel("修改第 \(no) 题")
+                    if r.edited { Button("还原") { picks.edits[r.id] = nil } }
+                    if r.source == nil { Button("删除", role: .destructive) { picks.remove(r.id) } }
+                }
+                .font(.subheadline.weight(.medium)).buttonStyle(.borderless)
+            }
         }
         .card(padding: 18)
     }
 
     private func load() async {
-        do { let x: QuizMaker.Batch = try await model.api.get("/learning-quiz-ai/\(id)"); if item == nil { name = x.title }; item = x; error = nil } catch { self.error = model.handle(error, quiet: item == nil) }
+        do { let x: QuizMaker.Batch = try await model.api.get("/learning-quiz-ai/\(id)"); if item == nil { name = x.title; picks = model.form(key) ?? QuizPicks() }; item = x; error = nil } catch { self.error = model.handle(error, quiet: item == nil) }
     }
     private func act(_ job: () async throws -> String) async -> Bool {
         guard !busy else { return false }
@@ -314,9 +331,24 @@ struct QuizSetView: View {
         do { model.toast = try await job(); return true } catch { model.handle(error); return false }
     }
     private func use(_ all: [QuizMaker.Question]) async {
-        struct Body: Encodable { let title: String, questions: [Int] }
-        let b = Body(title: String(name.trimmed.prefix(200)), questions: all.map(\.id).filter { !off.contains($0) })
+        struct Body: Encodable { let title: String, questions: [QuizPicks.Item] }
+        let b = Body(title: String(name.trimmed.prefix(200)), questions: picks.items(all))
         _ = await act { try await model.api.write("POST", "/learning-quiz-ai/\(id)/use", b); return "已导入为草稿，开始之前其他人看不到" }
         await load(); await model.refresh(quiet: true)
+    }
+}
+
+/// 改一道题或加一道题；点保存才生效。
+private struct OwnQuestionSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var form: QuestionForm
+    let no: Int
+    let save: (QuestionForm) -> Void
+    var body: some View {
+        NavigationStack {
+            QuestionEditor(form: $form, old: false, no: no, count: no, own: true) { _ in save(form); dismiss() }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消", systemImage: "xmark") { dismiss() } } }
+        }
+        .interactiveDismissDisabled()
     }
 }

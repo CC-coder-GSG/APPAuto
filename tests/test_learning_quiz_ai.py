@@ -117,6 +117,33 @@ def test_use_creates_a_draft_quiz(ai):
     assert ai.calls[-1]["base"] == old
 
 
+def test_use_takes_edited_and_added_questions(ai):
+    """导入前改过的题、自己加的题一起进草稿；没改的仍用 QA Learn 里的原题。"""
+    ai.replies["steer_quiz"] = detail()
+    edited = {"id": 6, "kind": "single_choice", "prompt": " 发现问题后先做什么？ ", "options": ["先复现", "先提单", " "], "answers": ["先复现"]}
+    added = [{"kind": "multiple_choice", "prompt": "缺陷单要写什么？", "options": ["步骤", "版本", "心情"], "answers": ["步骤", "版本"]}, {"kind": "fill_blank", "prompt": "RTK 的固定解英文是？", "options": ["多余"], "answers": ["FIX", "fixed"]}]
+    r = ai.send("post", f"{URL}/use", {"title": "测验", "questions": [5, edited, *added]})
+    assert r.status_code == 201, r.text
+    quiz = ai.db.get(LearningQuiz, r.json()["quiz_id"])
+    assert [(q.question_type.value, q.prompt, json.loads(q.options_json), json.loads(q.correct_answers_json), q.score) for q in quiz.questions] == [
+        ("single_choice", "先做什么？", ["复现", "提单", "重启"], ["复现"], 10), ("single_choice", "发现问题后先做什么？", ["先复现", "先提单"], ["先复现"], 10),
+        ("multiple_choice", "缺陷单要写什么？", ["步骤", "版本", "心情"], ["步骤", "版本"], 10), ("fill_blank", "RTK 的固定解英文是？", [], ["FIX", "fixed"], 10)]
+    assert "改过 1 题 [6]，自己加 2 题" in ai.db.query(AuditLog).filter(AuditLog.action == "learning_quiz_ai.use").one().detail
+    assert "发现问题后" not in json.dumps(ai.calls[-1], ensure_ascii=False)  # 改动不回传
+
+
+def test_bad_edited_questions_are_refused(ai):
+    ai.replies["steer_quiz"] = detail()
+    good = {"kind": "single_choice", "prompt": "p", "options": ["a", "b"], "answers": ["a"]}
+    cases = [({**good, "id": 99}, 409, "刷新"), ({**good, "prompt": "  "}, 400, "没有题目"), ({**good, "options": ["a"]}, 400, "至少需要两个"), ({**good, "answers": ["c"]}, 400, "来自选项"), ({**good, "answers": ["a", "b"]}, 400, "只能有一个"),
+             ({**good, "kind": "fill_blank", "answers": [" "]}, 400, "参考答案"), ({**good, "kind": "short_answer"}, 422, ""), ({**good, "answers": []}, 422, ""), ({**good, "options": ["a"] * 11}, 422, ""), ({**good, "prompt": "长" * 2001}, 422, "")]
+    for q, code, text in cases:
+        r = ai.send("post", f"{URL}/use", {"title": "t", "questions": [5, q]})
+        assert (r.status_code, text in r.text) == (code, True), (q, r.text)
+    assert ai.send("post", f"{URL}/use", {"title": "t", "questions": [5, {**good, "id": 5}]}).status_code == 422  # 同一题不能又原样又改过
+    assert ai.db.query(LearningQuiz).count() == 0
+
+
 def test_use_leaves_nothing_behind_on_failure(ai):
     ai.replies["steer_quiz"] = detail()
     for reply, code in (({"status": "stale", "ref": 9}, 409), ({"status": "quiz_gone"}, 404), ({"status": "surprise"}, 502)):

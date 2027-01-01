@@ -1,6 +1,7 @@
 """AI 出题：QA Learn 根据推送过的文章出题，管理员逐题看过、选用后变成答题活动草稿。
 
 题目和原文依据保存在 QA Learn，平台只在导入时写入 LearningQuiz；导入后照常编辑、预览、开始答题。
+管理员在导入前改过、加上的题随导入请求一起提交，QA Learn 里仍是 AI 的原题。
 题目由模型生成，前端必须按不可信文本渲染。
 """
 from __future__ import annotations
@@ -9,6 +10,7 @@ import uuid
 from typing import Any, Optional
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from app.learning_api import QuestionPayload, _dump
 from app.models import DailyArticleRead, LearningQuestion, LearningQuiz, User
@@ -71,24 +73,32 @@ class LearningQuizAIService(LearningSteerService):
         return item
 
     # ── 导入为答题活动草稿 ──
-    def use(self, set_id: uuid.UUID, title: str, question_ids: list[int], actor: User) -> dict:
+    def use(self, set_id: uuid.UUID, title: str, questions: list, actor: User) -> dict:
+        """questions：题目编号（原样采用），或者 OwnQuestion（改过的、自己加的）。"""
         item = self._read("quiz", set_id=str(set_id))["item"]
         old: Optional[int] = item.get("used_ref")
         if old and self.db.get(LearningQuiz, old):
             raise HTTPException(status_code=409, detail="这次出的题已经导入过答题活动，请刷新。要重新导入，先删掉那份草稿")
         have = {q["id"]: q for p in item["parts"] for q in p["questions"]}
-        if any(i not in have for i in question_ids):
+        if any(i not in have for i in (q if isinstance(q, int) else q.id for q in questions) if i is not None):
             raise HTTPException(status_code=409, detail="题目有变化，请刷新后重新选择")
+        changed = [q.id for q in questions if not isinstance(q, int) and q.id]
+        added = sum(not isinstance(q, int) and not q.id for q in questions)
         quiz = LearningQuiz(creator_id=actor.id, title=title)
-        for index, i in enumerate(question_ids, start=1):
-            q = have[i]
+        for index, item_ in enumerate(questions, start=1):
+            own = not isinstance(item_, int)
+            q = item_.model_dump() if own else have[item_]
+            if own and not q["prompt"].strip():
+                raise HTTPException(status_code=400, detail=f"第 {index} 道题没有题目")
             try:
                 p = QuestionPayload(
-                    question_type=q["kind"], prompt=q["prompt"], score=10, options=q["options"], correct_answers=q["answers"],
+                    question_type=q["kind"], prompt=q["prompt"].strip(), score=10, options=q["options"] if q["kind"] != "fill_blank" else [], correct_answers=q["answers"],
                     fill_grading_mode="normalized" if q["kind"] == "fill_blank" else None,
                 )
-            except ValueError:
-                raise HTTPException(status_code=409, detail=f"第 {index} 道题的格式不对，请去掉它再导入") from None
+            except ValidationError as error:
+                if own:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 道题：{error.errors()[0]['msg'].removeprefix('Value error, ')}") from None
+                raise HTTPException(status_code=409, detail=f"第 {index} 道题的格式不对，请修改或去掉它再导入") from None
             quiz.questions.append(LearningQuestion(
                 position=index, question_type=p.question_type, prompt=p.prompt, score=p.score, options_json=_dump(p.options),
                 correct_answers_json=_dump(p.correct_answers), fill_grading_mode=p.fill_grading_mode, match_count=p.match_count,
@@ -105,5 +115,5 @@ class LearningQuizAIService(LearningSteerService):
             self.db.rollback()
             raise
         self.db.commit()
-        audit(self.db, action="learning_quiz_ai.use", target_type="learning_quiz", actor_id=actor.id, target_id=str(quiz.id), detail=f"set={set_id}; questions={question_ids}"[:500])
+        audit(self.db, action="learning_quiz_ai.use", target_type="learning_quiz", actor_id=actor.id, target_id=str(quiz.id), detail=f"set={set_id}; 共 {len(questions)} 题，改过 {len(changed)} 题 {changed}，自己加 {added} 题"[:500])
         return {"status": "ok", "quiz_id": quiz.id}

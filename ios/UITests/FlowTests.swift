@@ -321,7 +321,7 @@ import XCTest
     }
 
     /// 看准备情况 → 撤下再恢复 → AI 出题 → 挑选后导入草稿
-    func testPushedAndQuiz() {
+    func testPushed() {
         login("admin", "admin")
         find(app.tabBars.buttons["管理"], 15).tap()
         find(button("学习安排")).tap()
@@ -345,7 +345,14 @@ import XCTest
         more.tap()
         find(app.buttons["恢复"]).tap()
         toast("已恢复")
-        app.navigationBars.buttons.firstMatch.tap()
+    }
+
+    /// 选文章出题 → 改一道、加一道、去掉一道 → 导入草稿
+    func testQuizMaker() {
+        login("admin", "admin")
+        find(app.tabBars.buttons["管理"], 15).tap()
+        find(button("学习安排")).tap()
+        find(text("推送日历"))
         reach(button("AI 出题"))
         find(app.navigationBars["AI 出题"])
         find(app.buttons["出一份题"]).tap()
@@ -357,8 +364,27 @@ import XCTest
         find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '第 1 题'")).firstMatch, 40)
         find(text("不合格已去掉"))
         shot("64-quiz-set")
+        reach(app.buttons["修改第 1 题"])
+        find(app.navigationBars["第 1 题"])
+        XCTAssertFalse(app.textFields["分值"].exists, "导入前不用填分值")
+        type("题干", "（改过）")
+        shot("64b-quiz-fix")
+        app.buttons["保存这道题"].tap()
+        find(text("（改过）")); find(text("已修改"))
+        reach(app.buttons["加一道题"])
+        find(app.navigationBars["加一道题"])
+        app.buttons["保存这道题"].tap()
+        find(text("请填写题干"))
+        type("题干", "RTK 固定解的英文是？")
+        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.45)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.16))) // 键盘弹着，先把选项滑上来
+        type("选项 A", "FIX"); type("选项 B", "FLOAT")
+        find(app.buttons["A 设为正确答案"]).tap()
+        app.buttons["保存这道题"].tap()
+        find(text("自己加的题")); find(text("选用 4 道"))
+        shot("64c-quiz-own")
+        for _ in 0..<10 where !app.buttons["第 1 题，已选用"].isHittable { app.swipeDown() }
         app.buttons["第 1 题，已选用"].tap()
-        find(text("选用 2 道"))
+        find(text("选用 3 道"))
         app.swipeUp()
         shot("65-quiz-pick")
         app.buttons["导入为草稿"].tap()
@@ -366,6 +392,7 @@ import XCTest
         for _ in 0..<6 where !button("去编辑和开始").isHittable { app.swipeDown() }
         find(button("去编辑和开始")).tap()
         find(app.navigationBars["编辑答题"])
+        find(text("RTK 固定解的英文是？"))
         shot("66-quiz-edit")
     }
 
