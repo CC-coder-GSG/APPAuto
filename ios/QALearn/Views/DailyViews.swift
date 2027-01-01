@@ -69,7 +69,7 @@ struct DailyArticleView: View {
     let id: Int
     @Environment(AppModel.self) private var model
     var body: some View {
-        Loader { try await model.api.get("/daily-articles/\(id)") as DailyArticle } content: { DailyReader(article: $0) }
+        Loader { try await model.api.get("/daily-articles/\(id)") as DailyArticle } content: { DailyReader(article: $0).onAppear { if model.wanted == id { model.wanted = nil } } }
             .navigationBarTitleDisplayMode(.inline)
     }
 }

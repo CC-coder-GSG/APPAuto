@@ -33,6 +33,7 @@
 		D27F5D8C169542BC0ECAA189 /* FileViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8E5E241459465F96BA9073A /* FileViews.swift */; };
 		D68DEA761E0DA016747ED2A9 /* Storage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BB620F19A01EE6ED484EFA3 /* Storage.swift */; };
 		D7C0CDE1F3BC5898FFC38085 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 590604EF53F4372024FE734D /* AppIcon.icon */; };
+		DD6D7569D7D1FEE8BC849B88 /* Push.swift in Sources */ = {isa = PBXBuildFile; fileRef = E308F79AC3CBF772EF34D6DA /* Push.swift */; };
 		E0B40D7576021F0EF4FB784D /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85D6CFF618B3BFC612B30C4F /* API.swift */; };
 		E225A077372206FAF958DF22 /* PushedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14EA0A2CCB597E7CBAF47661 /* PushedViews.swift */; };
 		F2D477CA891DEFEE5DBD4AAE /* CoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 029C34F8A63A21FFC95ACBCB /* CoreTests.swift */; };
@@ -85,10 +86,12 @@
 		9ABE22FE5610BE301C5C5725 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		A04A1408AE7BDA87DA240484 /* LearnViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearnViews.swift; sourceTree = "<group>"; };
 		A8E5E241459465F96BA9073A /* FileViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileViews.swift; sourceTree = "<group>"; };
+		B2B78D4BC22BB077557E3B29 /* QALearn.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = QALearn.entitlements; sourceTree = "<group>"; };
 		B880A34B0BE8F468D12D9968 /* OldTopicViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OldTopicViews.swift; sourceTree = "<group>"; };
 		BCA378106DA6AF69ABC91ACF /* QuizEditViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuizEditViews.swift; sourceTree = "<group>"; };
 		BF2A16CD88B73F930E86855E /* TermText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TermText.swift; sourceTree = "<group>"; };
 		C39151A171D175F0679FDE15 /* Manage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Manage.swift; sourceTree = "<group>"; };
+		E308F79AC3CBF772EF34D6DA /* Push.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Push.swift; sourceTree = "<group>"; };
 		EB7117AD5AE2798C77871E68 /* Reminder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reminder.swift; sourceTree = "<group>"; };
 		FBB22183C510281A75E080A2 /* TopicArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicArt.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -127,6 +130,7 @@
 				C39151A171D175F0679FDE15 /* Manage.swift */,
 				7C849F782CF1214E76C22EA0 /* Markdown.swift */,
 				9ABE22FE5610BE301C5C5725 /* Models.swift */,
+				E308F79AC3CBF772EF34D6DA /* Push.swift */,
 				7E9863AA2FB9ED7018A564A6 /* QuizForm.swift */,
 				EB7117AD5AE2798C77871E68 /* Reminder.swift */,
 				8BB620F19A01EE6ED484EFA3 /* Storage.swift */,
@@ -162,6 +166,7 @@
 			isa = PBXGroup;
 			children = (
 				96AD0F3187C9F9E1E262A207 /* Info.plist */,
+				B2B78D4BC22BB077557E3B29 /* QALearn.entitlements */,
 				5F24EA75B6464B8B0AE5845E /* QALearnApp.swift */,
 				9BFB69396B7B91C3FB4332D2 /* Core */,
 				4B5FBFB6177271B2FE87A618 /* Resources */,
@@ -323,6 +328,7 @@
 				C775E2C0BA678C8B64DBF538 /* MarkdownView.swift in Sources */,
 				C381E13CEB75483A3FA5267A /* Models.swift in Sources */,
 				16665DC9E240B1B3DE78FC8D /* OldTopicViews.swift in Sources */,
+				DD6D7569D7D1FEE8BC849B88 /* Push.swift in Sources */,
 				E225A077372206FAF958DF22 /* PushedViews.swift in Sources */,
 				8499B2B32069D785BF4D7AE6 /* QALearnApp.swift in Sources */,
 				C8236E5C971658579A23173B /* QuizAdminViews.swift in Sources */,
@@ -423,7 +429,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = QG29823A84;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -438,7 +444,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.6.0;
+				MARKETING_VERSION = 1.7.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -456,6 +462,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = QALearn/QALearn.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = QALearn/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -510,6 +517,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = QALearn/QALearn.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = QALearn/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -558,7 +566,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = QG29823A84;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -579,7 +587,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.6.0;
+				MARKETING_VERSION = 1.7.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

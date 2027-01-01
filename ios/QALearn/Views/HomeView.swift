@@ -16,6 +16,7 @@ struct HomeView: View {
         }
         .refreshable { await model.refresh() }
         .sheet(isPresented: $showMe) { MeView() }
+        .onChange(of: model.wanted) { _, id in if id != nil { showMe = false } } // 点通知时收起，免得挡住文章
     }
 
     @ViewBuilder private var daily: some View {
@@ -144,6 +145,20 @@ struct MeView: View {
     @State private var confirming = false
     @State private var reminder = Reminder.isOn
     @State private var denied = false
+    @State private var testing = false
+    @State private var tested: String?
+
+    private var note: String {
+        let admin = model.user?.isAdmin == true
+        if model.pushReady { return "文章发布后几分钟内提醒，每天最多一次。" + (admin ? "有需要处理的告警时也会提醒，时间由系统安排。" : "") }
+        return "有新文章时在本机提醒，每天最多一次。" + (admin ? "有需要处理的告警时也会提醒。" : "") + "时间由系统安排，可能晚于发布时间。"
+    }
+    private func test() async {
+        guard let token = Push.token else { return }
+        testing = true
+        defer { testing = false }
+        do { try await model.api.write("POST", "/push-devices/test", ["token": token]); tested = "测试提醒已发送，几秒内会收到。" } catch { tested = model.handle(error, quiet: true) }
+    }
 
     var body: some View {
         let done = (model.quizzes ?? []).filter { $0.mySubmission != nil }
@@ -165,7 +180,8 @@ struct MeView: View {
                 }
                 Section {
                     Toggle("每日文章提醒", isOn: $reminder)
-                } footer: { Text(denied ? "通知权限已关闭，请在系统“设置”里允许后再打开。" : "有新文章时在本机提醒，每天最多一次。" + (model.user?.isAdmin == true ? "有需要处理的告警时也会提醒。" : "") + "时间由系统安排，可能晚于发布时间。") }
+                    if reminder, model.pushReady { Button(testing ? "正在发送" : "发一条测试提醒") { Task { await test() } }.disabled(testing) }
+                } footer: { Text(denied ? "通知权限已关闭，请在系统“设置”里允许后再打开。" : tested ?? note) }
                 Section {
                     Button { editingServer = true } label: { LabeledContent("服务器地址", value: model.server.host() ?? "").foregroundStyle(Color.primary) }
                     LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
@@ -184,7 +200,7 @@ struct MeView: View {
         }
         .onChange(of: reminder) { _, on in
             guard on != Reminder.isOn else { return }
-            if !on { Reminder.turnOff(); return }
+            if !on { Reminder.turnOff(model); return }
             Task { if !(await Reminder.turnOn()) { denied = true; reminder = false } }
         }
     }

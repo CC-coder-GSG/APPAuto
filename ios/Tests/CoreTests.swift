@@ -208,6 +208,19 @@ import XCTest
         XCTAssertEqual(Reminder.fresh([]), []); XCTAssertEqual(Reminder.fresh([a]).map(\.title), ["甲"], "解除后又出现的要再提醒"); Reminder.forget()
     }
 
+    @MainActor func testPushChannel() {
+        XCTAssertTrue(Push.isSandbox("x<key>aps-environment</key>\n\t\t<string>development</string>"))
+        XCTAssertFalse(Push.isSandbox("<key>aps-environment</key><string>production</string>")); XCTAssertFalse(Push.isSandbox(""))
+    }
+
+    /// 登录过期后，通知里的文章要留到重新登录；主动退出则不留。
+    @MainActor func testWantedArticleSurvivesExpiry() {
+        let m = AppDelegate.model; m.openDaily(7)
+        XCTAssertEqual(m.paths[.today], [.daily(7)])
+        m.signOut("登录已过期，请重新登录"); XCTAssertEqual(m.wanted, 7); XCTAssertEqual(m.paths, [:])
+        m.signOut(); XCTAssertNil(m.wanted)
+    }
+
     func testTodayShelves() {
         func card(_ id: Int, _ topic: Int, _ read: Bool) -> DailyCard { DailyCard(id: id, day: "2027-01-04", topicId: topic, topic: "t\(topic)", title: "a", source: "s", minutes: 1, difficulty: 1, reason: nil, read: read) }
         func list(_ x: [DailyCard], _ state: String = "published", _ topics: [DailyList.Topic]? = nil, rest: String? = nil, next: String? = nil) -> DailyList { DailyList(configured: true, stale: nil, today: "2027-01-04", state: state, publishAt: "09:00", topics: nil, items: x, more: nil, restName: rest, nextDay: next, todayTopics: topics) }

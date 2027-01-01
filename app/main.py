@@ -242,6 +242,17 @@ def _run_nightly_full_zentao_sync() -> None:
         db.close()
 
 
+def _push_daily_articles() -> None:
+    from app.services.push_device_service import PushDeviceService
+    db = SessionLocal()
+    try:
+        sent = PushDeviceService(db).push_daily()
+        if sent:
+            logger.info("daily articles pushed | devices=%s", sent)
+    finally:
+        db.close()
+
+
 def _reconcile_retest_aggregates() -> None:
     from app.services.retest_aggregate_service import RetestAggregateService
     db = SessionLocal()
@@ -270,6 +281,9 @@ def on_startup() -> None:
         from app.services.media_service import purge_cache
         scheduler.add_job(purge_cache, IntervalTrigger(minutes=60),
                           id="media_cache_purge", replace_existing=True, max_instances=1, coalesce=True)
+        # 每分钟看一次有没有新发布的文章；晚上 9 点后不打扰
+        scheduler.add_job(_push_daily_articles, CronTrigger(hour="8-20", minute="*", timezone="Asia/Shanghai"),
+                          id="daily_article_push", replace_existing=True, max_instances=1, coalesce=True)
         if settings.database_compare_worker_enabled:
             scheduler.add_job(_ensure_database_compare_worker, IntervalTrigger(seconds=15),
                               id="database_compare_worker", replace_existing=True, max_instances=1)

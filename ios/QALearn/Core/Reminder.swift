@@ -2,7 +2,7 @@ import BackgroundTasks
 import SwiftUI
 import UserNotifications
 
-/// 每日文章提醒：系统在后台给机会时检查一次，有今天的新文章就发本机通知，每天最多一次。
+/// 每日文章提醒：平台能推送时由平台发（见 Push）；不能时，系统在后台给机会时检查一次，有今天的新文章就发本机通知。每天最多一次。
 /// 管理员还会收到需要处理的告警，例如某个板块快到推送时间却没有文章；同一件事只提醒一次。
 /// 后台执行的时间由 iOS 决定，不保证准点；打开 App 时总能看到。
 enum Reminder {
@@ -15,12 +15,13 @@ enum Reminder {
     static func turnOn() async -> Bool {
         let ok = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
         isOn = ok
-        if ok { schedule() }
+        if ok { schedule(); Push.start() }
         return ok
     }
 
-    static func turnOff() {
+    static func turnOff(_ model: AppModel) {
         isOn = false
+        model.stopPush()
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: task)
     }
 
@@ -61,6 +62,7 @@ enum Reminder {
             c.userInfo = ["health": true]
             do { try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "alert", content: c, trigger: nil)) } catch { forget() }
         }
+        guard !(await model.registerPush()) else { return } // 文章由平台推送，这里不重复提醒
         struct Today: Decodable { let today: String?; let items: [DailyCard] }
         guard let t: Today = try? await model.api.get("/daily-articles/today"), let day = t.today, let x = t.items.first(where: { !$0.read }),
               UserDefaults.standard.string(forKey: "notified") != day else { return }
@@ -84,10 +86,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         return true
     }
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if response.notification.request.content.userInfo["health"] != nil { await MainActor.run { Self.model.openHealth() }; return }
-        guard let id = response.notification.request.content.userInfo["daily"] as? Int else { return }
-        await MainActor.run { Self.model.openDaily(id) }
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Task { await Push.received(deviceToken, Self.model) }
     }
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner] }
+    /// 用回调写法并留在主线程：async 写法会在后台线程告诉系统处理完毕，点通知就崩溃。
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        let info = response.notification.request.content.userInfo
+        if info["health"] != nil { Self.model.openHealth() } else if let id = info["daily"] as? Int { Self.model.openDaily(id) }
+        done()
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) { done([.banner]) }
 }

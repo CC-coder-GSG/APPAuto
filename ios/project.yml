@@ -9,8 +9,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-    MARKETING_VERSION: "1.6.0"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "1.7.0"
+    CURRENT_PROJECT_VERSION: "7"
     DEVELOPMENT_TEAM: QG29823A84
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1"
@@ -26,6 +26,9 @@ targets:
         PRODUCT_NAME: QALearn
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    entitlements:
+      path: QALearn/QALearn.entitlements
+      properties: { aps-environment: development } # 上传 TestFlight 时 Xcode 会自动换成 production
     info:
       path: QALearn/Info.plist
       properties:

@@ -111,6 +111,12 @@ class DailyArticleService:
             **self._schedule(body), "items": items, "unread": sum(not x["read"] for x in items),
         }
 
+    def published_today(self) -> dict:
+        """后台推送用：只含当天已发布的文章，不用连不上时留下的旧内容。"""
+        body = self._fetch("list", 30)
+        fresh = not body.get("stale")
+        return {"today": body.get("today"), "items": [x for x in body.get("items") or [] if fresh and x.get("day") == body.get("today")]}
+
     def get_article(self, user: User, issue_id: int) -> dict:
         item = self._fetch("article", ARTICLE_TTL, id=issue_id)["item"]
         return {**item, "read": bool(self._read_ids(user, [issue_id]))}
@@ -127,16 +133,20 @@ class DailyArticleService:
 
     def health(self) -> dict:
         """运行异常清单。QA Learn 连不上本身就是一条异常，不向外报错。"""
+        from app.services import push_device_service
+
+        why = push_device_service.last_error
+        push = [{"code": "push", "level": "error", "title": "手机提醒发不出去", "since": None, "detail": why}] if why else []
         try:
             body = qa_learn_client.call(reader_url(), "health", {}, self._client_factory)
         except HTTPException as exc:
-            return {"configured": True, "checked_at": None, "alerts": [{
+            return {"configured": True, "checked_at": None, "alerts": [*push, {
                 "code": "unreachable", "level": "error", "title": "连不上 QA Learn", "since": None,
                 "detail": f"{exc.detail}。如果一直这样，请检查服务器和 n8n 是否正常",
             }]}
         # 还没有升级的 QA Learn 不认识这个操作，按没有异常处理
         alerts = body.get("alerts") if body["status"] == "ok" else []
-        return {"configured": True, "checked_at": body.get("checked_at"), "alerts": alerts or []}
+        return {"configured": True, "checked_at": body.get("checked_at"), "alerts": [*push, *(alerts or [])]}
 
     def plan(self) -> dict:
         body = self._fetch("plan", 0)

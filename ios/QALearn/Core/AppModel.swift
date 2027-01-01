@@ -37,6 +37,11 @@ enum Route: Hashable {
     /// 学习安排里从哪个列表点进来的，阅读页据此上一篇、下一篇。
     var reading: [Int] = []
 
+    /// 平台能直接推送到这台手机。
+    private(set) var pushReady = false
+    /// 点通知打开、还没看到的文章：登录过期时，重新登录后接着打开。
+    var wanted: Int?
+
     var tab = AppTab.today
     var paths: [AppTab: [Route]] = [:]
     var taking: Quiz?
@@ -77,10 +82,27 @@ enum Route: Hashable {
         user = u
         seenResults = Set(Store.get("seen:\(u.id)") ?? [])
         phase = .ready
+        if Reminder.isOn { Push.start() }
+        if let wanted { openDaily(wanted) }
+    }
+
+    /// 返回平台是否会推送。旧版平台没有这个接口，按不会处理。
+    @discardableResult func registerPush() async -> Bool {
+        guard Reminder.isOn, token != nil, let device = Push.token else { return false }
+        struct Body: Encodable { let token: String, sandbox: Bool }
+        struct Reply: Decodable { let enabled: Bool }
+        let r: Reply? = try? await api.post("/push-devices", Body(token: device, sandbox: Push.sandbox))
+        pushReady = r?.enabled == true
+        return pushReady
+    }
+    func stopPush() {
+        pushReady = false
+        Push.stop(api)
     }
 
     /// 只清本机登录。服务端的退出接口会把网页会话一起注销，因此不调用。
     func signOut(_ message: String? = nil) {
+        if message == nil { stopPush(); wanted = nil } // 登录过期时继续推送，点开后重新登录即可
         token = nil
         Keychain.token = nil
         Reminder.forget()
@@ -229,5 +251,5 @@ enum Route: Hashable {
     }
     func open(_ route: Route, in t: AppTab) { tab = t; paths[t] = [route] }
     func openHealth() { taking = nil; open(.health, in: .today) }
-    func openDaily(_ id: Int) { taking = nil; open(.daily(id), in: .today) }
+    func openDaily(_ id: Int) { wanted = id; taking = nil; open(.daily(id), in: .today) }
 }

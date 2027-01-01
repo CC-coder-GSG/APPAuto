@@ -13,6 +13,7 @@ from app.models.cad_test import CadAttachment, CadBoard, CadCustomColumn, CadIte
 from app.models.case_review import TestCaseReview
 from app.models.competitor_analysis import CompetitorAnalysisReport
 from app.models.daily_article import DailyArticleRead
+from app.models.push_device import PushDevice
 from app.models.database_compare import DatabaseCompareInput, DatabaseCompareTask
 from app.models.enums import (
     AssessmentStatus,
@@ -113,6 +114,7 @@ __all__ = [
     "CadVersion",
     "CompetitorAnalysisReport",
     "DailyArticleRead",
+    "PushDevice",
     "DatabaseCompareInput",
     "DatabaseCompareTask",
     "FeatureTreeAssignment",

@@ -70,6 +70,24 @@ QA Learn 按主题轮流选文，译文经管理员复核通过后，工作日�
 
 测试：`pytest tests/test_daily_articles.py`、`node tests/daily_articles.spec.cjs`。
 
+## iPhone 准时推送
+
+打开“每日文章提醒”的 iPhone，在文章发布后几分钟内收到通知，每人每天最多一条；已经读完的、晚上 9 点后发布的不推。安卓 App 不受影响，仍由手机自己检查。
+
+启用步骤：
+
+1. 在 developer.apple.com → Certificates, Identifiers & Profiles → Keys 新建密钥，勾选 Apple Push Notifications service (APNs)，环境选 Sandbox & Production，下载 `.p8` 文件。文件只能下载一次，不要提交到仓库。
+2. 把 `.p8` 放到服务器上仓库以外的目录，并让服务账号能读取。
+3. 在服务配置中增加 `APP_APNS_KEY_FILE`（文件完整路径）和 `APP_APNS_KEY_ID`（密钥编号，10 位）。
+4. 在服务使用的 Python 环境执行 `python -m pip install h2==4.1.0`，再运行 `scripts/update_server.ps1`。数据库升级到 `20270101_01`，只新增 `push_devices` 一张表。
+5. 手机安装 1.7.0，在“我的”里打开提醒，点“发一条测试提醒”。失败时会直接显示原因。
+
+- 服务器需要能访问 `api.push.apple.com` 和 `api.sandbox.push.apple.com` 的 443 端口。
+- 没有配置密钥，或推送发不出去时，App 改回由系统不定时检查；发不出去的原因会出现在管理员的“运行异常”里。
+- 换手机登录、停用账号后自动停止推送；登录过期不影响收通知，点开后重新登录即可看到那篇文章。
+
+测试：`pytest tests/test_push_devices.py`。
+
 ## 内容复核（仅管理员）
 
 网页侧栏“内容复核”和 App 的“复核”是同一功能：对照 QA Learn 的译文与原文，填写理由后通过或退回。

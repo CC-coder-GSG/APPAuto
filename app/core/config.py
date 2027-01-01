@@ -52,6 +52,12 @@ class Settings(BaseSettings):
     qa_learn_reader_url: str = Field(default_factory=lambda: os.getenv('APP_QA_LEARN_READER_URL', ''))
     qa_learn_api_key: str = Field(default_factory=lambda: os.getenv('APP_QA_LEARN_API_KEY', ''))
 
+    # 苹果推送（APNs）：iPhone 的每日文章提醒。密钥文件和编号都配置后才会推送，密钥不要放进仓库。
+    apns_key_file: str = Field(default_factory=lambda: os.getenv('APP_APNS_KEY_FILE', ''))
+    apns_key_id: str = Field(default_factory=lambda: os.getenv('APP_APNS_KEY_ID', ''))
+    apns_team_id: str = 'QG29823A84'
+    apns_topic: str = 'site.geonest.qalearn'
+
     # Zentao API direct integration
     # Used to encrypt/decrypt per-user Zentao passwords stored in user_zentao_bindings.
     # Must be a URL-safe base64-encoded 32-byte key (Fernet key).
