@@ -21,6 +21,8 @@ CLAUDE.md
 docs/
 android/.gradle/
 android/app/build/
+android/build/
+android/.kotlin/
 release/*.apk
 bugly-validation-tmp/
 bugly-backups/

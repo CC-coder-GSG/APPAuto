@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 系统栏颜色和深浅图标在 MainActivity 里设置 -->
     <style name="BaseTheme" parent="android:style/Theme.Material.Light.NoActionBar" />
     <style name="AppTheme" parent="BaseTheme">
         <item name="android:colorAccent">@color/brand</item>
