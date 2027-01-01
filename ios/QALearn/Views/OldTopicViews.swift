@@ -169,12 +169,12 @@ struct OldGradeView: View {
     var body: some View {
         Page(spacing: 14) {
             if let d = queue {
-                Text("简答题共 \(d.totalShort) 份，还有 \(d.pendingCount) 份没批。客观题由系统判分。").font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
+                Text("简答题共 \(d.totalShort) 份，还有 \(d.pendingCount) 份没批").font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
                 if d.items.isEmpty { ContentUnavailableView("没有需要批改的简答题", systemImage: "checkmark.seal") }
                 ForEach(d.items, content: card)
             } else if let error { ContentUnavailableView("没有打开", systemImage: "exclamationmark.triangle", description: Text(error)) } else { ProgressView().frame(maxWidth: .infinity, minHeight: 240) }
         }
-        .navigationTitle("批改").navigationBarTitleDisplayMode(.inline).scrollDismissesKeyboard(.interactively)
+        .titled("批改", "客观题由系统判分，这里只批改简答题。").scrollDismissesKeyboard(.interactively)
         .task { await load() }
         .safeAreaBar(edge: .bottom) {
             Button { finishing = true } label: { Text("完成批改并公示成绩").font(.headline).frame(maxWidth: .infinity, minHeight: 30) }.buttonStyle(.glassProminent).controlSize(.large).disabled(busy || queue == nil).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: 720)

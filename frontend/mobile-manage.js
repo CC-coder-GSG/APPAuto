@@ -7,11 +7,12 @@
  */
 window.MobileManage = function (M) {
   "use strict";
-  const { S, $, $$, app, shell, store, esc, ic, num, when, size, ansText, api, getJson, send, post, toast, ask, menu, go, back, route, navbar, segs, empty, skeleton, link, plus, TYPE, DIFF, LETTER, answered, page } = M;
+  const { S, $, $$, app, shell, store, esc, ic, num, when, size, ansText, api, getJson, send, post, toast, ask, menu, go, back, route, navbar, tip, segs, empty, skeleton, link, plus, TYPE, DIFF, LETTER, answered, page } = M;
   const uid = () => S.user.id;
   const opts = (items, cur) => items.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? "selected" : ""}>${esc(t)}</option>`).join("");
-  const pickRow = (id, label, items, cur, off, hint = "") => `<label class="row pick"><span class="m"><span class="h">${label}</span>${hint ? `<span class="s">${hint}</span>` : ""}</span><select id="${id}" ${off ? "disabled" : ""}>${opts(items, cur)}</select></label>`;
-  const flip = (key, on, label, hint = "") => `<button type="button" class="row" role="switch" aria-checked="${!!on}" data-act="flip" data-k="${key}"><span class="m"><span class="h">${label}</span>${hint ? `<span class="s">${hint}</span>` : ""}</span><span class="switch" aria-hidden="true"></span></button>`;
+  const pickRow = (id, label, items, cur, off, hint = "") => `<label class="row pick" for="${id}"><span class="m"><span class="h">${label}${tip(hint)}</span></span><select id="${id}" aria-label="${label}" ${off ? "disabled" : ""}>${opts(items, cur)}</select></label>`;
+  /** 开关行。按钮铺满整行，说明图标叠在上面，点图标不会拨动开关。 */
+  const flip = (key, on, label, hint = "", act = "flip", off = false) => `<div class="row tipped"><span class="m"><span class="h">${label}${tip(hint)}</span></span><button type="button" role="switch" aria-checked="${!!on}" aria-label="${label}" data-act="${act}" data-k="${key}" ${off ? "disabled" : ""}><span class="switch" aria-hidden="true"></span></button></div>`;
   const tagOf = ([t, c]) => `<span class="tag ${c}">${esc(t)}</span>`;
   /** 提交期间按钮变灰，返回结果；失败时说明原因并恢复按钮。 */
   let busy = false;
@@ -70,16 +71,15 @@ window.MobileManage = function (M) {
     function paint() {
       const d = st.d, g = d.grading, n = (...k) => d.queue.filter((x) => k.includes(x.stage)).length, wait = n("review", "blocked"), work = n("checking", "translating", "queued");
       const next = d.calendar?.find((y) => P.left(y));
-      ctx.draw(`${navbar("学习安排", "/review")}
+      ctx.draw(`${navbar("学习安排", "/review", "", d.enabled ? "" : "每日推送还没有开启，可以先排好顺序，系统会照常翻译。")}
         <div class="figures"><div><b>${d.enabled ? esc(d.publish_at) : "未开启"}</b><span>${d.enabled ? (next ? `下次 ${P.month(next.day)}月${P.date(next.day)}日` : "推送时间") : "每日推送"}</span></div><div><b>${n("ready")}</b><span>篇可发布</span></div>${wait ? `<a href="#/review"><b>${wait}</b><span>篇等你复核</span></a>` : `<div><b>${work}</b><span>篇在翻译</span></div>`}</div>
-        ${d.enabled ? "" : `<p class="hint" style="margin:0 0 14px">每日推送还没有开启，可以先排好顺序，系统会照常翻译。</p>`}
         <div class="list">${d.calendar ? `<a class="row" href="#/steer/week"><span class="m"><span class="h">每周安排</span><span class="s">${`${P.weekText(d.week)}，节假日不推`}</span></span>${ic("next")}</a>` : ""}${d.auto ? `<a class="row" href="#/steer/auto"><span class="m"><span class="h">自动通过</span><span class="s">${esc(autoNow(d.auto))}</span></span>${ic("next")}</a>` : ""}
           ${d.auto?.unseen ? `<button class="row" data-act="unseen"><span class="m"><span class="h">${Number(d.auto.unseen)} 篇自动通过的还没人看过</span></span>${ic("next")}</button>` : ""}
           ${d.similar ? `<a class="row" href="#/steer/similar"><span class="m"><span class="h">疑似重复</span><span class="s">${esc(W.trouble(d.similar) || W.rule(d.similar))}</span></span>${d.similar.pending ? `<span class="val">${num(d.similar.pending)} 组</span>` : ""}${ic("next")}</a>` : ""}
-          ${d.gaps ? `<a class="row" href="#/steer/sent"><span class="m"><span class="h">推送过的文章</span><span class="s">撤下、恢复或修改</span></span>${ic("next")}</a><a class="row" href="#/steer/quiz"><span class="m"><span class="h">AI 出题</span><span class="s">根据学过的文章出题，挑选后再用</span></span>${ic("next")}</a><a class="row" href="#/steer/books"><span class="m"><span class="h">书籍</span><span class="s">上传电子书，拆成小节按顺序推送</span></span>${ic("next")}</a>` : ""}
+          ${d.gaps ? `<a class="row" href="#/steer/sent"><span class="m"><span class="h">推送过的文章</span></span>${ic("next")}</a><a class="row" href="#/steer/quiz"><span class="m"><span class="h">AI 出题</span></span>${ic("next")}</a><a class="row" href="#/steer/books"><span class="m"><span class="h">书籍</span></span>${ic("next")}</a>` : ""}
           <div class="row"><span class="m"><span class="h">AI 分级</span><span class="s">${g.paused ? `已暂停：${esc(g.paused)}` : !g.waiting ? "全部完成" : g.enabled ? `还有 ${Number(g.waiting)} 篇在排队` : `还有 ${Number(g.waiting)} 篇，AI 分级未开启`}</span></span><span class="val">${Number(g.graded)} / ${g.graded + g.waiting}</span></div></div>
-        ${d.gaps?.length ? `<div class="sec"><h2>各板块准备情况</h2></div><p class="hint" style="margin:0 0 10px">到推送时还没准备好的板块，当天就不推，其他板块照常。</p><div class="list">${d.gaps.map((g) => { const [t, c, why] = P.gap(g); return `<a class="row" href="#${g.reviewing && c === "bad" ? "/review" : `/steer/topic/${Number(g.topic_id)}`}"><span class="m"><span class="h">${esc(topicOf(g.topic_id)?.name)}</span><span class="s">${P.name(g.day)}，${esc(why)}</span></span>${tagOf([t, c])}${ic("next")}</a>`; }).join("")}</div>` : ""}
-        ${d.calendar ? `<div class="sec"><h2>推送日历</h2><span>点某一天单独安排</span></div>${calendar(d)}` : ""}
+        ${d.gaps?.length ? `<div class="sec"><h2>各板块准备情况${tip("到推送时还没准备好的板块，当天就不推，其他板块照常。")}</h2></div><div class="list">${d.gaps.map((g) => { const [t, c, why] = P.gap(g); return `<a class="row" href="#${g.reviewing && c === "bad" ? "/review" : `/steer/topic/${Number(g.topic_id)}`}"><span class="m"><span class="h">${esc(topicOf(g.topic_id)?.name)}</span><span class="s">${P.name(g.day)}，${esc(why)}</span></span>${tagOf([t, c])}${ic("next")}</a>`; }).join("")}</div>` : ""}
+        ${d.calendar ? `<div class="sec"><h2>推送日历${tip("点某一天可以单独安排。")}</h2></div>${calendar(d)}` : ""}
         <div class="sec"><h2>接下来推送</h2><span>${d.queue.length} 篇</span></div>
         ${d.queue.length ? queueHtml(d) : empty("还没有排任何文章", "从下面的板块里选一篇")}
         <div class="sec"><h2>挑选文章</h2></div>
@@ -118,7 +118,7 @@ window.MobileManage = function (M) {
     let e = null;
     const paint = () => {
       const d = st.d, x = now(), slots = e?.slots || x.slots, sum = P.total(slots), dirty = e && !P.same(e.slots, x.slots), moved = e && e.ver !== x.version, done = P.total(x.done), mine = d.queue.filter((q) => q.day === day), skip = dirty ? [] : P.skipped(x, d.topics);
-      ctx.draw(`${navbar(P.name(day), "/steer")}<p class="hint" style="margin:4px 0 14px">${esc(P.why(x))}${x.own && x.set_by ? `，${esc(x.set_by)} 设定` : ""}${done ? `。已经推了 ${done} 篇，减少篇数不会撤回` : ""}</p>
+      ctx.draw(`${navbar(P.name(day), "/steer")}<p class="hint" style="margin:4px 0 14px">${esc(P.why(x))}${x.own && x.set_by ? `，${esc(x.set_by)} 设定` : ""}${done ? `。已经推了 ${done} 篇${tip("减少篇数不会撤回已经推送的文章。")}` : ""}</p>
         ${skip.length ? `<div class="notice">${ic("flag")}<div>到推送时间还没准备好，已跳过：${skip.map((t) => `${esc(t.name)} ${t.lack} 篇`).join("、")}</div><button class="btn quiet" data-act="late">现在补推</button></div>` : ""}
         ${moved ? '<p class="err" role="alert">你修改期间，别人改过这一天</p><button class="btn quiet wide" data-act="reset" style="margin:8px 0 14px">载入最新安排</button>' : ""}
         <div class="list">${d.topics.map((t) => { const n = Number(slots[t.id]) || 0, have = mine.filter((q) => q.topic_id === t.id).length + (Number(x.done[t.id]) || 0); return slotRow(t, n, sum, !t.total ? "还没有文章" : x.closed?.[t.id] && !dirty ? `推了 ${Number(x.closed[t.id].sent)} 篇` : n && !dirty ? (have >= n ? "文章已排好" : `已排 ${have} 篇，还差 ${n - have} 篇`) : `可选 ${Number(t.fit)} 篇`); }).join("")}</div>
@@ -148,7 +148,7 @@ window.MobileManage = function (M) {
     let e = draft(), k = 1;
     const paint = () => {
       const d = st.d, moved = e.ver !== d.week_version, slots = e.week[k] || {}, sum = P.total(slots), dirty = [1, 2, 3, 4, 5, 6, 7].some((i) => !P.same(e.week[i], d.week[i]));
-      ctx.draw(`${navbar("每周安排", "/steer")}<p class="hint" style="margin:4px 0 14px">法定节假日自动不推，单独安排过的日子不受影响${d.week_set_by ? `。${esc(d.week_set_by)} 设定` : ""}</p>
+      ctx.draw(`${navbar("每周安排", "/steer", "", `法定节假日自动不推，单独安排过的日子不受影响。${d.week_set_by ? `现在的安排由 ${d.week_set_by} 设定。` : ""}`)}
         ${moved ? '<p class="err" role="alert">你填写期间，别人改过每周安排</p><button class="btn quiet wide" data-act="reset" style="margin:8px 0 14px">载入最新安排</button>' : ""}
         <div class="wk" role="group" aria-label="星期">${[1, 2, 3, 4, 5, 6, 7].map((i) => { const n = P.total(e.week[i]); return `<button data-act="wd" data-k="${i}" aria-pressed="${i === k}" aria-label="周${P.WEEK[i - 1]}，${n ? `${n} 篇` : "不推"}"><span>${P.WEEK[i - 1]}</span><b>${n || "休"}</b></button>`; }).join("")}</div>
         <div class="sec"><h2>周${P.WEEK[k - 1]}</h2><span>${sum ? `共 ${sum} 篇${sum >= P.DAY_MAX ? "，最多 10 篇" : ""}` : "不推送"}</span></div>
@@ -185,15 +185,12 @@ window.MobileManage = function (M) {
     function paint() {
       const a = st.d.auto, moved = String(st.d.version) !== e.ver, can = a.pending.filter((x) => !x.why), hit = can.filter((x) => x.score >= e.score && x.marks <= e.marks), miss = can.filter((x) => !hit.includes(x)), rest = a.pending.length - can.length;
       app.className = "no-tabs has-actions";
-      ctx.draw(`${navbar("自动通过", "/steer")}<p class="hint" style="margin:6px 0 16px">达到门槛的译文不用你复核，直接可以推送。</p>
+      ctx.draw(`${navbar("自动通过", "/steer", "", "评分评的是文章值不值得读，不代表译得准。自动检查能发现数字、代码、否定词这类差错，发现不了意思译错。\n\n自动通过的文章会向读者注明没有人工复核，你随时可以在内容复核里撤下。")}
         ${moved ? '<div class="notice" role="alert"><div>你填写期间，别人改过门槛。请载入最新设置后再改。</div><button class="btn quiet" data-act="latest">载入</button></div>' : ""}
-        <div class="list">${flip("on", e.on, "达到门槛自动通过", "关掉后，还没推送的会回到待复核")}
+        <div class="list">${flip("on", e.on, "达到门槛自动通过", `达到门槛的译文不用你复核，直接可以推送。关掉后，还没推送的会回到待复核。${a.unseen ? "已经自动通过、还没推送的，保存后按新门槛重新判断。" : ""}${a.set_by ? `现在的门槛由 ${a.set_by} 设定。` : ""}`)}
         ${pickRow("score", "文章评分", list([70, 75, 80, 85, 90, 95], e.score).map((n) => [n, `${n} 分以上`]), e.score, !e.on)}${pickRow("marks", "自动检查", list([0, 1, 2, 3, 5, 10], e.marks).map((n) => [n, n ? `最多标出 ${n} 处` : "一处都没有标出"]), e.marks, !e.on)}</div>
-        ${a.set_by ? `<p class="hint">现在的门槛由 ${esc(a.set_by)} 设定</p>` : ""}
-        <div class="sec"><h2>${!e.on ? "关闭后每篇都等你复核" : hit.length ? `待复核的有 ${hit.length} 篇会直接通过` : "待复核的没有一篇达到"}</h2></div>
+        <div class="sec"><h2>${!e.on ? "关闭后每篇都等你复核" : hit.length ? `待复核的有 ${hit.length} 篇会直接通过` : "待复核的没有一篇达到"}${tip(rest && e.on ? `另有 ${rest} 篇始终要你复核：自编课程、人工改过的和旧版本的译文。` : "")}</h2></div>
         ${e.on && hit.length ? `<div class="list">${hit.map(line).join("")}</div>` : ""}${e.on && miss.length ? `<details class="fold"><summary>没达到的 ${miss.length} 篇</summary><div class="list">${miss.map(line).join("")}</div></details>` : ""}
-        ${rest ? `<p class="hint">另有 ${rest} 篇始终要你复核：自编课程、人工改过的和旧版本的译文。</p>` : ""}${a.unseen && e.on ? '<p class="hint">已经自动通过、还没推送的，保存后按新门槛重新判断。</p>' : ""}
-        <p class="hint">评分评的是文章值不值得读，不代表译得准。自动检查能发现数字、代码、否定词这类差错，发现不了意思译错。自动通过的文章会向读者注明没有人工复核，你随时可以在内容复核里撤下。</p>
         <div class="actions"><div><button class="btn" data-act="save" ${moved ? "disabled" : ""}>保存门槛</button></div></div>`);
     }
     page({
@@ -221,7 +218,7 @@ window.MobileManage = function (M) {
       const s = st.d.similar, tabs = W.views(s), bad = W.trouble(s), way = W.progress(s);
       if (!tabs.some(([k]) => k === S.simTab)) { S.simTab = "pending"; d = null; load(); }
       const none = { pending: s.threshold === null ? "还没有算出相似的文章" : "没有要判断的", below: "没有低于门槛的", decided: "还没有判断过" }[S.simTab];
-      ctx.draw(`${navbar("疑似重复", "/steer")}<p class="hint" style="margin:4px 0 14px">讲同一件事的留一篇就够。判断之前，系统不会把两篇都推出去。</p>
+      ctx.draw(`${navbar("疑似重复", "/steer", "", "讲同一件事的留一篇就够。判断之前，系统不会把两篇都推出去。")}
         <div class="list"><a class="row" href="#/steer/similar/rule"><span class="m"><span class="h">门槛</span><span class="s">${W.rule(s)}</span></span>${ic("next")}</a>${bad ? `<div class="row"><span class="m"><span class="h">${esc(bad)}</span></span><button class="btn quiet fit" data-act="retry">重新计算</button></div>` : way ? `<div class="row"><span class="m"><span class="s">${way}</span></span></div>` : ""}</div>
         <div style="height:16px"></div>${segs("simTab", tabs.map(([k, t, n]) => [k, t, n || undefined]))}
         ${error ? empty(error) : !d ? skeleton : d.items.length ? `${d.items.map(pair).join("")}${d.items.length < d.total ? `<button class="btn quiet" data-act="more">再看 ${Math.min(20, d.total - d.items.length)} 组</button>` : ""}` : empty(none)}`);
@@ -264,10 +261,9 @@ window.MobileManage = function (M) {
     function paint() {
       const moved = e.base !== st.d.similar.threshold, n = W.count(bands, e.n);
       app.className = "no-tabs has-actions";
-      ctx.draw(`${navbar("疑似重复的门槛", "/steer/similar")}${moved ? '<div class="notice" role="alert"><div>你填写期间，别人改过门槛。请载入最新设置后再改。</div><button class="btn quiet" data-act="latest">载入</button></div>' : ""}
-        <div class="list">${flip("on", e.on, "拦下疑似重复的文章", "已经推过或排上一篇时，另一篇先不自动选，等你判断")}${pickRow("sim", "相似度达到", W.choices(bands, e.n).map((i) => [i, `${i}%`]), e.n, !e.on)}</div>
+      ctx.draw(`${navbar("疑似重复的门槛", "/steer/similar", "", "相似不等于重复：同一本手册里不同型号的说明往往也很像。门槛定得低，要判断的就多。")}${moved ? '<div class="notice" role="alert"><div>你填写期间，别人改过门槛。请载入最新设置后再改。</div><button class="btn quiet" data-act="latest">载入</button></div>' : ""}
+        <div class="list">${flip("on", e.on, "拦下疑似重复的文章", "已经推过或排上一篇时，另一篇先不自动选，等你判断。你指定的文章不受影响。")}${pickRow("sim", "相似度达到", W.choices(bands, e.n).map((i) => [i, `${i}%`]), e.n, !e.on)}</div>
         <div class="sec"><h2>${!e.on ? "关闭后不再提示，照常选文" : n === null ? "保存后会列出要判断的文章" : n ? `现在有 ${n} 组要你判断` : "现在没有达到这个门槛的"}</h2></div>
-        <p class="hint">相似不等于重复：同一本手册里不同型号的说明往往也很像。门槛定得低，要判断的就多。你指定的文章不受影响。</p>
         <div class="actions"><div><button class="btn" data-act="save" ${moved ? "disabled" : ""}>保存门槛</button></div></div>`);
     }
     page({
@@ -337,9 +333,9 @@ window.MobileManage = function (M) {
       const t = topicOf(id), moved = String(t.version) !== e.version;
       app.className = "no-tabs has-actions";
       ctx.draw(`${navbar(`${t.name}的方向`, parent)}${moved ? `<div class="notice" role="alert"><div>你填写期间，这个板块的方向已被改为“${esc(wayText(t))}”。请载入最新设置后再改。</div><button class="btn quiet" data-act="latest">载入</button></div>` : ""}
-        <div class="list">${flip("active", e.active, "推送这个板块", "关掉后系统不再自动选")}${flip("allow_code", e.allow_code, "可以推需要懂代码的", "关掉后只推不用写代码的")}${pickRow("level_min", "最低难度", ALL.map((i) => [i, LV(i)]), e.level_min)}${pickRow("level_max", "最高难度", ALL.map((i) => [i, LV(i)]), e.level_max)}${t.evaluation ? pickRow("eval_daily", "每天评估新文章", Array.from({ length: Math.max(room(), e.eval_daily) + 1 }, (_, i) => [i, `${i} 篇`]), e.eval_daily, false, `每天总共 ${num(st.d.eval_cap)} 篇，各板块分开算`) : ""}</div>
-        ${t.options.length ? `<div class="sec"><h2>只推这些方向</h2><span>都不选表示不限</span></div><div class="list">${t.options.map((o) => `<button class="row" role="checkbox" aria-checked="${e.directions.includes(o.id)}" data-act="dir" data-id="${o.id}"><span class="box" aria-hidden="true">${ic("check")}</span><span class="m"><span class="h">${esc(o.name)}</span><span class="s">${esc(o.hint)}</span></span><span class="val">${Number(o.left)} 篇</span></button>`).join("")}</div>` : ""}
-        <p class="hint">系统自动选的会按新方向调整，你指定的不受影响。</p><div class="actions"><div><button class="btn" data-act="save" ${moved ? "disabled" : ""}>保存方向</button></div></div>`);
+        <div class="list">${flip("active", e.active, "推送这个板块", "关掉后系统不再自动选这个板块的文章。")}${flip("allow_code", e.allow_code, "可以推需要懂代码的", "关掉后只推不用写代码的文章。")}${pickRow("level_min", "最低难度", ALL.map((i) => [i, LV(i)]), e.level_min)}${pickRow("level_max", "最高难度", ALL.map((i) => [i, LV(i)]), e.level_max)}${t.evaluation ? pickRow("eval_daily", "每天评估新文章", Array.from({ length: Math.max(room(), e.eval_daily) + 1 }, (_, i) => [i, `${i} 篇`]), e.eval_daily, false, `每天总共 ${num(st.d.eval_cap)} 篇，各板块分开算。`) : ""}</div>
+        ${t.options.length ? `<div class="sec"><h2>只推这些方向${tip("都不选表示不限。系统自动选的会按新方向调整，你指定的不受影响。")}</h2></div><div class="list">${t.options.map((o) => `<div class="row tipped"><button role="checkbox" aria-checked="${e.directions.includes(o.id)}" aria-label="${esc(o.name)}，${Number(o.left)} 篇" data-act="dir" data-id="${o.id}"><span class="box" aria-hidden="true">${ic("check")}</span></button><span class="m"><span class="h">${esc(o.name)}${tip(o.hint)}</span></span><span class="val">${Number(o.left)} 篇</span></div>`).join("")}</div>` : ""}
+        <div class="actions"><div><button class="btn" data-act="save" ${moved ? "disabled" : ""}>保存方向</button></div></div>`);
     }
     page({
       on: {
@@ -391,7 +387,7 @@ window.MobileManage = function (M) {
     if (!(await need(ctx, "推送过的文章", "/steer"))) return;
     let d = st.sent || null, error = "", seq = 0;
     const row = (x) => `<div class="row two"><a href="#/steer/read/${x.article_id}"><span class="m"><span class="h ${x.withdrawn ? "gone" : ""}">${esc(x.title)}</span><span class="s">${[P.name(x.day), topicOf(x.topic_id)?.name, x.source].filter(Boolean).map(esc).join(" · ")}</span>${x.withdrawn && x.reason ? `<span class="s">${esc(x.withdrawn_by || "")}：${esc(x.reason)}</span>` : ""}${x.withdrawn || x.revision || !(x.reviewed || x.original) ? `<span class="tags">${x.withdrawn ? tagOf(["已撤下", "bad"]) : ""}${x.revision ? tagOf(["有修改稿", "hot"]) : ""}${x.reviewed || x.original ? "" : tagOf(["没有人工复核", ""])}</span>` : ""}</span></a><button class="more" data-act="sent" data-id="${x.id}" aria-label="处理：${esc(x.title)}">${ic("more")}</button></div>`;
-    const paint = () => ctx.draw(`${navbar("推送过的文章", "/steer")}<p class="hint" style="margin:4px 0 14px">有问题的可以撤下或修改。撤下后读者马上看不到，不会自动换一篇补上。</p>
+    const paint = () => ctx.draw(`${navbar("推送过的文章", "/steer", "", "有问题的可以撤下或修改。撤下后读者马上看不到，不会自动换一篇补上。")}
       ${error ? empty(error) : !d ? skeleton : d.items.length ? `<div class="list">${d.items.map(row).join("")}</div>${d.items.length < d.total ? '<button class="btn quiet wide" data-act="more" style="margin-top:14px">更早的</button>' : ""}` : empty("还没有推送过文章")}`);
     async function load(more) {
       const my = ++seq;
@@ -425,7 +421,7 @@ window.MobileManage = function (M) {
     if (!x || x.withdrawn) return go("/steer/sent", true);
     ctx.draw(`${navbar("", "/steer/sent")}<article class="art"><h1>撤下这篇文章</h1><p class="by">${esc(x.title)}</p></article>
       <div class="sec"><h2>原因</h2><span>必填</span></div><div class="chips">${WHY_OFF.map((r) => `<button data-act="chip">${r}</button>`).join("")}</div><textarea class="inp" id="why" rows="3" maxlength="200" aria-label="原因"></textarea>
-      <p class="hint">撤下后读者马上看不到，不会自动换一篇补上。以后可以恢复。</p><button class="btn wide bad" data-act="save" disabled>确认撤下</button>`);
+      <p class="hint">读者马上看不到，以后可以恢复。</p><button class="btn wide bad" data-act="save" disabled>确认撤下</button>`);
     const sync = () => { $("[data-act=save]").disabled = $("#why").value.trim().length < 2; };
     page({ input: sync, on: { chip: (b) => { $("#why").value = b.textContent; sync(); }, save: async (b) => { if (await steerWrite(b, () => post(`/learning-steer/published/${id}/withdraw`, { reason: $("#why").value.trim() }), () => "已撤下，读者看不到了") && ctx.live()) back("/steer/sent"); } } });
   }
@@ -435,8 +431,8 @@ window.MobileManage = function (M) {
   async function quizSets(ctx) {
     const paint = () => {
       const d = qz.d, bad = d && Q.trouble(d);
-      ctx.draw(`${navbar("AI 出题", "/steer", d && d.supported && d.enabled ? `<button data-act="newSet" aria-label="出一份题">${ic("plus")}</button>` : "")}<p class="hint" style="margin:4px 0 14px">根据推送过的文章出题，你逐题看过、选用后才会变成答题活动。建议等大家读完再开始答题。</p>
-        ${!d ? skeleton : `${bad ? `<div class="notice">${ic("flag")}<div>${esc(bad)}${d.paused ? "。处理好以后，在没出成的那份里点“重新出题”继续" : ""}</div></div>` : `<p class="hint" style="margin:0 0 10px">今天已调用 AI ${num(d.used)} / ${num(d.daily)} 次，每篇文章一次</p>`}
+      ctx.draw(`${navbar("AI 出题", "/steer", d && d.supported && d.enabled ? `<button data-act="newSet" aria-label="出一份题">${ic("plus")}</button>` : "", "根据推送过的文章出题，每篇文章调用一次 AI。你逐题看过、选用后才会变成答题活动。建议等大家读完再开始答题。")}
+        ${!d ? skeleton : `${bad ? `<div class="notice">${ic("flag")}<div>${esc(bad)}${d.paused ? "。处理好以后，在没出成的那份里点“重新出题”继续" : ""}</div></div>` : `<p class="hint" style="margin:4px 0 10px">今天已调用 AI ${num(d.used)} / ${num(d.daily)} 次</p>`}
         ${d.items.length ? `<div class="list">${d.items.map((x) => `<a class="row" href="#/steer/quiz/${esc(x.id)}"><span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc(Q.progress(x))}</span><span class="tags">${tagOf(Q.tag(x))}</span></span>${ic("next")}</a>`).join("")}</div>` : bad ? "" : empty("还没有出过题", "点右上角，先选几篇大家学过的文章")}`}`);
     };
     const load = async () => { const d = await getJson(AI); qz.d = d; if (ctx.live()) paint(); };
@@ -453,9 +449,8 @@ window.MobileManage = function (M) {
       const n = f.pick.length; app.className = "no-tabs has-actions";
       ctx.draw(`${navbar("出一份题", "/steer/quiz")}<label class="field">名称<input id="q-title" maxlength="100" value="${esc(f.title)}"></label><div class="list">${pickRow("q-per", "每篇出几道", [1, 2, 3, 4, 5, 6, 8, 10].map((i) => [i, `${i} 道`]), f.per)}</div>
         <div class="sec"><h2>题型</h2></div><div class="list">${Object.entries(Q.KINDS).map(([k, t]) => box("kind", k, f.kinds.includes(k), t)).join("")}</div>
-        <div class="sec"><h2>学过的文章</h2><span>已选 ${n} 篇，最多 20 篇</span></div><div class="list">${a.items.map((x) => box("pick", x.id, f.pick.includes(x.id), esc(x.title), `${x.book ? `${esc(x.book.theme)} · 第 ${num(x.book.no)} 节 · ` : ""}${P.name(x.day)} · ${num(x.read_count)} / ${num(a.members)} 人读完${x.questions ? ` · 出过 ${num(x.questions)} 道` : ""}`)).join("")}</div>
+        <div class="sec"><h2>学过的文章${tip("每道题都要能在文章里找到依据，找不到的会自动去掉，所以可能比要求的少。")}</h2><span>已选 ${n} 篇，最多 20 篇</span></div><div class="list">${a.items.map((x) => box("pick", x.id, f.pick.includes(x.id), esc(x.title), `${x.book ? `${esc(x.book.theme)} · 第 ${num(x.book.no)} 节 · ` : ""}${P.name(x.day)} · ${num(x.read_count)} / ${num(a.members)} 人读完${x.questions ? ` · 出过 ${num(x.questions)} 道` : ""}`)).join("")}</div>
         ${a.items.length < a.total ? '<button class="btn quiet wide" data-act="more" style="margin-top:14px">更早的文章</button>' : ""}
-        <p class="hint">每道题都要能在文章里找到依据，找不到的会自动去掉，所以可能比要求的少。</p>
         <div class="actions"><div><p class="state">${esc(Q.trouble(qz.d) || Q.cost(qz.d, n))}</p><button class="btn fit" data-act="save" ${n && f.kinds.length && !Q.trouble(qz.d) ? "" : "disabled"}>开始出题</button></div></div>`);
     };
     const flipIn = (key, v) => { f[key] = f[key].includes(v) ? f[key].filter((x) => x !== v) : [...f[key], v]; paint(); };
@@ -562,10 +557,9 @@ window.MobileManage = function (M) {
   async function books(ctx) {
     const paint = () => {
       const d = bk.d, bad = d && B.trouble(d), up = bk.up, given = shell.sharedFile?.() || ""; // 安卓外壳 1.5.0 起能接收微信等应用交来的文件
-      ctx.draw(`${navbar("书籍", "/steer", d && !up ? `<button data-act="pickBook" aria-label="上传电子书">${ic("plus")}</button>` : "")}<p class="hint" style="margin:4px 0 14px">上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题。</p><input type="file" id="book" hidden accept=".epub,application/epub+zip">
+      ctx.draw(`${navbar("书籍", "/steer", d && !up ? `<button data-act="pickBook" aria-label="上传电子书">${ic("plus")}</button>` : "", "上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题。同时有几本时，学完一本再开始下一本。\n\n支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。")}<input type="file" id="book" hidden accept=".epub,application/epub+zip">
         ${given && !up ? `<div class="list"><div class="row"><span class="m"><span class="h">${esc(given)}</span><span class="s">从其他应用收到，还没有上传</span></span></div></div><div class="btns" style="margin-bottom:20px"><button class="btn quiet" data-act="dropBook">不上传</button><button class="btn" data-act="pickGiven">上传</button></div>` : ""}${up ? `<div class="up" style="--p:${up.p}"><span>${esc(up.name)}</span><i></i><b role="status">${up.p < 1 ? `正在上传 ${Math.round(up.p * 100)}%` : "正在拆分章节，大书要等一会儿"}</b></div>` : ""}
-        ${!d ? skeleton : `${bad ? bookWarn(bad) : ""}${d.items.length ? `<div class="list">${d.items.map((x) => { const t = `<span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc(B.progress(x))}</span><span class="s">${esc(B.origin(x))}</span><span class="tags">${tagOf(B.tag(x))}</span></span>`; return x.has_file ? `<a class="row" href="#/steer/books/${esc(x.key)}">${t}${ic("next")}</a>` : `<div class="row">${t}</div>`; }).join("")}</div>` : empty("还没有上传过书", "点右上角，从手机里选一本 EPUB 电子书")}`}
-        <p class="hint">目前支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。同时有几本时，学完一本再开始下一本。</p>`);
+        ${!d ? skeleton : `${bad ? bookWarn(bad) : ""}${d.items.length ? `<div class="list">${d.items.map((x) => { const t = `<span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc(B.progress(x))}</span><span class="s">${esc(B.origin(x))}</span><span class="tags">${tagOf(B.tag(x))}</span></span>`; return x.has_file ? `<a class="row" href="#/steer/books/${esc(x.key)}">${t}${ic("next")}</a>` : `<div class="row">${t}</div>`; }).join("")}</div>` : empty("还没有上传过书", "点右上角，从手机里选一本 EPUB 电子书")}`}`);
     };
     const load = async () => { const d = await getJson(BOOKS); bk.d = d; bk.paint?.(); };
     bk.paint = () => { if (ctx.live()) paint(); };
@@ -646,16 +640,16 @@ window.MobileManage = function (M) {
       const b = bk.b, f = bk.f, zh = b.language === "zh";
       app.className = "no-tabs has-actions";
       ctx.draw(`${navbar("书籍信息", parent)}<label class="field">书名<input data-f="title" maxlength="190" value="${esc(f.title)}"></label><label class="field">作者<input data-f="author" maxlength="200" value="${esc(f.author)}"></label>
-        <label class="field">主题名<input data-f="theme" maxlength="30" value="${esc(f.theme)}"></label><p class="hint" style="margin:-8px 0 16px">归在“书籍”板块，大家阅读时看到“书籍 · <span id="b-theme">${esc(f.theme || "主题名")}</span>”</p>
-        <label class="field">授权依据<textarea class="inp" data-f="rights" rows="3" maxlength="1000" placeholder="例如：2026年12月出版社邮件同意，可在团队内部分发学习">${esc(f.rights)}</textarea></label><p class="hint" style="margin:-8px 0 16px">只存在平台服务器上，只有管理员能看到，不会发给 AI</p>
-        <div class="list">${pickRow("b-level", "难度", [1, 2, 3, 4, 5].map((i) => [i, `${i} ${B.LEVEL[i]}`]), f.level)}${zh ? "" : pickRow("b-tr", "翻译", [["", "不翻译，直接看原文"], ["1", "用 AI 译成中文"]], f.translate ? "1" : "", false, b.state ? "已经排上或推送的不变，后面的按新的来" : "翻译后要复核才会推送")}
-          <button type="button" class="row" role="switch" aria-checked="${f.ai}" data-act="ai" ${f.translate ? "disabled" : ""}><span class="m"><span class="h">授权允许把正文交给外部 AI</span><span class="s">${f.translate ? "翻译必须交给 AI，推送后也可以出题" : "打开后，推送过的章节可以用 AI 出题"}。只发标题、主题名和正文，不发授权依据</span></span><span class="switch" aria-hidden="true"></span></button></div>
+        <label class="field" for="b-theme">主题名${tip("归在“书籍”板块，大家阅读时看到“书籍 · 主题名”。最多 30 字。")}<input id="b-theme" data-f="theme" maxlength="30" aria-label="主题名" value="${esc(f.theme)}"></label>
+        <label class="field" for="b-rights">授权依据${tip("只存在平台服务器上，只有管理员能看到，不会发给 AI。")}<textarea class="inp" id="b-rights" data-f="rights" aria-label="授权依据" rows="3" maxlength="1000" placeholder="例如：2026年12月出版社邮件同意，可在团队内部分发学习">${esc(f.rights)}</textarea></label>
+        <div class="list">${pickRow("b-level", "难度", [1, 2, 3, 4, 5].map((i) => [i, `${i} ${B.LEVEL[i]}`]), f.level)}${zh ? "" : pickRow("b-tr", "翻译", [["", "不翻译，直接看原文"], ["1", "用 AI 译成中文"]], f.translate ? "1" : "", false, b.state ? "已经排上或推送的不变，后面的按新的来。" : "翻译后要复核才会推送。")}
+          ${flip("ai", f.ai, "授权允许把正文交给外部 AI", `${f.translate ? "翻译必须交给 AI，推送后也可以出题" : "打开后，推送过的章节可以用 AI 出题"}。只发标题、主题名和正文，不发授权依据。`, "ai", f.translate)}</div>
         <p class="err" role="alert"></p><div class="actions"><div><button class="btn" data-act="save" ${B.changed(b, f) ? "" : "disabled"}>保存</button></div></div>`);
       $$("textarea").forEach(grow);
     }
     bookPageOn(ctx, paint, {
       sync: null,
-      input: ({ target: t }) => { const k = t.dataset.f; if (!k) return; bk.f[k] = t.value; if (k === "theme") $("#b-theme").textContent = t.value || "主题名"; if (t.tagName === "TEXTAREA") grow(t); $(".err").textContent = ""; $("[data-act=save]").disabled = !B.changed(bk.b, bk.f); },
+      input: ({ target: t }) => { const k = t.dataset.f; if (!k) return; bk.f[k] = t.value; if (t.tagName === "TEXTAREA") grow(t); $(".err").textContent = ""; $("[data-act=save]").disabled = !B.changed(bk.b, bk.f); },
       change: ({ target: t }) => { if (t.id === "b-level") bk.f.level = Number(t.value); else if (t.id === "b-tr") { bk.f.translate = t.value === "1"; bk.f.ai = bk.f.translate || Boolean(bk.b.ai); } else return; paint(); },
       on: {
         ai: () => { bk.f.ai = !bk.f.ai; paint(); $("[data-act=ai]").focus({ preventScroll: true }); },
@@ -675,8 +669,8 @@ window.MobileManage = function (M) {
       if (x && end !== p.end) { x = null; read(); }
       app.className = "no-tabs";
       ctx.draw(`${navbar(`${i + 1} / ${b.parts.length}`, parent, `<button data-act="step" data-d="-1" aria-label="上一节" ${i ? "" : "disabled"}>${ic("up")}</button><button data-act="step" data-d="1" aria-label="下一节" ${i < b.parts.length - 1 ? "" : "disabled"}>${ic("down")}</button>`)}
-        <article class="art"><p class="by">${esc([p.chapter, `${p.minutes} 分钟`].filter(Boolean).join(" · "))}</p><h1>${esc(p.title)}</h1>${B.partTag(p) ? `<span class="tags">${tagOf(B.partTag(p))}</span>` : ""}</article>
-        ${p.locked ? '<p class="hint">已经导入，正文有错请到“复核”里修改。</p>' : `<div class="list" style="margin-top:14px"><button type="button" class="row" role="switch" aria-checked="${p.on}" data-act="on"><span class="m"><span class="h">选用这一节</span></span><span class="switch" aria-hidden="true"></span></button></div>
+        <article class="art"><p class="by">${esc([p.chapter, `${p.minutes} 分钟`].filter(Boolean).join(" · "))}</p><h1>${esc(p.title)}</h1>${B.partTag(p) ? `<span class="tags">${tagOf(B.partTag(p))}${tip(p.locked ? "已经导入，正文有错请到“复核”里修改。" : "")}</span>` : ""}</article>
+        ${p.locked ? "" : `<div class="list" style="margin-top:14px"><button type="button" class="row" role="switch" aria-checked="${p.on}" data-act="on"><span class="m"><span class="h">选用这一节</span></span><span class="switch" aria-hidden="true"></span></button></div>
         <div class="btns"><button class="btn quiet" data-act="name">改名</button>${into ? '<button class="btn quiet" data-act="merge">并到上一节</button>' : ""}<button class="btn quiet" data-act="cutting" aria-pressed="${cutting}">${cutting ? "不分了" : "分开"}</button></div>${cutting ? '<p class="hint" role="status">点段落之间的“从这里分开”，下面的内容会成为新的一节。</p>' : ""}`}
         <div class="read" style="margin-top:18px">${!x ? skeleton : x.error ? empty("没有加载出来", x.error) : x.blocks.map((k, n) => `${n && cutting && !p.locked ? `<button class="cutline ${k.level ? "at" : ""}" data-act="cut" data-id="${k.i}" aria-label="从第 ${n + 1} 段分开">从这里分开</button>` : ""}<div class="md" ${b.language === "zh" ? "" : 'lang="en"'}>${MdLite.render(k.md)}</div>`).join("")}</div>`);
     }
@@ -739,8 +733,8 @@ window.MobileManage = function (M) {
         <label class="field">标题<input id="f-title" maxlength="200" value="${esc(e.title)}"></label><label class="field">简介<textarea class="inp" id="f-description" rows="2" placeholder="一两句话说明讲什么，会显示在卡片上">${esc(e.description)}</textarea></label>
         <label class="field">正文<textarea class="inp" id="f-body" rows="12" placeholder="支持 Markdown，也可以不写正文只放附件">${esc(e.body)}</textarea></label>
         <label class="field">外部链接<input id="f-resource_url" type="url" inputmode="url" maxlength="1000" placeholder="https://" value="${esc(e.resource_url)}"></label>
-        <div class="list">${flip("published", e.published, "发布给团队", "关掉时是草稿，只有你能看到")}</div>
-        <p class="hint">附件和随课答题在保存后添加。</p><p class="err" role="alert"></p><div class="actions"><div><button class="btn" data-act="save">保存</button></div></div>`);
+        <div class="list">${flip("published", e.published, "发布给团队", "关掉时是草稿，只有你能看到。附件和随课答题在保存后添加。")}</div>
+        <p class="err" role="alert"></p><div class="actions"><div><button class="btn" data-act="save">保存</button></div></div>`);
     }
     page({
       input: (x) => { const k = x.target.id.slice(2); if (k in e) { e[k] = x.target.value; store.set(key, e); } },
@@ -821,14 +815,14 @@ window.MobileManage = function (M) {
 
   /* ═══ 分享码 ═══ */
   const NAME_BAD = /[\\/:*?"<>|\u0000-\u001f]/;
-  const nameHtml = (v, hint) => `<label class="field" style="margin-top:14px">文件名<input id="n" maxlength="180" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(v)}"></label><p class="hint" style="margin-top:-8px">${hint}</p><p class="err" role="alert"></p>`;
+  const nameHtml = (v, hint, about = "") => `<label class="field" for="n" style="margin-top:14px">文件名${tip(about)}<input id="n" aria-label="文件名" maxlength="180" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(v)}"></label>${hint ? `<p class="hint" style="margin-top:-8px">${hint}</p>` : ""}<p class="err" role="alert"></p>`;
   const readName = (allow) => (box) => { const v = $("#n", box).value.trim(), ext = v.includes(".") ? v.split(".").pop().toLowerCase() : "", bad = !v ? "请填写文件名" : NAME_BAD.test(v) ? '文件名不能包含 \\ / : * ? " < > |' : allow && !allow.includes(ext) ? (ext ? `这里不支持 .${ext} 文件` : "文件名缺少后缀") : ""; $(".err", box).textContent = bad; return bad ? null : v; };
   const loadQr = () => (window.qrcode ? Promise.resolve() : new Promise((ok, no) => { const s = Object.assign(document.createElement("script"), { src: "/static/vendor/qrcode.js?v=2.0.4", onload: ok, onerror: no }); document.head.append(s); }));
   async function copy(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch { const t = Object.assign(document.createElement("textarea"), { value: text }); t.style.cssText = "position:fixed;opacity:0"; document.body.append(t); t.select(); const ok = document.execCommand("copy"); t.remove(); return ok; }
   }
   async function shareFile(url, name) {
-    const as = await ask({ title: "生成分享码", html: nameHtml(name, "手机按后缀识别文件类型，后缀不对会导致无法导入。改名不转换内容。"), ok: "生成", read: readName() });
+    const as = await ask({ title: "生成分享码", html: nameHtml(name, "", "手机按后缀识别文件类型，后缀不对会导致无法导入。改名不转换内容。"), ok: "生成", read: readName() });
     if (!as) return;
     toast("正在生成分享码");
     await run(null, async () => {
@@ -837,12 +831,12 @@ window.MobileManage = function (M) {
       form.append("file", blob, as);
       const r = await (await api("/api/share-code/shares", { method: "POST", body: form })).json();
       let svg = ""; try { await loadQr(); const q = window.qrcode(0, "M"); q.addData(r.qr_text); q.make(); svg = q.createSvgTag({ cellSize: 4, margin: 8, scalable: true }); } catch { /* 没有二维码时仍可输入分享码 */ }
-      if (await ask({ title: "分享码", html: `<div class="share"><b>${esc(r.code)}</b>${svg ? `<div class="qr" role="img" aria-label="分享二维码">${svg}</div>` : ""}</div><p>${esc(r.filename)}，${when(r.expires_at, true)} 前有效。手机打开测量大师“码上来”，输入分享码或扫码即可导入。拿到码的人都能下载，请勿外传。</p>`, ok: "复制分享码", cancel: "关闭" })) toast((await copy(r.code)) ? "已复制" : "复制失败，请手动输入");
+      if (await ask({ title: "分享码", html: `<div class="share"><b>${esc(r.code)}</b>${svg ? `<div class="qr" role="img" aria-label="分享二维码">${svg}</div>` : ""}</div><p>${esc(r.filename)}，${when(r.expires_at, true)} 前有效。拿到码的人都能下载，请勿外传。${tip("手机打开测量大师“码上来”，输入分享码或扫码即可导入。")}</p>`, ok: "复制分享码", cancel: "关闭" })) toast((await copy(r.code)) ? "已复制" : "复制失败，请手动输入");
     });
   }
   /** 输入分享码取回一个文件；取消或失败返回 undefined。 */
   async function fetchByCode(allow) {
-    const code = await ask({ title: "用分享码获取文件", html: '<label class="field" style="margin-top:14px">分享码<input id="n" maxlength="300" autocapitalize="none" autocorrect="off" placeholder="例如 0551"></label><p class="hint" style="margin-top:-8px">来自手机测量大师“码上分享”，也可以粘贴二维码里的链接。</p><p class="err" role="alert"></p>', ok: "查找文件", read: (box) => { const raw = $("#n", box).value.trim(), m = /[?&]code=([0-9A-Za-z]+)/.exec(raw), v = m ? m[1] : raw.replace(/\s+/g, ""); if (/^[0-9A-Za-z]{4,12}$/.test(v)) return v; $(".err", box).textContent = "分享码应为 4 位以上的数字或字母"; return null; } });
+    const code = await ask({ title: "用分享码获取文件", html: '<label class="field" for="n" style="margin-top:14px">分享码' + tip("来自手机测量大师“码上分享”，也可以粘贴二维码里的链接。") + '<input id="n" aria-label="分享码" maxlength="300" autocapitalize="none" autocorrect="off" placeholder="例如 0551"></label><p class="err" role="alert"></p>', ok: "查找文件", read: (box) => { const raw = $("#n", box).value.trim(), m = /[?&]code=([0-9A-Za-z]+)/.exec(raw), v = m ? m[1] : raw.replace(/\s+/g, ""); if (/^[0-9A-Za-z]{4,12}$/.test(v)) return v; $(".err", box).textContent = "分享码应为 4 位以上的数字或字母"; return null; } });
     if (!code) return undefined;
     const info = await run(null, () => getJson(`/api/share-code/shares/${encodeURIComponent(code)}`));
     if (!info) return undefined;
@@ -969,12 +963,12 @@ window.MobileManage = function (M) {
       app.className = "no-tabs has-actions";
       ctx.draw(`${navbar(`第 ${no} 题`, parent, `<span class="n">共 ${e.v.questions.length} 题</span>`)}
         <div class="list" style="margin-bottom:16px">${pickRow("type", "题型", Object.entries(KIND).filter(([k]) => old || k !== "judge"), q.t)}<label class="row pick"><span class="m"><span class="h">分值</span></span><input id="score" type="number" inputmode="decimal" min="0.5" step="${old ? 1 : 0.5}" value="${esc(q.score)}"></label></div>
-        <label class="field">题干<textarea class="inp" id="prompt" rows="4">${esc(q.prompt)}</textarea></label>
+        <label class="field" for="prompt">题干${tip(q.t === "short_answer" && !old ? "简答题交卷后由你批阅。" : "")}<textarea class="inp" id="prompt" aria-label="题干" rows="4">${esc(q.prompt)}</textarea></label>
         ${isPick(q) ? `<div class="sec" style="margin-top:8px"><h2>选项</h2><span>${one ? "点圆圈设为正确答案" : "勾选所有正确答案"}</span></div>${q.options.map((o, i) => `<div class="optline"><button class="mark ${one ? "" : "multi"}" role="${one ? "radio" : "checkbox"}" aria-checked="${o.ok}" data-act="right" data-i="${i}" aria-label="${LETTER[i] || i + 1} 设为正确答案">${o.ok ? ic("check") : LETTER[i] || i + 1}</button><textarea class="inp" rows="1" data-o="${i}" placeholder="选项 ${LETTER[i] || i + 1}" aria-label="选项 ${LETTER[i] || i + 1}">${esc(o.x)}</textarea><button class="more" data-act="delo" data-i="${i}" aria-label="删除选项 ${LETTER[i] || i + 1}" ${q.options.length > 2 ? "" : "disabled"}>${ic("x")}</button></div>`).join("")}<button class="btn quiet wide" data-act="addo">${ic("plus")}添加选项</button>` : ""}
         ${q.t === "judge" ? `<div class="sec" style="margin-top:8px"><h2>正确答案</h2></div><div class="seg">${[[true, "对"], [false, "错"]].map(([v, t]) => `<button data-act="yes" data-v="${v}" aria-pressed="${q.yes === v}">${t}</button>`).join("")}</div>` : ""}
         ${q.t === "fill_blank" ? `<button class="btn quiet" data-act="blank">在题干里插入填空位</button><div class="sec"><h2>参考答案</h2><span>${old ? "写出任意一个即得分" : "每格填一个"}</span></div>${q.refs.map((r, i) => `<div class="optline"><textarea class="inp" rows="1" data-r="${i}" placeholder="参考答案 ${i + 1}" aria-label="参考答案 ${i + 1}">${esc(r)}</textarea><button class="more" data-act="delr" data-i="${i}" aria-label="删除参考答案 ${i + 1}" ${q.refs.length > 1 ? "" : "disabled"}>${ic("x")}</button></div>`).join("")}<button class="btn quiet wide" data-act="addr">${ic("plus")}添加参考答案</button>
-          ${old ? "" : `<div class="list" style="margin-top:16px">${pickRow("fill", "批改方式", MODES, q.mode)}${q.mode === "match_count" ? `<label class="row pick"><span class="m"><span class="h">至少写出几个</span></span><input id="n" type="number" inputmode="numeric" min="1" value="${esc(q.n)}"></label>` : ""}</div><p class="hint">${MODES.find((m) => m[0] === q.mode)[2]}。多个空位写在同一个答案框里，不逐个计分。</p>`}` : ""}
-        ${q.t === "short_answer" ? (old ? `<label class="field">参考答案<textarea class="inp" id="ref" rows="3" placeholder="只给你批改时看，可以不填">${esc(q.refs[0])}</textarea></label>` : '<p class="hint">简答题交卷后由你批阅。</p>') : ""}
+          ${old ? "" : `<div class="list" style="margin-top:16px">${pickRow("fill", "批改方式", MODES, q.mode, false, `${MODES.find((m) => m[0] === q.mode)[2]}。多个空位写在同一个答案框里，不逐个计分。`)}${q.mode === "match_count" ? `<label class="row pick"><span class="m"><span class="h">至少写出几个</span></span><input id="n" type="number" inputmode="numeric" min="1" value="${esc(q.n)}"></label>` : ""}</div>`}` : ""}
+        ${q.t === "short_answer" ? (old ? `<label class="field">参考答案<textarea class="inp" id="ref" rows="3" placeholder="只给你批改时看，可以不填">${esc(q.refs[0])}</textarea></label>` : "") : ""}
         <p class="err" role="alert"></p><div class="actions"><div>${no < e.v.questions.length ? `<button class="btn quiet" data-act="next">下一题</button>` : `<button class="btn quiet" data-act="again">再加一题</button>`}<button class="btn" data-act="done">完成</button></div></div>`);
       $$("textarea").forEach(grow);
       if (focus) $(focus)?.focus();
@@ -1166,7 +1160,7 @@ window.MobileManage = function (M) {
     let d;
     const show = async () => {
       d = await getJson(`${url}/grading-queue`); app.className = "no-tabs has-actions";
-      ctx.draw(`${navbar("批改", "/topics")}<p class="hint" style="margin:8px 0 0">简答题共 ${Number(d.total_short)} 份，还有 ${Number(d.pending_count)} 份没批。客观题由系统判分。</p>
+      ctx.draw(`${navbar("批改", "/topics", "", "客观题由系统判分，这里只批改简答题。")}<p class="hint" style="margin:8px 0 0">简答题共 ${Number(d.total_short)} 份，还有 ${Number(d.pending_count)} 份没批</p>
         ${d.items?.length ? d.items.map((x) => `<article class="ans"><div class="hd"><span>${esc(x.user_name)}</span><span>${x.graded ? '<span class="tag ok">已批</span>' : '<span class="tag hot">待批</span>'} 满分 ${num(x.max_score)}</span></div><div class="p">${esc(x.question_prompt)}</div><dl class="kv"><dt>答案</dt><dd>${esc(x.response || "未作答")}</dd>${x.reference_answer ? `<dt>参考答案</dt><dd>${esc(x.reference_answer)}</dd>` : ""}</dl><div class="mark-row"><label>得分<input type="number" inputmode="numeric" min="0" max="${x.max_score}" id="g${x.answer_id}" value="${esc(x.graded ? x.current_score ?? 0 : "")}"></label></div><input class="inp1" id="c${x.answer_id}" placeholder="批语，给 0 分时必填" aria-label="批语" value="${esc(x.comment || "")}"><button class="btn quiet" data-act="give" data-id="${x.answer_id}" data-max="${x.max_score}" style="margin-top:10px">保存这一题</button></article>`).join("") : `<div style="height:14px"></div>${empty("没有需要批改的简答题")}`}
         <div class="actions"><div><button class="btn" data-act="publish">完成批改并公示成绩</button></div></div>`);
     };

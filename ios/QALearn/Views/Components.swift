@@ -32,13 +32,65 @@ struct Page<Content: View>: View {
     }
 }
 
-struct SectionTitle<Trailing: View>: View {
+/// 说明收进一个小图标，点开才显示。讲“这是什么、怎么运作”的固定说明用它；状态、错误和操作后果仍直接写在页面上。
+struct Tip: View {
     let text: String
+    @State private var shown = false
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Button { shown = true } label: { Image(systemName: "info.circle").font(.system(size: 15)).foregroundStyle(Color.inkSoft).frame(width: 44, height: 44).contentShape(.rect) }
+            .buttonStyle(.borderless).padding(-13) // 点按范围 44，排版只占 18
+            .accessibilityLabel("说明").accessibilityIdentifier("tip")
+            .popover(isPresented: $shown) {
+                Text(text).font(.subheadline).fontWeight(.regular).foregroundStyle(Color.primary).lineSpacing(4).multilineTextAlignment(.leading).textCase(nil).bubble()
+                    .presentationCompactAdaptation(.popover).presentationBackground(Color.surface).accessibilityIdentifier("tipText")
+            }
+    }
+}
+
+/// 气泡里的文字先定宽度再算高度。直接用 maxWidth 时，系统按不换行的高度给气泡，长文字会被截掉。
+private struct BubbleLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let v = subviews.first else { return .zero }
+        return v.sizeThatFits(.init(width: min(280, v.sizeThatFits(.unspecified).width.rounded(.up)), height: nil))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) { subviews.first?.place(at: bounds.origin, proposal: .init(bounds.size)) }
+}
+extension View { func bubble() -> some View { BubbleLayout { self }.padding(18) } }
+
+/// 文字后面跟一个说明图标，用在填写页的分组标题和行标题上。
+struct Head: View {
+    let text: String, tip: String?
+    init(_ text: String, _ tip: String?) { self.text = text; self.tip = tip }
+    var body: some View { HStack(spacing: 7) { Text(text); if let tip { Tip(tip) } } }
+}
+
+/// 带说明图标的开关。图标不放进开关自己的标题里，否则点不到。
+struct TipToggle: View {
+    let title: String, tip: String
+    @Binding var isOn: Bool
+    init(_ title: String, _ tip: String, isOn: Binding<Bool>) { self.title = title; self.tip = tip; _isOn = isOn }
+    var body: some View {
+        HStack(spacing: 7) { Text(title).accessibilityHidden(true); Tip(tip); Spacer(minLength: 8); Toggle(title, isOn: $isOn).labelsHidden() }
+    }
+}
+
+extension View {
+    /// 页面标题，介绍收进标题旁的图标。
+    func titled(_ title: String, _ tip: String?) -> some View {
+        navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar {
+            if let tip { ToolbarItem(placement: .principal) { HStack(spacing: 7) { Text(title).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader); Tip(tip) } } }
+        }
+    }
+}
+
+struct SectionTitle<Trailing: View>: View {
+    let text: String, tip: String?
     @ViewBuilder var trailing: Trailing
-    init(_ text: String, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) { self.text = text; self.trailing = trailing() }
+    init(_ text: String, tip: String? = nil, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) { self.text = text; self.tip = tip; self.trailing = trailing() }
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(text).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 7) { Text(text).font(.title3.bold()).accessibilityAddTraits(.isHeader); if let tip { Tip(tip) } }
             Spacer()
             trailing.font(.subheadline)
         }

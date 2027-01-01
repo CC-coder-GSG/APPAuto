@@ -167,6 +167,12 @@ textarea.inp { resize: vertical; line-height: 1.6; }
 .opt[aria-checked=true] { background: var(--accent-wash); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .opt[aria-checked=true] .c { background: var(--btn); color: #fff; box-shadow: none; }
 .hint { font-size: 14px; color: var(--faint); margin-top: 8px; }
+/* 说明图标：看上去 17px，点按范围 44px，不撑高所在的行 */
+.tip, .nav .tip { position: relative; z-index: 1; flex: none; display: inline-grid; place-items: center; width: 17px; min-width: 17px; height: 17px; margin: 0 0 0 7px; vertical-align: -3px; border-radius: 50%; color: var(--faint); }
+.tip::after { content: ""; position: absolute; inset: -14px; } .tip .ic { width: 17px; height: 17px; stroke-width: 1.8; } .tip.on { color: var(--accent); }
+.nav .t:has(+ .tip) { flex: 0 1 auto; } .nav .tip { margin-right: auto; } .row > .tip { margin: 0 6px 0 0; } .row > .tip .ic { color: inherit; }
+/* 开关、多选铺满整行，说明图标叠在上面 */
+.row.tipped { position: relative; } .tipped > [data-act] { flex: none; } .tipped .switch { display: block; } .tipped > [data-act]::after { content: ""; position: absolute; inset: 0; } .tipped:has(> [data-act]:active) { background: var(--press); } .tipped:has(> :disabled) .h { opacity: .6; }
 .actions { position: fixed; inset: auto 0 0; z-index: 9; background: var(--glass); -webkit-backdrop-filter: blur(22px) saturate(1.6); backdrop-filter: blur(22px) saturate(1.6); box-shadow: 0 -1px 0 var(--line); padding: 12px calc(18px + var(--safe-r)) calc(12px + var(--safe-b)) calc(18px + var(--safe-l)); }
 .actions > div { max-width: 604px; margin: 0 auto; display: flex; gap: 10px; }
 .actions .btn { flex: 1; }
@@ -268,7 +274,7 @@ canvas[data-art].on { opacity: 1; }
 #pop { position: absolute; z-index: 20; width: max-content; max-width: min(320px, calc(100vw - 32px)); padding: 14px 16px 13px; border-radius: 18px; background: var(--raise); box-shadow: 0 14px 44px rgba(40,20,8,.26), 0 0 0 1px var(--line); font-size: 15px; line-height: 1.6; animation: pop .16s cubic-bezier(.2,.9,.3,1.2); transform-origin: var(--ax, 50%) var(--ay, 100%); }
 #pop::after { content: ""; position: absolute; left: calc(var(--ax, 50%) - 7px); width: 14px; height: 14px; background: inherit; transform: rotate(45deg); bottom: -6px; border-radius: 0 0 4px 0; box-shadow: 1px 1px 0 var(--line); }
 #pop.below::after { bottom: auto; top: -6px; border-radius: 4px 0 0 0; box-shadow: -1px -1px 0 var(--line); }
-#pop strong { font-size: 16px; } #pop small { margin-left: 8px; font-size: 13px; color: var(--faint); } #pop p { margin-top: 4px; color: var(--soft); } #pop em { display: block; margin-top: 8px; font-style: normal; font-size: 12px; color: var(--faint); }
+#pop strong { font-size: 16px; } #pop small { margin-left: 8px; font-size: 13px; color: var(--faint); } #pop p { margin-top: 4px; color: var(--soft); white-space: pre-line; } #pop p:first-child { margin: 0; color: var(--ink); } #sheet:not([hidden]) ~ #pop { z-index: 40; } #pop em { display: block; margin-top: 8px; font-style: normal; font-size: 12px; color: var(--faint); }
 @keyframes pop { from { opacity: 0; transform: scale(.92); } }
 
 /* 下拉刷新 */

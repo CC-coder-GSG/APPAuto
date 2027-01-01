@@ -22,13 +22,13 @@ struct LearnView: View {
         Page(spacing: 18) {
             if model.daily.configured {
                 NavigationLink(value: Route.archive) {
-                    HStack(spacing: 14) { Lead(icon: "newspaper"); RowText(title: "每日文章", note: model.unreadToday.isEmpty ? "按主题查看往期" : "今天有新文章"); Chevron() }.padding(16).contentShape(.rect)
+                    HStack(spacing: 14) { Lead(icon: "newspaper"); RowText(title: "每日文章", note: model.unreadToday.isEmpty ? "" : "今天有新文章"); Chevron() }.padding(16).contentShape(.rect)
                 }
                 .buttonStyle(.plain).card()
             }
             Picker("类型", selection: $kind) { Text("全部").tag("all"); Text("课程").tag("course"); Text("资料").tag("material") }.pickerStyle(.segmented)
             if shown.isEmpty { ContentUnavailableView("这里还没有内容", systemImage: "book") } else { RowList(data: shown) { ContentRow(content: $0) } }
-            NavigationLink(value: Route.oldTopics) { HStack(spacing: 14) { Lead(icon: "archivebox", tint: .inkSoft); RowText(title: "历史主题与考核", note: "旧版学习中心的资料、考核和成绩"); Chevron() }.padding(16).contentShape(.rect) }.buttonStyle(.plain).card()
+            NavigationLink(value: Route.oldTopics) { HStack(spacing: 14) { Lead(icon: "archivebox", tint: .inkSoft); RowText(title: "历史主题与考核"); Chevron() }.padding(16).contentShape(.rect) }.buttonStyle(.plain).card()
         }
         .navigationTitle("学习").refreshable { await model.refresh() }
         .toolbar {
@@ -179,7 +179,7 @@ struct ContentForm: View {
                 } footer: { if let error { Text(error).foregroundStyle(Color.bad) } }
                 Section("正文") { TextField("支持 Markdown，也可以不写正文只放附件", text: text(\.body), axis: .vertical).lineLimit(8...30) }
                 Section("外部链接") { TextField("https://", text: text(\.resourceUrl)).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled() }
-                Section { Toggle("发布给团队", isOn: $form.published) } footer: { Text("关掉时是草稿，只有你能看到。附件和随课答题在保存后添加。") }
+                Section { TipToggle("发布给团队", "关掉时是草稿，只有你能看到。附件和随课答题在保存后添加。", isOn: $form.published) }
             }
             .paper()
             .navigationTitle(content == nil ? "新建内容" : "编辑内容").navigationBarTitleDisplayMode(.inline)

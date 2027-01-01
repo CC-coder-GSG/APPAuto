@@ -33,7 +33,7 @@ private struct TermBubble: View {
             Text(note.note).font(.subheadline).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             Text("编辑加注，非原文").font(.caption).foregroundStyle(Color.inkSoft)
         }
-        .frame(minWidth: 180, maxWidth: 300, alignment: .leading).padding(18)
+        .bubble()
         .presentationCompactAdaptation(.popover).presentationBackground(Color.surface).accessibilityElement(children: .combine).accessibilityIdentifier("termBubble")
     }
 }

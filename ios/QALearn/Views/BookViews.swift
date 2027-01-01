@@ -10,7 +10,6 @@ struct BooksView: View {
 
     var body: some View {
         Page(spacing: 16) {
-            Text("上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题。").font(.subheadline).foregroundStyle(Color.inkSoft)
             if let f = desk.incoming, desk.sending == nil {
                 VStack(alignment: .leading, spacing: 12) {
                     RowText(title: f.lastPathComponent, note: "从其他应用收到，还没有上传")
@@ -41,12 +40,11 @@ struct BooksView: View {
                         if x.hasFile { NavigationLink(value: Route.book(x.key)) { row }.buttonStyle(.row) } else { row }
                     }
                 }
-                Text("目前支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。同时有几本时，学完一本再开始下一本。").font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
             } else if let error {
                 ContentUnavailableView { Label("没有加载出来", systemImage: "exclamationmark.triangle") } description: { Text(error) } actions: { Button("重试") { Task { await load() } } }
             } else { ProgressView().frame(maxWidth: .infinity).padding(40) }
         }
-        .navigationTitle("书籍").navigationBarTitleDisplayMode(.inline)
+        .titled("书籍", "上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题。同时有几本时，学完一本再开始下一本。\n\n支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("上传电子书", systemImage: "plus", action: pick).disabled(desk.sending != nil || desk.shelf == nil) } }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.epub]) { r in
             switch r { case .success(let u): Task { await upload(u) }; case .failure(let e): model.toast = e.localizedDescription }
@@ -201,16 +199,14 @@ private struct BookInfoSheet: View {
         NavigationStack {
             Form {
                 Section { field("书名", $form.title); field("作者", $form.author) } footer: { if let error { Text(error).foregroundStyle(Color.bad) } }
-                Section { field("主题名", $form.theme) } footer: { Text("归在“书籍”板块，大家阅读时看到“书籍 · \(form.theme.nilIfBlank ?? "主题名")”。最多 30 字。") }
+                Section { LabeledContent { TextField("主题名", text: $form.theme).multilineTextAlignment(.trailing).accessibilityLabel("主题名") } label: { Head("主题名", "归在“书籍”板块，大家阅读时看到“书籍 · \(form.theme.nilIfBlank ?? "主题名")”。最多 30 字。") } }
                 Section {
                     TextField("例如：2026年12月出版社邮件同意，可在团队内部分发学习", text: $form.rights, axis: .vertical).lineLimit(3...8).accessibilityLabel("授权依据")
-                } header: { Text("授权依据") } footer: { Text("只存在平台服务器上，只有管理员能看到，不会发给 AI。") }
+                } header: { Head("授权依据", "只存在平台服务器上，只有管理员能看到，不会发给 AI。") }
                 Section {
                     Picker("难度", selection: $form.level) { ForEach(Level5.all, id: \.self) { Text(Level5.name($0)).tag($0) } }
                     if !book.isChinese { Picker("翻译", selection: Binding(get: { form.translate }, set: { form.translate = $0; form.ai = $0 || book.ai == true })) { Text("不翻译，看原文").tag(false); Text("用 AI 译成中文").tag(true) } }
-                    Toggle("授权允许把正文交给外部 AI", isOn: $form.ai).disabled(form.translate)
-                } footer: {
-                    Text((form.translate ? "翻译必须交给 AI，推送后也可以出题。" : "打开后，推送过的章节可以用 AI 出题。") + "只发标题、主题名和正文，不发授权依据。" + (book.state != nil && !book.isChinese ? "改了以后，已经排上或推送的不变，后面的按新的来。" : ""))
+                    TipToggle("授权允许把正文交给外部 AI", (form.translate ? "翻译必须交给 AI，推送后也可以出题。" : "打开后，推送过的章节可以用 AI 出题。") + "只发标题、主题名和正文，不发授权依据。" + (book.state != nil && !book.isChinese ? "改了以后，已经排上或推送的不变，后面的按新的来。" : ""), isOn: $form.ai).disabled(form.translate)
                 }
             }
             .paper().scrollDismissesKeyboard(.interactively)
@@ -289,8 +285,8 @@ struct BookPartView: View {
             VStack(alignment: .leading, spacing: 16) { // 不用 LazyVStack：图片加载前后高度不同，换节时会反复估算高度，把界面卡死
                 Text([p.chapter.nilIfBlank, "\(p.minutes) 分钟"].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Color.inkSoft)
                 Text(p.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
-                if let t = p.tag { Tag(t.text, t.tone.color) }
-                if p.locked { Text("已经导入，正文有错请到“复核”里修改。").font(.footnote).foregroundStyle(Color.inkSoft) } else {
+                if let t = p.tag { HStack(spacing: 7) { Tag(t.text, t.tone.color); if p.locked { Tip("已经导入，正文有错请到“复核”里修改。") } } }
+                if !p.locked {
                     Rows { Toggle("选用这一节", isOn: Binding(get: { p.on }, set: { on in desk.change { if let i = $0.index(start) { $0.parts[i].on = on } } })).font(.body.weight(.semibold)) }.disabled(desk.run != nil)
                     HStack(spacing: 10) {
                         Button { name = p.title; naming = true } label: { Text("改名").frame(maxWidth: .infinity, minHeight: 28) }

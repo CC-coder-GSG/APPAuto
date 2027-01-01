@@ -24,7 +24,7 @@ struct PickRow<V: Hashable>: View {
     @Binding var value: V
     var body: some View {
         HStack {
-            RowText(title: title, note: hint)
+            if hint.isEmpty { RowText(title: title) } else { Head(title, hint).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading) }
             Picker(title, selection: $value) { ForEach(items, id: \.0) { Text($0.1).tag($0.0) } }.labelsHidden().tint(.accentColor).padding(.trailing, -10)
         }
     }
@@ -73,11 +73,10 @@ struct SteerView: View {
         SteerGate { s in
             Page(spacing: 24) {
                 figures(s)
-                if s.enabled != true { Text("每日推送还没有开启，可以先排好顺序，系统会照常翻译。").font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4) }
                 settings(s)
                 if let days = s.calendar, !days.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionTitle("推送日历") { Text("点某一天单独安排").foregroundStyle(Color.inkSoft) }
+                        SectionTitle("推送日历", tip: "点某一天可以单独安排。")
                         PushCalendar(days: days)
                     }
                 }
@@ -96,7 +95,7 @@ struct SteerView: View {
             .refreshable { await reload() }
             .sheet(isPresented: $editingAuto) { if s.auto != nil { SteerAutoSheet() } }
         }
-        .navigationTitle("学习安排").navigationBarTitleDisplayMode(.inline)
+        .titled("学习安排", model.steer.map { $0.enabled == true } ?? true ? nil : "每日推送还没有开启，可以先排好顺序，系统会照常翻译。")
         .onAppear { if model.steer != nil { Task { await reload() } } }
     }
     private func reload() async { do { try await model.loadSteer() } catch { model.handle(error) } }
@@ -125,9 +124,9 @@ struct SteerView: View {
                 NavigationLink(value: Route.steerSimilar) { HStack { RowText(title: "疑似重复", note: x.trouble ?? x.rule); if x.pending > 0 { Text("\(x.pending) 组").font(.subheadline).foregroundStyle(Color.inkSoft) }; Chevron() } }.buttonStyle(.row)
             }
             if s.gaps != nil {
-                NavigationLink(value: Route.steerPushed) { HStack { RowText(title: "推送过的文章", note: "撤下、恢复或修改"); Chevron() } }.buttonStyle(.row)
-                NavigationLink(value: Route.quizSets) { HStack { RowText(title: "AI 出题", note: "根据学过的文章出题，挑选后再用"); Chevron() } }.buttonStyle(.row)
-                NavigationLink(value: Route.books) { HStack { RowText(title: "书籍", note: "上传电子书，拆成小节按顺序推送"); Chevron() } }.buttonStyle(.row)
+                NavigationLink(value: Route.steerPushed) { HStack { RowText(title: "推送过的文章"); Chevron() } }.buttonStyle(.row)
+                NavigationLink(value: Route.quizSets) { HStack { RowText(title: "AI 出题"); Chevron() } }.buttonStyle(.row)
+                NavigationLink(value: Route.books) { HStack { RowText(title: "书籍"); Chevron() } }.buttonStyle(.row)
             }
             if let g = s.grading {
                 HStack {
@@ -140,8 +139,7 @@ struct SteerView: View {
 
     private func preparing(_ s: Steer, _ gaps: [Steer.Gap]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("各板块准备情况")
-            Text("到推送时还没准备好的板块，当天就不推，其他板块照常。").font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
+            SectionTitle("各板块准备情况", tip: "到推送时还没准备好的板块，当天就不推，其他板块照常。")
             RowList(data: gaps) { g in
                 let row = HStack(spacing: 12) { RowText(title: s.topic(g.topicId)?.name ?? "", note: "\(PushDay.name(g.day))，\(g.why)"); Tag(g.label, g.isReady ? .good : .bad).fixedSize(); Chevron() }
                 if g.reviewing > 0, !g.isReady { Button { model.paths[.review] = [] } label: { row }.buttonStyle(.row) } else { NavigationLink(value: Route.steerTopic(g.topicId)) { row }.buttonStyle(.row) }
@@ -293,7 +291,7 @@ struct SteerDayView: View {
     private func page(_ s: Steer, _ x: Steer.Day) -> some View {
         let slots = draft ?? x.slots, dirty = draft != nil && draft != x.slots, moved = draft != nil && version != x.version, mine = (s.queue ?? []).filter { $0.day == day }, skipped = dirty ? [] : x.skipped(s.topics ?? [])
         return Page(spacing: 18) {
-            Text(x.why + (x.own ? x.setBy.map { "，\($0) 设定" } ?? "" : "") + (x.done.total > 0 ? "。已经推了 \(x.done.total) 篇，减少篇数不会撤回" : "")).font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
+            Head(x.why + (x.own ? x.setBy.map { "，\($0) 设定" } ?? "" : "") + (x.done.total > 0 ? "。已经推了 \(x.done.total) 篇" : ""), x.done.total > 0 ? "减少篇数不会撤回已经推送的文章。" : nil).font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
             if !skipped.isEmpty {
                 Notice(icon: "calendar.badge.exclamationmark", text: "到推送时间还没准备好，已跳过：\(skipped.joined(separator: "、"))。准备好以后可以补推。")
                 Button { save(x.slots, x.version, said: "几分钟内会补推已准备好的文章") } label: { Text("现在补推").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large).disabled(model.steerBusy)
@@ -347,13 +345,12 @@ struct SteerWeekView: View {
 
     var body: some View {
         SteerGate { s in page(s, s.week ?? [:]) }
-            .navigationTitle("每周安排").navigationBarTitleDisplayMode(.inline)
+            .titled("每周安排", "法定节假日自动不推，单独安排过的日子不受影响。" + (model.steer?.weekSetBy.map { "现在的安排由 \($0) 设定。" } ?? ""))
     }
     private func page(_ s: Steer, _ saved: [String: Slots]) -> some View {
         let week = draft ?? saved, slots = week["\(day)"] ?? [:], dirty = week.filter { $0.value.total > 0 } != saved.filter { $0.value.total > 0 }, moved = draft != nil && version != s.weekVersion
         let put = { (w: [String: Slots]) in if draft == nil { version = s.weekVersion ?? "" }; draft = w }
         return Page(spacing: 18) {
-            Text("法定节假日自动不推，单独安排过的日子不受影响" + (s.weekSetBy.map { "。\($0) 设定" } ?? "")).font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
             if moved { VStack(alignment: .leading, spacing: 10) { Text("你填写期间，别人改过每周安排").foregroundStyle(Color.bad); Button("载入最新安排") { draft = nil } }.font(.subheadline).card(padding: 16) }
             HStack(spacing: 6) {
                 ForEach(1...7, id: \.self) { k in
@@ -402,19 +399,18 @@ struct SteerAutoSheet: View {
             Form {
                 if moved { Section { Text("你填写期间，别人改过门槛。请载入最新设置后再改。").foregroundStyle(Color.bad); Button("载入最新设置", action: load) } }
                 Section {
-                    Toggle("达到门槛自动通过", isOn: $on)
+                    TipToggle("达到门槛自动通过", "达到门槛的译文不用你复核，直接可以推送。关掉后，还没推送的会回到待复核。" + (a?.setBy.map { "现在的门槛由 \($0) 设定。" } ?? ""), isOn: $on)
                     Picker("文章评分", selection: $score) { ForEach(Array(Set([70, 75, 80, 85, 90, 95, score])).sorted(), id: \.self) { Text("\($0) 分以上").tag($0) } }.disabled(!on)
                     Picker("自动检查", selection: $marks) { ForEach(Array(Set([0, 1, 2, 3, 5, 10, marks])).sorted(), id: \.self) { Text($0 == 0 ? "一处都没有标出" : "最多标出 \($0) 处").tag($0) } }.disabled(!on)
-                } footer: { Text("达到门槛的译文不用你复核，直接可以推送。关掉后，还没推送的会回到待复核。" + (a?.setBy.map { "现在的门槛由 \($0) 设定。" } ?? "")) }
-                Section(!on ? "关闭后每篇都等你复核" : hit.isEmpty ? "待复核的没有一篇达到" : "待复核的有 \(hit.count) 篇会直接通过") {
-                    if on { ForEach(hit, id: \.self, content: line); if !miss.isEmpty { DisclosureGroup("没达到的 \(miss.count) 篇") { ForEach(miss, id: \.self, content: line) } } }
                 }
-                Section {} footer: {
-                    Text((rest > 0 ? "另有 \(rest) 篇始终要你复核：自编课程、人工改过的和旧版本的译文。\n\n" : "") + "评分评的是文章值不值得读，不代表译得准。自动检查能发现数字、代码、否定词这类差错，发现不了意思译错。自动通过的文章会向读者注明没有人工复核，你随时可以在内容复核里撤下。")
+                Section {
+                    if on { ForEach(hit, id: \.self, content: line); if !miss.isEmpty { DisclosureGroup("没达到的 \(miss.count) 篇") { ForEach(miss, id: \.self, content: line) } } }
+                } header: {
+                    Head(!on ? "关闭后每篇都等你复核" : hit.isEmpty ? "待复核的没有一篇达到" : "待复核的有 \(hit.count) 篇会直接通过", on && rest > 0 ? "另有 \(rest) 篇始终要你复核：自编课程、人工改过的和旧版本的译文。" : nil)
                 }
             }
             .paper()
-            .navigationTitle("自动通过").navigationBarTitleDisplayMode(.inline)
+            .titled("自动通过", "评分评的是文章值不值得读，不代表译得准。自动检查能发现数字、代码、否定词这类差错，发现不了意思译错。\n\n自动通过的文章会向读者注明没有人工复核，你随时可以在内容复核里撤下。")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消", systemImage: "xmark") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("保存", systemImage: "checkmark") { Task { await save() } }.disabled(moved || model.steerBusy) }
@@ -449,7 +445,7 @@ struct SteerSimilarView: View {
         SteerGate { s in
             if let x = s.similar { page(s, x) } else { ContentUnavailableView("QA Learn 还没有升级到支持查重的版本", systemImage: "doc.on.doc") }
         }
-        .navigationTitle("疑似重复").navigationBarTitleDisplayMode(.inline)
+        .titled("疑似重复", "讲同一件事的留一篇就够。判断之前，系统不会把两篇都推出去。")
         .task(id: view) { found = nil; error = nil; await load() }
         .sheet(isPresented: $editing, onDismiss: { Task { await load() } }) { SteerSimilarSheet { view = "pending" } }
     }
@@ -457,7 +453,6 @@ struct SteerSimilarView: View {
     private func page(_ s: Steer, _ x: Steer.Similar) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                Text("讲同一件事的留一篇就够。判断之前，系统不会把两篇都推出去。").font(.subheadline).foregroundStyle(Color.inkSoft)
                 Rows {
                     Button { editing = true } label: { HStack { RowText(title: "门槛", note: x.rule); Chevron() } }.buttonStyle(.row)
                     if let bad = x.trouble { HStack { RowText(title: bad); Button("重新计算", action: retry).buttonStyle(.bordered).buttonBorderShape(.capsule).disabled(model.steerBusy) } } else if let p = x.progress { Text(p).font(.footnote).foregroundStyle(Color.inkSoft) }
@@ -561,15 +556,13 @@ struct SteerSimilarSheet: View {
             Form {
                 if moved { Section { Text("你填写期间，别人改过门槛。请载入最新设置后再改。").foregroundStyle(Color.bad); Button("载入最新设置", action: load) } }
                 Section {
-                    Toggle("拦下疑似重复的文章", isOn: $on)
+                    TipToggle("拦下疑似重复的文章", "已经推过或排上一篇时，另一篇先不自动选，等你判断。你指定的文章不受影响。", isOn: $on)
                     Picker("相似度达到", selection: $level) { ForEach(Array(Set((page?.bands ?? []).map(\.from) + [level])).sorted(), id: \.self) { Text("\($0)%").tag($0) } }.disabled(!on)
-                } footer: { Text("已经推过或排上一篇时，另一篇先不自动选，等你判断。") }
-                Section { Text(!on ? "关闭后不再提示，照常选文" : n.map { $0 > 0 ? "现在有 \($0) 组要你判断" : "现在没有达到这个门槛的" } ?? "保存后会列出要判断的文章") } footer: {
-                    Text("相似不等于重复：同一本手册里不同型号的说明往往也很像。门槛定得低，要判断的就多。你指定的文章不受影响。")
                 }
+                Section { Text(!on ? "关闭后不再提示，照常选文" : n.map { $0 > 0 ? "现在有 \($0) 组要你判断" : "现在没有达到这个门槛的" } ?? "保存后会列出要判断的文章") }
             }
             .paper()
-            .navigationTitle("疑似重复的门槛").navigationBarTitleDisplayMode(.inline)
+            .titled("疑似重复的门槛", "相似不等于重复：同一本手册里不同型号的说明往往也很像。门槛定得低，要判断的就多。")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消", systemImage: "xmark") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("保存", systemImage: "checkmark") { Task { await save() } }.disabled(!ready || moved || model.steerBusy) }
@@ -729,22 +722,26 @@ struct SteerWaySheet: View {
                     if let n = f.wrappedValue.evalDaily, let s = model.steer {
                         Section {
                             Stepper("每天评估 \(n) 篇新文章", value: Binding(get: { n }, set: { f.wrappedValue.evalDaily = $0 }), in: 0...max(n, s.evalRoom(id)))
-                        } footer: { Text("每天总共 \(s.evalCap ?? 0) 篇，各板块分开算，这个板块最多 \(s.evalRoom(id)) 篇。") }
+                        } header: { Head("评估", "每天总共 \(s.evalCap ?? 0) 篇，各板块分开算，这个板块最多 \(s.evalRoom(id)) 篇。") }
                     }
                     if let options = t?.options, !options.isEmpty {
                         Section {
                             ForEach(options) { o in
                                 let on = f.wrappedValue.directions.contains(o.id)
-                                Button { if on { f.wrappedValue.directions.removeAll { $0 == o.id } } else { f.wrappedValue.directions.append(o.id) } } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(on ? Color.accentColor : Color.inkSoft)
-                                        VStack(alignment: .leading, spacing: 2) { Text(o.name).foregroundStyle(Color.primary); if let h = o.hint?.nilIfBlank { Text(h).font(.footnote).foregroundStyle(Color.inkSoft) } }
-                                        Spacer(); Text("\(o.left) 篇").font(.footnote).foregroundStyle(Color.inkSoft)
+                                HStack(spacing: 10) {
+                                    Button { if on { f.wrappedValue.directions.removeAll { $0 == o.id } } else { f.wrappedValue.directions.append(o.id) } } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(on ? Color.accentColor : Color.inkSoft)
+                                            Text(o.name).foregroundStyle(Color.primary).multilineTextAlignment(.leading)
+                                            Spacer(); Text("\(o.left) 篇").font(.footnote).foregroundStyle(Color.inkSoft)
+                                        }
+                                        .contentShape(.rect)
                                     }
+                                    .buttonStyle(.borderless).accessibilityAddTraits(on ? .isSelected : [])
+                                    if let h = o.hint?.nilIfBlank { Tip(h) }
                                 }
-                                .accessibilityAddTraits(on ? .isSelected : [])
                             }
-                        } header: { Text("只推这些方向") } footer: { Text("都不选表示不限。系统自动选的会按新方向调整，你指定的不受影响。") }
+                        } header: { Head("只推这些方向", "都不选表示不限。系统自动选的会按新方向调整，你指定的不受影响。") }
                     }
                 }
             }

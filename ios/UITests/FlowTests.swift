@@ -214,6 +214,44 @@ import XCTest
         e.tap()
     }
 
+    /// 说明收在图标里：点开能看到，收起后不留在页面上；看说明不会拨动开关。
+    func testTips() {
+        login("admin", "admin")
+        let peek = { (e: XCUIElement, part: String, name: String) in
+            self.find(e).tap()
+            XCTAssertTrue(self.find(self.app.staticTexts["tipText"].firstMatch).label.contains(part), self.app.staticTexts["tipText"].firstMatch.label)
+            self.shot(name)
+            self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.93)).tap()
+            XCTAssertTrue(self.app.staticTexts["tipText"].firstMatch.waitForNonExistence(timeout: 5))
+        }
+        let tips = app.buttons.matching(identifier: "tip"), nav = app.navigationBars.buttons.matching(identifier: "tip").firstMatch
+        find(button("运行异常"), 15)
+        find(app.buttons["我的"]).tap()
+        find(app.switches["每日文章提醒"].firstMatch); shot("87-me")
+        find(button("服务器地址")).tap(); find(app.navigationBars["服务器地址"]); shot("88-server")
+        app.navigationBars["服务器地址"].buttons["取消"].tap(); find(app.navigationBars["我的"]).buttons["完成"].tap()
+        button("运行异常").tap()
+        find(app.navigationBars["运行异常"])
+        XCTAssertFalse(text("明天会自动重试").exists)
+        shot("80-health"); peek(tips.firstMatch, "明天会自动重试", "80-health-tip")
+        app.tabBars.buttons["管理"].tap()
+        find(button("学习安排")); shot("81-manage"); button("学习安排").tap()
+        find(text("推送日历")); shot("82-steer")
+        reach(button("自动通过"))
+        let on = find(app.switches["达到门槛自动通过"].firstMatch), was = on.value as? String
+        shot("83-auto"); peek(nav, "不代表译得准", "83-auto-tip1")
+        peek(app.cells.buttons.matching(identifier: "tip").firstMatch, "不用你复核", "83-auto-tip2")
+        XCTAssertEqual(on.value as? String, was)
+        app.buttons["取消"].tap()
+        reach(button("每周安排")); find(app.navigationBars["每周安排"]); shot("84-week"); peek(nav, "法定节假日", "84-week-tip")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        reach(button("书籍")); find(app.navigationBars["书籍"]); find(app.buttons["上传电子书"]); shot("85-books"); peek(nav, "没有加密", "85-books-tip")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        reach(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '测试设计与方法'")).firstMatch)
+        find(button("调整方向")).tap()
+        find(app.switches["推送这个板块"].firstMatch); shot("86-way"); app.swipeUp(); shot("86-way2"); app.buttons["取消"].tap()
+    }
+
     /// 改篇数 → 调顺序 → 设门槛 → 选文章 → 改方向 → 阅读页翻篇
     /// 设门槛 → 判断一组 → 在已判断里改回两篇都留
     func testSimilar() {

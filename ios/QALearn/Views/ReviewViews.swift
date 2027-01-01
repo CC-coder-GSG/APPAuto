@@ -12,8 +12,8 @@ struct ReviewListView: View {
         let tab = model.reviewTab
         Page(spacing: 18) {
             Rows {
-                NavigationLink(value: Route.steer) { HStack(spacing: 14) { Lead(icon: "calendar.badge.clock"); RowText(title: "学习安排", note: "每天推哪些板块、推哪些、每个板块往哪个方向"); Chevron() } }.buttonStyle(.row)
-                NavigationLink(value: Route.plan) { HStack(spacing: 14) { Lead(icon: "tray.full", tint: .inkSoft); RowText(title: "来源与备稿", note: "各网站的采集情况，准备中的文章"); Chevron() } }.buttonStyle(.row)
+                NavigationLink(value: Route.steer) { HStack(spacing: 14) { Lead(icon: "calendar.badge.clock"); RowText(title: "学习安排"); Chevron() } }.buttonStyle(.row)
+                NavigationLink(value: Route.plan) { HStack(spacing: 14) { Lead(icon: "tray.full", tint: .inkSoft); RowText(title: "来源与备稿"); Chevron() } }.buttonStyle(.row)
             }
             SectionTitle("内容复核").padding(.top, 8)
             Picker("状态", selection: $model.reviewTab) {
@@ -136,7 +136,10 @@ struct ReviewDetailView: View {
 
     @ViewBuilder private func header(_ x: ReviewItem) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Tag(Gate.label(x.status), x.gateStatus == "ready" ? .good : ["blocked", "rejected"].contains(x.gateStatus) ? .bad : .accentColor)
+            HStack(spacing: 7) {
+                Tag(Gate.label(x.status), x.gateStatus == "ready" ? .good : ["blocked", "rejected"].contains(x.gateStatus) ? .bad : .accentColor)
+                if x.isPassed, x.autoPass != nil { Tip("发现问题可以修改，或直接退回，已经推送的会马上撤下。") } else if x.gateStatus == "ready", x.review != nil, x.isEditable { Tip("已经通过的译文也可以再改。改完要重新复核，通过之前读者看到的还是这一版。") }
+            }
             Text(draft.sections[0] ?? x.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
             if x.isEditable { Button("修改标题", systemImage: "pencil") { editing = .title }.font(.subheadline) }
             Text(x.kind == .lesson ? "团队自编课程" : x.kind == .original ? "原文，未翻译" : x.sourceTitle).font(.subheadline).foregroundStyle(Color.inkSoft)
@@ -144,11 +147,10 @@ struct ReviewDetailView: View {
             if let u = x.sourceUrl?.webURL { Link(destination: u) { Label("查看原文", systemImage: "safari") }.font(.subheadline) }
         }
         if let r = x.review { Notice(icon: r.allowed ? "checkmark.circle.fill" : "xmark.circle.fill", text: "\(r.reviewer) \(r.allowed ? "已通过" : "已退回")，\(When.text(r.reviewedAt))\n\(r.reason)", tint: r.allowed ? .good : .bad) }
-        if x.gateStatus == "ready", x.review != nil, x.isEditable { Notice(icon: "pencil", text: "已经通过的译文也可以再改。改完要重新复核，通过之前读者看到的还是这一版。", tint: .inkSoft) }
         if !x.errors.isEmpty { Notice(icon: "xmark.octagon", text: "自动检查发现错误，不能直接通过。请修改标出的段落，或退回重新翻译。", tint: .bad) }
         if x.gateStatus == "audit_required" { Notice(icon: "hourglass", text: "正在自动检查，约一分钟后可以复核，页面会自动更新。") }
         if x.gateStatus == "stale_source" { Notice(icon: "arrow.triangle.2.circlepath", text: x.isStale ? "原文已经更新，这份自动通过的旧译文仍可能在读者那里。需要的话可以退回，会马上撤下。" : "原文已经更新，这份译文不再需要复核。") }
-        if x.isPassed, let a = x.autoPass { Notice(icon: "checkmark.circle", text: "已自动通过，\(When.text(a.passedAt))\n评分 \((a.score ?? 0).points)（门槛 \((a.minScore ?? 0).points)），自动检查标出 \(a.marks ?? 0) 处。还没有人看过；发现问题可以修改，或直接退回，已经推送的会马上撤下。", tint: .good) }
+        if x.isPassed, let a = x.autoPass { Notice(icon: "checkmark.circle", text: "已自动通过，\(When.text(a.passedAt))\n评分 \((a.score ?? 0).points)（门槛 \((a.minScore ?? 0).points)），自动检查标出 \(a.marks ?? 0) 处。还没有人看过。", tint: .good) }
         ForEach(x.siblings ?? [], id: \.documentId) { s in
             NavigationLink(value: Route.review(s.documentId)) { Notice(icon: "doc.on.doc", text: "同一篇文章还有译文 \(s.translationVersion)（\(Gate.label(s.gateStatus))），两份分别复核，点按查看", tint: .inkSoft) }.buttonStyle(.plain)
         }
@@ -252,11 +254,10 @@ private struct EditSheet: View {
         NavigationStack {
             Form {
                 if let note {
-                    Section(note.en) { TextField("译法", text: $term); TextField("注释", text: $text, axis: .vertical).lineLimit(4...10) }
-                    Section {} footer: { Text("改译法不会自动替换正文，正文里的词要逐段修改。") }
+                    Section { TextField("译法", text: $term); TextField("注释", text: $text, axis: .vertical).lineLimit(4...10) } header: { Head(note.en, "改译法不会自动替换正文，正文里的词要逐段修改。") }
                 } else {
                     if item.kind == .translation { Section("原文") { MarkdownView(section?.source ?? item.sourceTitle, soft: true).font(.subheadline) } }
-                    Section { TextField("译文", text: $text, axis: .vertical).lineLimit(4...30) } header: { Text(item.kind == .translation ? "译文" : "正文") } footer: { if section != nil { Text("星号、反引号和方括号是排版标记，请保留原有的数量和链接地址。") } }
+                    Section { TextField("译文", text: $text, axis: .vertical).lineLimit(4...30) } header: { Head(item.kind == .translation ? "译文" : "正文", section == nil ? nil : "星号、反引号和方括号是排版标记，请保留原有的数量和链接地址。") }
                 }
                 if let error { Text(error).foregroundStyle(Color.bad) }
             }

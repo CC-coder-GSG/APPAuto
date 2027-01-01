@@ -196,14 +196,14 @@ struct ShareCodeSheet: View {
                         }
                         .frame(maxWidth: .infinity).padding(.vertical, 8)
                         Button("复制分享码", systemImage: "doc.on.doc") { UIPasteboard.general.string = code.code; model.toast = "已复制" }
-                    } footer: { Text("\(code.filename)，\(When.text(code.expiresAt)) 前有效。手机打开测量大师“码上来”，输入分享码或扫码即可导入。拿到码的人都能下载，请勿外传。") }
+                    } footer: { Text("\(code.filename)，\(When.text(code.expiresAt)) 前有效。拿到码的人都能下载，请勿外传。") }
                 } else {
-                    Section { TextField("文件名", text: $name).autocorrectionDisabled().textInputAutocapitalization(.never) } header: { Text("文件名") } footer: { Text(error ?? "手机按后缀识别文件类型，后缀不对会导致无法导入。改名不转换内容。").foregroundStyle(error == nil ? Color.secondary : .bad) }
+                    Section { TextField("文件名", text: $name).autocorrectionDisabled().textInputAutocapitalization(.never) } header: { Head("文件名", "手机按后缀识别文件类型，后缀不对会导致无法导入。改名不转换内容。") } footer: { if let error { Text(error).foregroundStyle(Color.bad) } }
                     Button { Task { await make() } } label: { HStack { Text(busy ? "正在生成" : "生成分享码"); if busy { Spacer(); ProgressView() } } }.disabled(busy)
                 }
             }
             .paper()
-            .navigationTitle("分享码").navigationBarTitleDisplayMode(.inline)
+            .titled("分享码", code == nil ? nil : "手机打开测量大师“码上来”，输入分享码或扫码即可导入。")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", systemImage: "xmark") { dismiss() } } }
         }
         .onAppear { if name.isEmpty { name = file.name } }.presentationDetents([.medium, .large]).interactiveDismissDisabled(busy)
@@ -241,7 +241,7 @@ struct FetchCodeSheet: View {
             Form {
                 Section {
                     TextField("例如 0551", text: $text).autocorrectionDisabled().textInputAutocapitalization(.never).disabled(found != nil).accessibilityLabel("分享码")
-                } header: { Text("分享码") } footer: { if found == nil { Text(error ?? "来自手机测量大师“码上分享”，也可以粘贴二维码里的链接。").foregroundStyle(error == nil ? Color.secondary : .bad) } }
+                } header: { Head("分享码", "来自手机测量大师“码上分享”，也可以粘贴二维码里的链接。") } footer: { if found == nil, let error { Text(error).foregroundStyle(Color.bad) } }
                 if let found {
                     Section { TextField("文件名", text: $name).autocorrectionDisabled().textInputAutocapitalization(.never) } header: { Text("找到文件") } footer: {
                         Text(error ?? [found.size.map { Int64($0).formatted(.byteCount(style: .file)) }, found.expiresAt.map { "\(When.text($0)) 前有效" }].compactMap(\.self).joined(separator: "，")).foregroundStyle(error == nil ? Color.secondary : .bad)

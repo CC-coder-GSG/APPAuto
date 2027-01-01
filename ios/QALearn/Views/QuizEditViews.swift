@@ -92,7 +92,7 @@ struct QuizEditor: View {
                 Menu {
                     ForEach([QuestionKind.singleChoice, .multipleChoice, .fillBlank, .shortAnswer] + (target.isOld ? [.judge] : []), id: \.self) { k in Button(k.label) { add(k) } }
                 } label: { Label("添加题目", systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
-            } header: { Text("\(form.questions.count) 题，共 \(form.total.points) 分") } footer: { Text(form.questions.count > 1 ? "长按题目可以拖动排序或复制，左滑删除。" : "") }
+            } header: { Head("\(form.questions.count) 题，共 \(form.total.points) 分", form.questions.isEmpty ? nil : "长按题目可以拖动排序或复制，左滑删除。") }
             if target.isOld {
                 Section { Button("发布答题") { if check() { releasing = true } }.disabled(busy) } footer: { if let error { Text(error).foregroundStyle(Color.bad) } }
             }
@@ -195,7 +195,7 @@ struct QuestionEditor: View {
             Section {
                 TextField("题干", text: $form.prompt, axis: .vertical).lineLimit(3...12).focused($typing).accessibilityLabel("题干")
                 if form.kind == .fillBlank { Button("在题干里加一个填空位") { form.prompt += " ______ " } }
-            } header: { Text("题干") } footer: { if let error { Text(error).foregroundStyle(Color.bad) } }
+            } header: { Head("题干", form.kind == .shortAnswer && !old ? "简答题交卷后由你批阅。" : nil) } footer: { if let error { Text(error).foregroundStyle(Color.bad) } }
             if form.kind.isChoice {
                 Section {
                     ForEach($form.options) { $o in
@@ -208,23 +208,23 @@ struct QuestionEditor: View {
                     }
                     .onDelete { if form.options.count - $0.count >= 2 { form.options.remove(atOffsets: $0) } else { error = "至少要有两个选项" } }
                     Button("添加选项", systemImage: "plus") { form.options.append(.init()) }
-                } header: { Text(one ? "选项，点圆圈设为正确答案" : "选项，勾选所有正确答案") } footer: { Text("左滑删除选项，没写内容的选项不会保存。") }
+                } header: { Head(one ? "选项，点圆圈设为正确答案" : "选项，勾选所有正确答案", "左滑删除选项，没写内容的选项不会保存。") }
             }
             if form.kind == .judge { Section("正确答案") { Picker("正确答案", selection: $form.yes) { Text("对").tag(true); Text("错").tag(false) }.pickerStyle(.segmented) } }
             if form.kind == .fillBlank {
                 Section {
                     ForEach($form.refs) { $r in TextField("参考答案", text: $r.text, axis: .vertical).lineLimit(1...4).accessibilityLabel("参考答案") }.onDelete { if form.refs.count - $0.count >= 1 { form.refs.remove(atOffsets: $0) } }
                     Button("添加参考答案", systemImage: "plus") { form.refs.append(.init()) }
-                } header: { Text("参考答案") } footer: { if old || own { Text("写出任意一个即得分。") } }
+                } header: { Head("参考答案", old || own ? "写出任意一个即得分。" : nil) }
                 if !old, !own {
                     Section {
                         Picker("批改方式", selection: $form.mode) { ForEach(QuestionForm.modes, id: \.id) { Text($0.name).tag($0.id) } }
                         if form.mode == "match_count" { LabeledContent("至少写出几个") { TextField("个数", text: $form.count).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(maxWidth: 80) } }
-                    } footer: { Text((QuestionForm.modes.first { $0.id == form.mode }?.hint ?? "") + "。多个空位写在同一个答案框里，不逐个计分。") }
+                    } header: { Head("批改", (QuestionForm.modes.first { $0.id == form.mode }?.hint ?? "") + "。多个空位写在同一个答案框里，不逐个计分。") }
                 }
             }
             if form.kind == .shortAnswer {
-                if old { Section("参考答案") { TextField("只给你批改时看，可以不填", text: Binding(get: { form.refs.first?.text ?? "" }, set: { form.refs = [.init(text: $0)] }), axis: .vertical).lineLimit(2...8) } } else { Section {} footer: { Text("简答题交卷后由你批阅。") } }
+                if old { Section("参考答案") { TextField("只给你批改时看，可以不填", text: Binding(get: { form.refs.first?.text ?? "" }, set: { form.refs = [.init(text: $0)] }), axis: .vertical).lineLimit(2...8) } }
             }
         }
         .paper()

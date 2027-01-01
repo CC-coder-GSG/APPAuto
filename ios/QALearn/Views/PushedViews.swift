@@ -13,7 +13,6 @@ struct SteerPushedView: View {
         SteerGate { s in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    Text("有问题的可以撤下或修改。撤下后读者马上看不到，不会自动换一篇补上。").font(.subheadline).foregroundStyle(Color.inkSoft)
                     if let f = found {
                         if f.items.isEmpty { ContentUnavailableView("还没有推送过文章", systemImage: "paperplane").card() } else { Rows { ForEach(f.items) { row(s, $0) } } }
                         if f.items.count < f.total { Button { Task { await load(more: true) } } label: { Text("更早的").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large).disabled(more) }
@@ -26,7 +25,7 @@ struct SteerPushedView: View {
             .background(Backdrop())
             .refreshable { await load() }
         }
-        .navigationTitle("推送过的文章").navigationBarTitleDisplayMode(.inline)
+        .titled("推送过的文章", "有问题的可以撤下或修改。撤下后读者马上看不到，不会自动换一篇补上。")
         .onAppear { Task { await load() } }
         .sheet(item: $removing) { x in WithdrawSheet(item: x) { await load() } }
     }
@@ -87,7 +86,7 @@ struct WithdrawSheet: View {
                 }
                 Section {
                     Button(role: .destructive) { Task { await send() } } label: { Text("确认撤下").font(.headline).frame(maxWidth: .infinity) }.disabled(model.steerBusy || reason.trimmed.count < 2)
-                } footer: { Text("撤下后读者马上看不到，不会自动换一篇补上。以后可以恢复。") }
+                } footer: { Text("读者马上看不到，以后可以恢复。") }
             }
             .paper()
             .navigationTitle("撤下这篇文章").navigationBarTitleDisplayMode(.inline)
@@ -114,9 +113,8 @@ struct QuizSetsView: View {
 
     var body: some View {
         Page(spacing: 16) {
-            Text("根据推送过的文章出题，你逐题看过、选用后才会变成答题活动。建议等大家读完再开始答题。").font(.subheadline).foregroundStyle(Color.inkSoft)
             if let m = maker {
-                if let t = m.trouble { Notice(icon: "exclamationmark.circle", text: t + (m.paused == nil ? "" : "。处理好以后，在没出成的那份里点“重新出题”继续")) } else { Text("今天已调用 AI \(m.used ?? 0) / \(m.daily ?? 0) 次，每篇文章一次").font(.footnote).foregroundStyle(Color.inkSoft) }
+                if let t = m.trouble { Notice(icon: "exclamationmark.circle", text: t + (m.paused == nil ? "" : "。处理好以后，在没出成的那份里点“重新出题”继续")) } else { Text("今天已调用 AI \(m.used ?? 0) / \(m.daily ?? 0) 次").font(.footnote).foregroundStyle(Color.inkSoft) }
                 if let xs = m.items, !xs.isEmpty {
                     RowList(data: xs) { x in
                         NavigationLink(value: Route.quizSet(x.id)) {
@@ -129,7 +127,7 @@ struct QuizSetsView: View {
                 ContentUnavailableView { Label("没有加载出来", systemImage: "exclamationmark.triangle") } description: { Text(error) } actions: { Button("重试") { Task { await load() } } }
             } else { ProgressView().frame(maxWidth: .infinity).padding(40) }
         }
-        .navigationTitle("AI 出题").navigationBarTitleDisplayMode(.inline)
+        .titled("AI 出题", "根据推送过的文章出题，每篇文章调用一次 AI。你逐题看过、选用后才会变成答题活动。建议等大家读完再开始答题。")
         .toolbar { if maker?.supported == true, maker?.enabled == true { ToolbarItem(placement: .topBarTrailing) { Button("出一份题", systemImage: "plus") { creating = true } } } }
         .refreshable { await load() }
         .onAppear { Task { await load() } }
@@ -165,7 +163,7 @@ struct QuizOrderSheet: View {
                         }
                         if s.items.count < s.total { Button("更早的文章") { Task { await load() } }.disabled(busy) }
                     } else if error == nil { ProgressView().frame(maxWidth: .infinity) }
-                } header: { Text("学过的文章") } footer: { Text("每道题都要能在文章里找到依据，找不到的会自动去掉，所以可能比要求的少。") }
+                } header: { Head("学过的文章", "每道题都要能在文章里找到依据，找不到的会自动去掉，所以可能比要求的少。") }
                 Section {
                     if let error { Text(error).foregroundStyle(Color.bad) }
                     Button { Task { await send() } } label: { Text("开始出题").font(.headline).frame(maxWidth: .infinity) }.disabled(busy || order.issues.isEmpty || order.kinds.isEmpty || order.title.trimmed.isEmpty || maker.trouble != nil)

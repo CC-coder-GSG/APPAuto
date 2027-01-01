@@ -415,12 +415,28 @@ const item = (over = {}) => ({
       await page.goBack(); await page.click('a[href="#/steer/week"]'); await page.waitForSelector('.wk'); await clean(page); await page.click('[data-act=wd][data-k="2"]'); await step(1, -1).click(); await step(1, -1).click(); await page.click('[data-act=wd][data-k="1"]'); await step(3, 1).click(); await page.click('[data-act=copy]'); assert.deepEqual(await page.locator('.wk b').allTextContents(), ['3', '3', '3', '3', '3', '休', '休']); await page.click('[data-act=wd][data-k="6"]'); await step(1, 1).click();
       const w = { 1: 1, 3: 1, 5: 1 }; await page.click('[data-act=save]'); await page.waitForSelector('#toast.on:has-text("每周安排已保存")'); assert.deepEqual(body(), { week: { 1: w, 2: w, 3: w, 4: w, 5: w, 6: { 1: 1 } }, version: '7' }); await page.waitForSelector('.cal');
     },
+    async '说明图标：点开才显示，再点或点别处收起，不拨动开关，也不抢输入框的焦点'() {
+      const alerts = [{ code: 'a', level: 'warn', title: '难度分级失败', detail: '不影响选文' + EVIL, since: null }, { code: 'b', level: 'error', title: '翻译失败', detail: '请检查工作流', since: null }];
+      const { page } = await open('admin', { 'GET /daily-articles/health': { configured: true, alerts }, 'GET /learning-steer': () => ({ configured: true, supported: true, enabled: false, per_day: 1, version: 'v1', queue: [], topics: [], auto: { score: 85, marks: 1, set_by: '王敏' + EVIL, unseen: 0, pending: [] } }) }, { hash: '#/health' });
+      await page.waitForSelector('.row .tip'); assert.equal(await page.locator('.row .tip').count(), 1, '错误的处理办法直接显示，不收起来');
+      let text = await page.innerText('#app'); assert.ok(text.includes('请检查工作流') && !text.includes('不影响选文'));
+      const box = await page.locator('.row').first().boundingBox(); assert.ok(box.height <= 66, '图标不撑高所在的行');
+      await page.click('.tip'); assert.match(await page.innerText('#pop'), /不影响选文<img/); await clean(page);
+      await page.click('.tip'); assert.equal(await page.locator('#pop').count(), 0); await page.click('.tip'); await page.mouse.click(200, 700); assert.equal(await page.locator('#pop').count(), 0);
+      await page.focus('.tip'); await page.keyboard.press('Enter'); assert.equal(await page.locator('#pop').count(), 1); await page.keyboard.press('Escape'); assert.equal(await page.locator('#pop').count(), 0);
+      await page.evaluate(() => { location.hash = '#/steer/auto'; }); await page.waitForSelector('#score'); const sw = page.locator('[data-act=flip]'), size = await sw.locator('.switch').boundingBox(); assert.deepEqual([size.width, size.height], [50, 30]);
+      assert.equal(await page.locator('.hint').count(), 0); await page.click('.nav .tip'); assert.match(await page.innerText('#pop'), /不代表译得准/); await page.keyboard.press('Escape');
+      await page.click('.tipped .tip'); assert.match(await page.innerText('#pop'), /由 王敏<img/); assert.equal(await sw.getAttribute('aria-checked'), 'true', '看说明不拨动开关'); await page.keyboard.press('Escape');
+      const at = await page.locator('.tipped .h').boundingBox(); await page.mouse.click(at.x + 4, at.y + 8); assert.equal(await sw.getAttribute('aria-checked'), 'false', '点标题仍能拨动开关'); await clean(page);
+      assert.deepEqual(await page.$$eval('label', (a) => a.filter((l) => l.control?.matches('.tip')).length), 0, '点标题不会点到图标');
+      await page.close();
+    },
     async '自动通过：关闭时明确提交空分数，别人改过时不覆盖'() {
       let version = 'v1';
       const { page, calls } = await open('admin', { 'GET /learning-steer': () => ({ configured: true, supported: true, enabled: false, per_day: 1, version, queue: [], topics: [], auto: { score: 85, marks: 1, set_by: '王敏' + EVIL, unseen: 0, pending: [{ title: '够分' + EVIL, score: 90, marks: 0, why: null, document_id: 1 }, { title: '自编', score: 99, marks: 0, why: 'lesson', document_id: 2 }] } }),
         'PUT /learning-steer/auto': () => ({}) }, { hash: '#/steer/auto' });
       await page.waitForSelector('#score'); await clean(page);
-      assert.match(await page.textContent('#app'), /待复核的有 1 篇会直接通过/); assert.match(await page.textContent('#app'), /另有 1 篇始终要你复核/);
+      assert.match(await page.textContent('#app'), /待复核的有 1 篇会直接通过/); assert.match(await page.getAttribute('.sec [data-tip]', 'data-tip'), /^另有 1 篇始终要你复核/);
       await page.click('[data-act=flip]');
       await page.click('[data-act=save]'); await page.waitForSelector('#toast.on:has-text("已关闭自动通过")');
       const sent = JSON.parse(calls.find((c) => c.key === 'PUT /learning-steer/auto').body); assert.equal(sent.score, null); assert.equal(sent.version, 'v1');
@@ -527,7 +543,7 @@ const item = (over = {}) => ({
     },
     async '人工通过的译文可以再改；已有更新的版本时去新版改'() {
       let x = item({ gate_status: 'ready', flags: [], review: { decision: 'allow', reviewer: '王敏', reviewed_at: '2026-12-30T10:00:00Z', reason: '准确' } });
-      const { page } = await open('admin', { 'GET /content-review/items/8': () => x }, { hash: '#/review/8' }); await page.waitForSelector('a[href="#/review/8/edit/1"]'); assert.ok((await page.innerText('#app')).includes('已经通过的译文也可以再改')); assert.equal(await page.locator('.actions').count(), 0, '不能再点通过');
+      const { page } = await open('admin', { 'GET /content-review/items/8': () => x }, { hash: '#/review/8' }); await page.waitForSelector('a[href="#/review/8/edit/1"]'); assert.match(await page.getAttribute('.art [data-tip]', 'data-tip'), /^已经通过的译文也可以再改/); assert.equal(await page.locator('.actions').count(), 0, '不能再点通过');
       x = { ...x, siblings: [{ document_id: 9, translation_version: '1.0.1-r1', gate_status: 'review' }] }; await page.reload(); await page.waitForSelector('a[href="#/review/9"]'); assert.equal(await page.locator('a.fix').count(), 0); await clean(page);
     },
     async '登录过期回到登录页'() {

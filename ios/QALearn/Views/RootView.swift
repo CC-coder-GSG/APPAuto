@@ -183,9 +183,7 @@ struct ServerSheet: View {
             Form {
                 Section {
                     TextField("qa.geonest.site", text: $text).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                } footer: {
-                    Text(bad ? "地址不正确" : "默认地址在公司内外都能用。填内网地址时要带端口，例如 192.168.2.229:8000。更换后需要重新登录。").foregroundStyle(bad ? Color.bad : .secondary)
-                }
+                } header: { Head("地址", "默认地址在公司内外都能用。填内网地址时要带端口，例如 192.168.2.229:8000。更换后需要重新登录。") } footer: { if bad { Text("地址不正确").foregroundStyle(Color.bad) } }
                 Button("恢复默认地址") { text = AppModel.defaultServer.absoluteString }
             }
             .paper()

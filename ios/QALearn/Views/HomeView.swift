@@ -56,7 +56,7 @@ struct HomeView: View {
                 if !model.todo.isEmpty { RowList(data: model.todo) { q in QuizRow(quiz: q, icon: true) } }
                 if model.pendingReviews > 0 {
                     Button { model.tab = .review } label: {
-                        HStack(spacing: 14) { Lead(icon: "text.badge.checkmark"); RowText(title: "\(model.pendingReviews) 篇译文等你复核", note: "通过后才能发布给团队"); Chevron() }.padding(16).contentShape(.rect)
+                        HStack(spacing: 14) { Lead(icon: "text.badge.checkmark"); RowText(title: "\(model.pendingReviews) 篇译文等你复核"); Chevron() }.padding(16).contentShape(.rect)
                     }
                     .buttonStyle(.plain).card()
                 }
@@ -125,9 +125,12 @@ struct HealthView: View {
                         HStack(alignment: .top, spacing: 14) {
                             Lead(icon: "flag", tint: x.isError ? .bad : .accentColor)
                             RowText(title: x.title, note: x.since.map { "从 \(When.text($0)) 开始" } ?? "")
+                            if !x.isError, let d = x.detail?.nilIfBlank { Tip(d).padding(.top, 3) }
                         }
                         .padding(16)
-                        if let d = x.detail?.nilIfBlank { Text(d).font(.subheadline).foregroundStyle(Color.inkSoft).frame(maxWidth: .infinity, alignment: .leading).padding([.horizontal, .bottom], 16) }
+                        if x.isError, let d = x.detail?.nilIfBlank { // 错误的原因和处理办法直接显示
+                            Text(d).font(.subheadline).foregroundStyle(Color.inkSoft).frame(maxWidth: .infinity, alignment: .leading).padding([.horizontal, .bottom], 16)
+                        }
                         if i < model.alerts.count - 1 { Divider().padding(.leading, 16) }
                     }
                 }
@@ -179,9 +182,9 @@ struct MeView: View {
                     LabeledContent("平均得分率", value: rates.isEmpty ? "暂无成绩" : "\(Int((rates.reduce(0, +) / Double(rates.count) * 100).rounded()))%")
                 }
                 Section {
-                    Toggle("每日文章提醒", isOn: $reminder)
+                    TipToggle("每日文章提醒", note, isOn: $reminder)
                     if reminder, model.pushReady { Button(testing ? "正在发送" : "发一条测试提醒") { Task { await test() } }.disabled(testing) }
-                } footer: { Text(denied ? "通知权限已关闭，请在系统“设置”里允许后再打开。" : tested ?? note) }
+                } footer: { if let t = denied ? "通知权限已关闭，请在系统“设置”里允许后再打开。" : tested { Text(t) } }
                 Section {
                     Button { editingServer = true } label: { LabeledContent("服务器地址", value: model.server.host() ?? "").foregroundStyle(Color.primary) }
                     LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")

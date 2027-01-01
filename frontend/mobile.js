@@ -89,7 +89,7 @@
   let closeSheet = null;
   /** 从下面弹出的操作列表，返回所选的键，没选返回 false。items：[键, 名称, 说明, 样式] */
   const menu = (title, items) => ask({ title, ok: "", cancel: "关闭", html: `<div class="list menu">${items.filter(Boolean).map(([k, t, hint, cls]) => `<button class="row ${cls || ""}" data-pick="${k}"><span class="m"><span class="h">${esc(t)}</span>${hint ? `<span class="s">${esc(hint)}</span>` : ""}</span></button>`).join("")}</div>` });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet?.(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#pop") ? closePop() : closeSheet?.(); });
 
   /** 顶部是深色画面时状态栏用浅色图标。 */
   let bars = null;
@@ -126,13 +126,16 @@
     }
   }
   let closePop = () => {};
-  function showTerm(el, t) {
+  const showTerm = (el, t) => t && bubble(el, t.zh, `<strong>${esc(t.zh)}</strong>${t.en && t.en !== t.zh ? `<small lang="en">${esc(t.en)}</small>` : ""}<p>${esc(t.note)}</p><em>编辑加注，非原文</em>`);
+  /** 说明收进一个小图标，点开才显示。讲“这是什么、怎么运作”的固定说明用它；状态、错误和操作后果仍直接写在页面上。 */
+  const tip = (text) => (text ? `<button type="button" class="tip" data-tip="${esc(text)}" aria-label="说明" aria-haspopup="dialog">${ic("info")}</button>` : "");
+  document.addEventListener("click", (e) => { const b = e.target.closest?.("[data-tip]"); if (b) { e.preventDefault(); bubble(b, "说明", `<p>${esc(b.dataset.tip)}</p>`); } });
+  function bubble(el, label, html) {
     const again = el.classList.contains("on");
     closePop();
-    if (again || !t) return;
+    if (again) return;
     const pop = document.createElement("div"), r = el.getClientRects()[0];
-    pop.id = "pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", t.zh);
-    pop.innerHTML = `<strong>${esc(t.zh)}</strong>${t.en && t.en !== t.zh ? `<small lang="en">${esc(t.en)}</small>` : ""}<p>${esc(t.note)}</p><em>编辑加注，非原文</em>`;
+    pop.id = "pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", label); pop.innerHTML = html;
     document.body.append(pop); el.classList.add("on");
     const w = pop.offsetWidth, h = pop.offsetHeight, mid = r.left + r.width / 2, x = Math.min(Math.max(16, mid - w / 2), innerWidth - w - 16), below = r.top - h - 14 < 64;
     pop.style.left = x + "px"; pop.style.top = scrollY + (below ? r.bottom + 12 : r.top - h - 12) + "px";
@@ -220,7 +223,7 @@
   }
   const activeTab = () => routes.find(([re]) => re.test(path()))?.[2];
   const heroNav = (title, parent) => `<div class="nav over"><button data-act="back" data-to="${parent}" aria-label="返回">${ic("back")}</button><span class="t">${esc(title)}</span></div>`;
-  const navbar = (title, parent, right = "") => `<div class="nav"><button data-act="back" data-to="${parent}" aria-label="返回">${ic("back")}</button><span class="t">${esc(title)}</span>${right}</div>`;
+  const navbar = (title, parent, right = "", about = "") => `<div class="nav"><button data-act="back" data-to="${parent}" aria-label="返回">${ic("back")}</button><span class="t">${esc(title)}</span>${tip(about)}${right}</div>`;
   const skeleton = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
   const empty = (t, d = "") => `<div class="empty"><strong>${esc(t)}</strong>${d ? `<p>${esc(d)}</p>` : ""}</div>`;
 
@@ -336,7 +339,7 @@
   /** 运行异常单独加载：QA Learn 连不上时要等几秒，不能拖住首页。 */
   async function loadHealth() { try { S.health = await getJson("/daily-articles/health"); } catch (e) { if (e.auth) throw e; } return S.health; }
   function health(ctx) {
-    const view = (d) => navbar("运行异常", "/home") + (!d ? skeleton : d.alerts.length ? `<div class="list">${d.alerts.map((x) => `<div class="row"><span class="lead ${x.level === "error" ? "bad" : ""}">${ic("flag")}</span><span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc(x.detail)}</span>${x.since ? `<span class="s">从 ${esc(new Date(x.since).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" }))} 开始</span>` : ""}</span></div>`).join("")}</div>` : empty("一切正常", "采集、评估、翻译和备份都在运行"));
+    const view = (d) => navbar("运行异常", "/home") + (!d ? skeleton : d.alerts.length ? `<div class="list">${d.alerts.map((x) => `<div class="row"><span class="lead ${x.level === "error" ? "bad" : ""}">${ic("flag")}</span><span class="m"><span class="h">${esc(x.title)}</span>${x.level === "error" ? `<span class="s">${esc(x.detail)}</span>` : ""}${x.since ? `<span class="s">从 ${esc(new Date(x.since).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" }))} 开始</span>` : ""}</span>${x.level === "error" ? "" : tip(x.detail)}</div>`).join("")}</div>` : empty("一切正常", "采集、评估、翻译和备份都在运行"));
     ctx.draw(view(S.health));
     return loadHealth().then((d) => { if (!d) throw new Error("暂时查不到运行情况，请稍后重试"); ctx.draw(view(d)); });
   }
@@ -346,7 +349,7 @@
       const rows = [
         ...(bad.length ? [`<a class="row" href="#/health"><span class="lead ${urgent ? "bad" : ""}">${ic("flag")}</span><span class="m"><span class="h">${esc(bad[0].title)}</span><span class="s">${bad.length > 1 ? `共 ${bad.length} 项运行异常` : "运行异常"}</span></span><span class="go ${urgent ? "" : "quiet"}">查看</span></a>`] : []),
         ...todo.map((q) => `<a class="row" href="#/quiz/${q.id}"><span class="lead">${ic("exam")}</span><span class="m"><span class="h">${esc(q.title)}</span><span class="s">${q.question_count} 题，满分 ${num(q.total_points)}${draftOf(q.id) ? "，已答一部分" : ""}</span></span><span class="go">${draftOf(q.id) ? "继续" : "答题"}</span></a>`),
-        ...(n ? [`<a class="row" href="#/review"><span class="lead">${ic("review")}</span><span class="m"><span class="h">${n} 篇译文等你复核</span><span class="s">通过后才能发布给团队</span></span><span class="go">去复核</span></a>`] : []),
+        ...(n ? [`<a class="row" href="#/review"><span class="lead">${ic("review")}</span><span class="m"><span class="h">${n} 篇译文等你复核</span></span><span class="go">去复核</span></a>`] : []),
         ...results.map((q) => `<a class="row" href="#/result/${q.id}"><span class="lead ok">${ic("check")}</span><span class="m"><span class="h">${esc(q.title)}</span><span class="s">成绩已发布</span></span><span class="go quiet">看成绩</span></a>`),
       ];
       const name = S.user.display_name || S.user.username;
@@ -474,9 +477,9 @@
     app.oninput = (e) => { if (e.target.id === "q") { S.learnQ = e.target.value; $("#results").innerHTML = listHtml(); } };
     let typed = false;
     const view = () => `<header class="top"><h1>学习</h1>${plus("newContent", "新建课程或资料")}</header><label class="search">${ic("search")}<input id="q" type="search" placeholder="搜索标题、简介或作者" aria-label="搜索学习内容" value="${esc(S.learnQ)}"></label>
-      ${S.daily?.configured ? `<div class="list" style="margin-bottom:16px"><a class="row" href="#/daily"><span class="lead">${ic("book")}</span><span class="m"><span class="h">每日文章</span><span class="s">${unreadToday().length ? "今天有新文章" : "按主题查看往期"}</span></span>${ic("next")}</a></div>` : ""}
+      ${S.daily?.configured ? `<div class="list" style="margin-bottom:16px"><a class="row" href="#/daily"><span class="lead">${ic("book")}</span><span class="m"><span class="h">每日文章</span>${unreadToday().length ? '<span class="s">今天有新文章</span>' : ""}</span>${ic("next")}</a></div>` : ""}
       ${segs("learnTab", [["all", "全部", count("all")], ["course", "课程", count("course")], ["material", "资料", count("material")]])}<button class="check" role="checkbox" aria-checked="${S.learnMine}" data-act="mine">只看我创建的</button><div id="results">${listHtml()}</div>
-      <div class="list" style="margin-top:22px"><a class="row" href="#/topics"><span class="lead mute">${ic("book")}</span><span class="m"><span class="h">历史主题与考核</span><span class="s">以前的学习主题、资料和考核成绩</span></span>${ic("next")}</a></div>`;
+      <div class="list" style="margin-top:22px"><a class="row" href="#/topics"><span class="lead mute">${ic("book")}</span><span class="m"><span class="h">历史主题与考核</span></span>${ic("next")}</a></div>`;
     return fresh({ ...ctx, draw: (h) => { typed = document.activeElement?.id === "q"; const ok = ctx.draw(h); if (ok && typed) { const i = $("#q"); i.focus({ preventScroll: true }); i.setSelectionRange(i.value.length, i.value.length); } return ok; } }, view);
   }
   const plus = (act, label) => `<button class="add" data-act="${act}" aria-label="${label}">${ic("plus")}</button>`;
@@ -721,7 +724,7 @@
     const none = { pending: ["都复核完了", "有新的译文需要确认时会显示在这里"], auto: ["没有自动通过的文章", "在学习安排里设定门槛后，达到的译文会出现在这里"], done: ["还没有处理过的内容"], all: ["还没有内容"] };
     const item = (x) => `<a class="row" href="#/review/${x.document_id}"><span class="m"><span class="h">${esc(x.title)}</span><span class="d">${own(x) ? "团队自编课程" : zhOnly(x) ? "原文，不翻译" : esc(x.source_title)}</span><span class="tags">${S.reviewTab === "pending" && x.gate_status === "review" ? "" : gateTag(x)}${flagCount(x) ? `<span class="tag hot">${ic("flag")}${flagCount(x)} 处要核对</span>` : ""}<span class="tag">版本 ${esc(x.translation_version)}</span>${S.reviewTab !== "pending" && x.review ? `<span class="tag">${esc(x.review.reviewer)}，${when(x.review.reviewed_at)}</span>` : ""}</span></span>${ic("next")}</a>`;
     const view = (d) => `<header class="top"><h1>管理</h1></header>
-      <div class="list"><a class="row" href="#/steer"><span class="lead">${ic("steer")}</span><span class="m"><span class="h">学习安排</span><span class="s">每天推哪些板块、推哪些、每个板块往哪个方向</span></span>${ic("next")}</a><a class="row" href="#/steer/plan"><span class="lead mute">${ic("server")}</span><span class="m"><span class="h">来源与备稿</span><span class="s">各网站的采集情况，准备中的文章</span></span>${ic("next")}</a></div>
+      <div class="list"><a class="row" href="#/steer"><span class="lead">${ic("steer")}</span><span class="m"><span class="h">学习安排</span></span>${ic("next")}</a><a class="row" href="#/steer/plan"><span class="lead mute">${ic("server")}</span><span class="m"><span class="h">来源与备稿</span></span>${ic("next")}</a></div>
       <div class="sec"><h2>内容复核</h2></div>${segs("reviewTab", tabs())}${d === null ? skeleton : !d.configured ? empty("内容复核还没有配置", "需要系统管理员在服务器上设置 QA Learn 的地址和密钥") : d.items.length ? `<div class="list">${d.items.map(item).join("")}</div>` : empty(...none[S.reviewTab])}`;
     const tab = S.reviewTab, old = lists[S.user.id + tab];
     ctx.draw(view(old || null)); // 先显示上次的，取到新的再换
@@ -758,10 +761,9 @@
     const paint = () => {
       app.className = "no-tabs" + (pending || n ? " has-actions" : "");
       ctx.draw(`${navbar("", "/review", flagged.length ? `<button data-act="flag" style="display:flex;align-items:center;gap:4px;padding:0 12px;color:var(--accent-ink);font-size:15px">${ic("flag")}${flagged.length} 处标记</button>` : "")}
-        <article class="art">${gateTag(x)}<h1>${esc(rev.secs[0] ?? x.title)}</h1>${can ? `<a class="fix" href="#/review/${id}/edit/0">修改标题</a>` : ""}${solo ? `<p class="by">${own(x) ? "团队自编课程" : "原文，未翻译"}</p>` : `<p class="by" lang="en">${esc(x.source_title)}</p>`}<p class="by">${esc([own(x) ? "" : x.source_author, when(x.published_at), `版本 ${x.translation_version}`].filter(Boolean).join(" · "))}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看原文</a>` : ""}</p></article>
+        <article class="art">${gateTag(x)}${tip(passed(x) ? "发现问题可以修改，或直接退回，已经推送的会马上撤下。" : x.gate_status === "ready" && x.review && can ? "已经通过的译文也可以再改。改完要重新复核，通过之前读者看到的还是这一版。" : "")}<h1>${esc(rev.secs[0] ?? x.title)}</h1>${can ? `<a class="fix" href="#/review/${id}/edit/0">修改标题</a>` : ""}${solo ? `<p class="by">${own(x) ? "团队自编课程" : "原文，未翻译"}</p>` : `<p class="by" lang="en">${esc(x.source_title)}</p>`}<p class="by">${esc([own(x) ? "" : x.source_author, when(x.published_at), `版本 ${x.translation_version}`].filter(Boolean).join(" · "))}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看原文</a>` : ""}</p></article>
         ${x.review ? `<div class="notice ${x.review.decision === "allow" ? "ok" : "bad"}">${ic(x.review.decision === "allow" ? "check" : "x")}<div><strong>${esc(x.review.reviewer)} ${x.review.decision === "allow" ? "已通过" : "已退回"}</strong>，${when(x.review.reviewed_at)}<br>${esc(x.review.reason)}</div></div>` : ""}
-        ${passed(x) ? `<div class="notice ok">${ic("check")}<div><strong>已自动通过</strong>，${when(x.auto_pass.passed_at)}<br>评分 ${num(x.auto_pass.score)}（门槛 ${num(x.auto_pass.min_score)}），自动检查标出 ${num(x.auto_pass.marks)} 处。还没有人看过；发现问题可以修改，或直接退回，已经推送的会马上撤下。</div></div>` : ""}
-        ${x.gate_status === "ready" && x.review && can ? '<p class="hint">已经通过的译文也可以再改。改完要重新复核，通过之前读者看到的还是这一版。</p>' : ""}
+        ${passed(x) ? `<div class="notice ok">${ic("check")}<div><strong>已自动通过</strong>，${when(x.auto_pass.passed_at)}<br>评分 ${num(x.auto_pass.score)}（门槛 ${num(x.auto_pass.min_score)}），自动检查标出 ${num(x.auto_pass.marks)} 处。还没有人看过。</div></div>` : ""}
         ${x.gate_status === "stale_source" ? `<div class="notice">${ic("flag")}<div>${stale(x) ? "原文已经更新，这份自动通过的旧译文仍可能在读者那里。需要的话可以退回，会马上撤下。" : "原文已经更新，这份译文不再需要复核。"}</div></div>` : ""}
         ${x.errors.length ? `<div class="notice bad">${ic("x")}<div>自动检查发现错误，不能直接通过。请修改标出的段落，或退回重新翻译。</div></div>` : ""}
         ${x.gate_status === "audit_required" ? `<div class="notice">${ic("review")}<div>正在自动检查，约一分钟后可以复核，页面会自动更新。</div></div>` : ""}
@@ -803,9 +805,9 @@
     const s = x.sections[no - 1], t = x.term_notes?.[no];
     if (!editable(x) || (note ? !t : no && !s)) return go(parent, true);
     const rev = revOf(x), old = note ? { ...t, ...rev.notes[no] } : rev.secs[no] ?? (no ? s.target.trimEnd() : x.title);
-    ctx.draw(`${navbar(note ? "修改术语注释" : no ? `修改第 ${no} 段` : "修改标题", parent)}
-      ${note ? `<p class="by" lang="en" style="margin:10px 0 16px">${esc(t.en)}</p><label class="field">译法<input id="zh" maxlength="40" value="${esc(old.zh)}"></label><label class="field">注释<textarea class="inp" id="txt" rows="5" maxlength="300">${esc(old.note)}</textarea></label><p class="hint">改译法不会自动替换正文，正文里的词要逐段修改。</p>`
-      : `${own(x) ? "" : `<div class="body-card md peek" lang="en" tabindex="0" aria-label="原文">${no ? MdLite.render(s.source) : esc(x.source_title)}</div>`}<textarea class="inp" id="txt" rows="${no ? 9 : 3}" maxlength="${no ? 40000 : 300}" aria-label="译文">${esc(old)}</textarea>${no ? '<p class="hint">星号、反引号和方括号是排版标记，请保留原有的数量和链接地址。</p>' : ""}`}
+    ctx.draw(`${navbar(note ? "修改术语注释" : no ? `修改第 ${no} 段` : "修改标题", parent, "", note ? "改译法不会自动替换正文，正文里的词要逐段修改。" : no ? "星号、反引号和方括号是排版标记，请保留原有的数量和链接地址。" : "")}
+      ${note ? `<p class="by" lang="en" style="margin:10px 0 16px">${esc(t.en)}</p><label class="field">译法<input id="zh" maxlength="40" value="${esc(old.zh)}"></label><label class="field">注释<textarea class="inp" id="txt" rows="5" maxlength="300">${esc(old.note)}</textarea></label>`
+      : `${own(x) ? "" : `<div class="body-card md peek" lang="en" tabindex="0" aria-label="原文">${no ? MdLite.render(s.source) : esc(x.source_title)}</div>`}<textarea class="inp" id="txt" rows="${no ? 9 : 3}" maxlength="${no ? 40000 : 300}" aria-label="译文">${esc(old)}</textarea>`}
       <p class="err" role="alert"></p><button class="btn wide" data-act="keep" style="margin-top:16px">完成</button>`);
     acts = {
       keep: () => {
@@ -872,7 +874,7 @@
       const name = S.user.display_name || S.user.username;
       return `<header class="top"><h1>${esc(name)}</h1><div class="eyebrow">${name !== S.user.username ? esc(S.user.username) + "，" : ""}${isAdmin() ? "管理员" : "组员"}</div></header>
         <div class="list"><div class="row"><span class="m"><span class="h">参加过的考试</span></span><span class="val">${done.length} 场</span></div><div class="row"><span class="m"><span class="h">平均得分率</span></span><span class="val">${avg === null ? "暂无成绩" : avg + "%"}</span></div></div>
-        <div class="sec"><h2>设置</h2></div><div class="list">${shell.setReminder ? `<button class="row" role="switch" aria-checked="${!!shell.reminderOn()}" data-act="remind"><span class="lead mute">${ic("bell")}</span><span class="m"><span class="h">每日文章提醒</span><span class="s">${isAdmin() ? "有新文章或需要处理的告警时在本机提醒" : "有新文章时在本机提醒，每天最多一次"}</span></span><span class="switch" aria-hidden="true"></span></button>` : ""}${window.AndroidApp ? `<button class="row" data-act="server"><span class="lead mute">${ic("server")}</span><span class="m"><span class="h">服务器地址</span><span class="s">${esc(location.host)}</span></span>${ic("next")}</button>` : ""}<button class="row" data-act="logout"><span class="lead mute">${ic("exit")}</span><span class="m"><span class="h">退出登录</span></span></button></div>${shell.version ? `<p class="hint" style="text-align:center;margin-top:20px">版本 ${esc(shell.version())}</p>` : ""}`;
+        <div class="sec"><h2>设置</h2></div><div class="list">${shell.setReminder ? `<div class="row tipped"><span class="lead mute">${ic("bell")}</span><span class="m"><span class="h">每日文章提醒${tip(`有新文章时在本机提醒，每天最多一次。${isAdmin() ? "有需要处理的告警时也会提醒。" : ""}`)}</span></span><button role="switch" aria-checked="${!!shell.reminderOn()}" aria-label="每日文章提醒" data-act="remind"><span class="switch" aria-hidden="true"></span></button></div>` : ""}${window.AndroidApp ? `<button class="row" data-act="server"><span class="lead mute">${ic("server")}</span><span class="m"><span class="h">服务器地址</span><span class="s">${esc(location.host)}</span></span>${ic("next")}</button>` : ""}<button class="row" data-act="logout"><span class="lead mute">${ic("exit")}</span><span class="m"><span class="h">退出登录</span></span></button></div>${shell.version ? `<p class="hint" style="text-align:center;margin-top:20px">版本 ${esc(shell.version())}</p>` : ""}`;
     });
   }
 
@@ -897,7 +899,7 @@
 
   /* ── 管理功能在 mobile-manage.js，用这里的基础能力，登记自己的页面 ── */
   const manage = window.MobileManage({
-    S, $, $$, app, shell, store, esc, ic, num, when, size, ansText, api, getJson, send, post, failText, toast, ask, menu, go, back, route, navbar, segs, empty, skeleton, link, plus,
+    S, $, $$, app, shell, store, esc, ic, num, when, size, ansText, api, getJson, send, post, failText, toast, ask, menu, go, back, route, navbar, tip, segs, empty, skeleton, link, plus,
     TYPE, DIFF, LETTER, answered, isAdmin, loadAll, loadHealth, quizRow, quizzesOf, answerCard, showFile, viewOf, download, contentFile, paper, redrawTabs: () => activeTab() && drawTabs(activeTab()),
     /** 登记当前页面的点击、输入处理和离开时的清理；sync 在有新内容或下拉刷新时调用。 */
     page({ on = {}, input = null, change = null, leave = null, sync: again = null }) { acts = on; app.oninput = input; app.onchange = change; onSync = again; cleanup = () => { acts = {}; app.oninput = app.onchange = null; leave?.(); }; },
