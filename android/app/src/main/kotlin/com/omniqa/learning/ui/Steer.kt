@@ -1,5 +1,8 @@
 package com.omniqa.learning.ui
 
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,7 +82,7 @@ import kotlinx.serialization.Serializable
 
 @Composable private fun StageTag(stage: String?, auto: Boolean = false) = if (stage == "ready" && auto) Tag("自动通过", palette.good) else Tag(Stage.label(stage), when (stage) { "ready" -> palette.good; "review" -> palette.accent; "blocked" -> palette.bad; else -> palette.soft })
 
-fun Steer.facts(x: SteerItem, withTopic: Boolean = false) = listOfNotNull(Level5.name(x.level), if (withTopic) topic(x.topicId)?.name else null, direction(x), x.source, x.minutes?.let { "约\u00a0${it.toInt()}\u00a0分\u2060钟" }).filter { it.isNotBlank() }.joinToString(" · ")
+fun Steer.facts(x: SteerItem, withTopic: Boolean = false) = listOfNotNull(Level5.name(x.level), if (withTopic) topic(x.topicId)?.name else null, direction(x), x.source, x.minutes?.let { "约\u00a0${it.toInt()}\u00a0分\u2060钟" }).filter { it.isNotBlank() }.joinToString("\u00a0· ")
 
 /** 学习安排各页的外层：没有数据时先取，不支持时说明原因。 */
 @Composable fun SteerGate(title: String, content: @Composable (Steer) -> Unit) {
@@ -111,8 +114,8 @@ fun Steer.facts(x: SteerItem, withTopic: Boolean = false) = listOfNotNull(Level5
             block("figures", 10.dp) {
                 fun n(vararg k: String) = q.count { it.stage in k }
                 val wait = n("review", "blocked")
-                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-                    val w = Modifier.weight(1f)
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(10.dp)) {
+                    val w = Modifier.weight(1f).fillMaxHeight()
                     Figure(if (s.enabled == true) s.publishAt.orEmpty() else "未开启", if (s.enabled == true) s.nextDay?.let { PushDay.parts(it.day) }?.let { "下次 ${it.month}月${it.day}日" } ?: "推送时间" else "每日推送", w)
                     Figure("${n("ready")}", "篇可发布", w)
                     if (wait > 0) Figure("$wait", "篇等你复核", w, palette.accent) { reviews() } else Figure("${n("checking", "translating", "queued")}", "篇在翻译", w)
@@ -154,7 +157,7 @@ fun Steer.facts(x: SteerItem, withTopic: Boolean = false) = listOfNotNull(Level5
 private suspend fun attemptShow(model: AppModel, job: suspend () -> Unit) { try { job() } catch (e: Exception) { model.handle(e) } }
 
 @Composable private fun Figure(big: String, small: String, modifier: Modifier, tint: Color? = null, click: (() -> Unit)? = null) = Card(modifier, 14.dp, click = click) {
-    Text(big, style = Type.title2, color = tint ?: palette.text, maxLines = 1); Text(small, style = Type.foot, color = tint ?: palette.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(big, style = Type.title2, color = tint ?: palette.text, maxLines = 1); Text(small, style = Type.foot, color = tint ?: palette.soft, maxLines = 2)
 }
 
 @Composable private fun androidx.compose.foundation.layout.RowScope.Queued(s: Steer, x: SteerItem, at: Int, group: String) {
@@ -361,7 +364,7 @@ private suspend fun attemptShow(model: AppModel, job: suspend () -> Unit) { try 
                     Column(Modifier.weight(1f), Arrangement.spacedBy(5.dp)) {
                         Text(x.name, style = Type.head.copy(textDecoration = if (gone) TextDecoration.LineThrough else null), color = if (gone) palette.soft else palette.text)
                         if (x.titleZh.filled != null && x.titleZh != x.title) Text(x.title, style = Type.foot, color = palette.soft)
-                        Text(listOfNotNull(x.level?.let { Level5.name(it) }, s.topic(x.topicId)?.name, x.source, x.minutes?.let { "约 ${it.toInt()} 分钟" }, x.publishedAt?.let { "${it.take(10)} 发表" }).filter { it.isNotBlank() }.joinToString(" · "), style = Type.foot, color = palette.soft)
+                        Text(listOfNotNull(x.level?.let { Level5.name(it) }, s.topic(x.topicId)?.name, x.source, x.minutes?.let { "约 ${it.toInt()} 分钟" }, x.publishedAt?.let { "${it.take(10)} 发表" }).filter { it.isNotBlank() }.joinToString("\u00a0· "), style = Type.foot, color = palette.soft)
                         (x.summary.filled ?: x.excerpt.filled)?.let { Text(it, style = Type.sub, color = palette.soft, maxLines = 4, overflow = TextOverflow.Ellipsis) }
                     }
                     if (!gone) Chevron()

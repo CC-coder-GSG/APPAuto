@@ -208,7 +208,7 @@ private enum class BookAsk { Send, Pause, Stop, Drop }
     Page("${at + 1} / ${b.parts.size}", state = kept("scroll") { LazyListState() }, actions = { IconBtn(Glyph.Up, "上一节", enabled = at > 0) { go(b.parts[at - 1].start) }; IconBtn(Glyph.Down, "下一节", enabled = at < b.parts.size - 1) { go(b.parts[at + 1].start) } }) {
         block("head", 4.dp) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(listOfNotNull(p.chapter.filled, "${p.minutes} 分钟").joinToString(" · "), style = Type.foot, color = palette.soft)
+                Text(listOfNotNull(p.chapter.filled, "${p.minutes} 分钟").joinToString("\u00a0· "), style = Type.foot, color = palette.soft)
                 Text(p.title, Modifier.semantics { heading() }, style = Type.title)
                 p.tag?.let { Spread { Tag(it.first, it.second.color); if (p.locked) Tip("已经导入，正文有错请到“复核”里修改。") } }
             }

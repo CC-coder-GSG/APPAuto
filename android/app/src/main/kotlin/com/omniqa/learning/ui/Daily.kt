@@ -1,5 +1,12 @@
 package com.omniqa.learning.ui
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -72,7 +79,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable fun RowScope.DailyRow(x: DailyCard, today: String?) {
-    RowText(x.title, listOf(When.day(x.day, today), x.topic, x.meta).joinToString(" · "), modifier = Modifier.weight(1f))
+    RowText(x.title, listOf(When.day(x.day, today), x.topic, x.meta).joinToString("\u00a0· "), modifier = Modifier.weight(1f))
     if (x.read || x.id in LocalModel.current.readIds) Glyph(Glyph.Done, 21.dp, palette.good, label = "已读") else Chevron()
 }
 
@@ -120,6 +127,7 @@ import kotlinx.coroutines.launch
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     StatusIcons(light = !gone)
     Box(Modifier.fillMaxSize().background(p.canvas)) {
+        HoldArt(state)
         LazyColumn(Modifier.fillMaxSize().testTag("page"), state) {
             item(key = "hero") {
                 Box(Modifier.fillMaxWidth()) {
@@ -165,7 +173,7 @@ import kotlinx.coroutines.launch
     var pair by remember { mutableStateOf(prefs.getBoolean("readerPair", false)) }
     var size by remember { mutableIntStateOf(prefs.getInt("readerSize", 0)) }
     var why by kept("why") { mutableStateOf(false) }
-    var reminder by remember { mutableStateOf(Reminder.isOn(model.store)) }
+    var reminder by remember { mutableStateOf(Reminder.isOn(context, model.store)) }
     val turnOn = rememberReminder { reminder = it; model.toast = if (it) "有新文章时会提醒你" else "请在系统“设置”里允许通知" }
 
     // 读到文末才算已读；保存失败时下次读到末尾会再试
@@ -228,7 +236,10 @@ import kotlinx.coroutines.launch
     }
 }
 
-@Composable private fun SizeBtn(text: String, label: String, enabled: Boolean, size: Int, click: () -> Unit) = Box(contentAlignment = Alignment.Center) { IconBtn(Glyph.Minus, label, enabled = enabled, tint = Color.Transparent, onClick = click); Text(text, style = Type.body.semi().copy(fontSize = androidx.compose.ui.unit.TextUnit(size.toFloat(), androidx.compose.ui.unit.TextUnitType.Sp)), color = palette.text.copy(alpha = if (enabled) 1f else 0.35f)) }
+@Composable private fun SizeBtn(text: String, label: String, enabled: Boolean, size: Int, click: () -> Unit) =
+    Box(Modifier.size(46.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = click).clearAndSetSemantics { contentDescription = label; role = Role.Button; if (!enabled) disabled(); onClick { click(); true } }, Alignment.Center) {
+        Text(text, style = Type.body.semi().copy(fontSize = androidx.compose.ui.unit.TextUnit(size.toFloat(), androidx.compose.ui.unit.TextUnitType.Sp)), color = palette.text.copy(alpha = if (enabled) 1f else 0.35f))
+    }
 
 @Composable private fun Credit(a: DailyArticle, read: Boolean) {
     val open = LocalUriHandler.current

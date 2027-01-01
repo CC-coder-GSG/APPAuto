@@ -34,7 +34,7 @@ import kotlinx.serialization.Serializable
 
 @Composable fun RowScope.ContentRow(c: LearnContent) {
     val model = LocalModel.current
-    val note = listOf(if (c.published) c.creatorName else "草稿，只有你能看到", When.text(c.createdAt), if (c.files.isEmpty()) "" else "${c.files.size} 个附件", if (model.quizzesOf(c.id).isEmpty()) "" else "有随课答题").filter { it.isNotEmpty() }.joinToString(" · ")
+    val note = listOf(if (c.published) c.creatorName else "草稿，只有你能看到", When.text(c.createdAt), if (c.files.isEmpty()) "" else "${c.files.size} 个附件", if (model.quizzesOf(c.id).isEmpty()) "" else "有随课答题").filter { it.isNotEmpty() }.joinToString("\u00a0· ")
     Lead(if (c.isCourse) Glyph.Book else Glyph.File, palette.soft)
     RowText(c.title, note, c.description, Modifier.weight(1f))
     Chevron()
@@ -95,7 +95,7 @@ import kotlinx.serialization.Serializable
         busy = true
         model.scope.launch { if (model.act(said) { job(); model.refresh() } && leave) model.close(Route.Content(id)); busy = false }
     }
-    ArtPage(0, c.id, (if (c.isCourse) "课程" else "资料") + (if (c.published) "" else "，草稿"), c.title, listOf(c.creatorName, When.text(c.createdAt)).filter { it.isNotEmpty() }.joinToString(" · ")) {
+    ArtPage(0, c.id, (if (c.isCourse) "课程" else "资料") + (if (c.published) "" else "，草稿"), c.title, listOf(c.creatorName, When.text(c.createdAt)).filter { it.isNotEmpty() }.joinToString("\u00a0· ")) {
         c.description.filled?.let { block("about", 8.dp) { Text(it, color = palette.soft) } }
         c.body.filled?.let { block("body", 20.dp) { Card { MarkdownText(it) } } }
         val url = c.resourceUrl.webUrl

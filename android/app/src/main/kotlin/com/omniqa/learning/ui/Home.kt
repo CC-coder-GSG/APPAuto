@@ -1,5 +1,6 @@
 package com.omniqa.learning.ui
 
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -180,7 +181,7 @@ import kotlin.math.roundToInt
         block(top = 12.dp) {
             Card { Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(58.dp).clip(CircleShape).background(palette.accent), Alignment.Center) { Text(u.name.take(1), style = Type.title2, color = palette.onAccent) }
-                Column { Text(u.name, style = Type.title3); Text(listOfNotNull(u.username.takeIf { it != u.name }, if (u.isAdmin) "管理员" else "组员").joinToString(" · "), style = Type.sub, color = palette.soft) }
+                Column { Text(u.name, style = Type.title3); Text(listOfNotNull(u.username.takeIf { it != u.name }, if (u.isAdmin) "管理员" else "组员").joinToString("\u00a0· "), style = Type.sub, color = palette.soft) }
             } }
         }
         block(top = 16.dp) {
@@ -206,8 +207,9 @@ import kotlin.math.roundToInt
 @Composable private fun ReminderCard() {
     val context = LocalContext.current
     val model = LocalModel.current
-    var on by remember { mutableStateOf(Reminder.isOn(model.store)) }
+    var on by remember { mutableStateOf(Reminder.isOn(context, model.store)) }
     var denied by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) { on = Reminder.isOn(context, model.store); if (on) denied = false; onPauseOrDispose {} } // 可能刚从系统设置回来
     val turnOn = rememberReminder { on = it; denied = !it }
     val tip = "有新文章时在本机提醒，每天最多一次。" + (if (model.user?.isAdmin == true) "有需要处理的告警时也会提醒。" else "") + "时间由系统安排，可能晚于发布时间。"
     Group(error = if (denied) "通知权限已关闭，请在系统“设置”里允许后再打开。" else null) { SwitchRow("每日文章提醒", on, tip) { if (it) turnOn() else { Reminder.turnOff(context, model.store); on = false } } }

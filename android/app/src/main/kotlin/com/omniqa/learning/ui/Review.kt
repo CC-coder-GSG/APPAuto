@@ -198,7 +198,7 @@ private sealed interface Edit { data object Title : Edit; data class Section(val
     Text(draft.sections[0] ?: x.title, Modifier.semantics { heading() }, style = Type.title)
     val lesson = x.kind == ReviewKind.Lesson
     Text(if (lesson) "团队自编课程" else if (x.kind == ReviewKind.Original) "原文，未翻译" else x.sourceTitle, style = Type.sub, color = palette.soft)
-    Text(listOfNotNull(if (lesson) null else x.sourceAuthor.filled, "版本 ${x.translationVersion}", x.revisedBy?.let { "$it 修改" }).joinToString(" · "), style = Type.foot, color = palette.soft)
+    Text(listOfNotNull(if (lesson) null else x.sourceAuthor.filled, "版本 ${x.translationVersion}", x.revisedBy?.let { "$it 修改" }).joinToString("\u00a0· "), style = Type.foot, color = palette.soft)
     val url = x.sourceUrl.webUrl
     if (x.isEditable || url != null) Spread { if (x.isEditable) Btn("修改标题", look = Look.Soft, icon = Glyph.Pencil, small = true, onClick = retitle); if (url != null) Btn("查看原文", look = Look.Plain, icon = Glyph.Link, small = true) { runCatching { open(url) } } }
     x.review?.let { r -> Notice(if (r.allowed) Glyph.Done else Glyph.Close, "${r.reviewer} ${if (r.allowed) "已通过" else "已退回"}，${When.text(r.reviewedAt)}\n${r.reason}", if (r.allowed) palette.good else palette.bad) }

@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
             rows(items, "pushed", { it.id }, 8.dp, { model.reading = emptyList(); model.push(Route.Read(it.articleId)) }) { x ->
                 Column(Modifier.weight(1f), Arrangement.spacedBy(7.dp)) {
                     Text(x.title, style = Type.head.copy(textDecoration = if (x.withdrawn) TextDecoration.LineThrough else null), color = if (x.withdrawn) palette.soft else palette.text)
-                    Text(listOfNotNull(PushDay.name(x.day), s.topic(x.topicId)?.name, x.source.filled).joinToString(" · "), style = Type.foot, color = palette.soft)
+                    Text(listOfNotNull(PushDay.name(x.day), s.topic(x.topicId)?.name, x.source.filled).joinToString("\u00a0· "), style = Type.foot, color = palette.soft)
                     if (x.withdrawn && x.reason.filled != null) Text("${x.withdrawnBy.orEmpty()}：${x.reason}", style = Type.foot, color = palette.soft)
                     if (x.withdrawn || x.revision != null || x.isUnseen) Tags { if (x.withdrawn) Tag("已撤下", palette.bad); if (x.revision != null) Tag("有修改稿", palette.accent); if (x.isUnseen) Tag("没有人工复核") }
                 }

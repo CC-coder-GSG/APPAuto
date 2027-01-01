@@ -47,10 +47,13 @@ class Reminder : JobService() {
     companion object {
         private const val JOB = 905
 
-        fun isOn(store: Store) = store.prefs.getBoolean("reminder", false)
+        private fun wanted(store: Store) = store.prefs.getBoolean("reminder", false)
+        private fun allowed(c: Context) = c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+        /** 在系统设置里关掉通知后算关；重新允许就恢复，不用再开一次。 */
+        fun isOn(c: Context, store: Store) = wanted(store) && allowed(c)
         /** 系统允许通知才打开。 */
         fun turnOn(c: Context, store: Store): Boolean {
-            if (!c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) return false
+            if (!allowed(c)) return false
             store.prefs.edit().putBoolean("reminder", true).apply()
             schedule(c)
             return true
@@ -62,7 +65,7 @@ class Reminder : JobService() {
 
         fun schedule(c: Context) {
             val jobs = c.getSystemService(JobScheduler::class.java) ?: return
-            if (!isOn(App.model(c).store)) return
+            if (!wanted(App.model(c).store)) return
             val wait = next(Instant.now()).toEpochMilli() - System.currentTimeMillis()
             jobs.schedule(JobInfo.Builder(JOB, ComponentName(c, Reminder::class.java)).setMinimumLatency(wait.coerceAtLeast(1000)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build())
         }
@@ -94,7 +97,7 @@ class Reminder : JobService() {
 
         suspend fun check(c: Context, model: AppModel) {
             val store = model.store
-            if (!isOn(store) || model.api.token == null) return
+            if (!isOn(c, store) || model.api.token == null) return
             val daily = attempt { model.api.get<Today>("/daily-articles/today") }
             val x = daily?.items?.firstOrNull { !it.read }
             if (x != null && daily.today != null && store.prefs.getString("notified", null) != daily.today) {

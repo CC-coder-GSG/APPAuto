@@ -17,7 +17,11 @@ import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -48,6 +52,12 @@ val ArtLook.colors: List<Color> get() = TopicArt.inks[ink].map { Color(0xFF00000
     Box(modifier.background(Brush.verticalGradient(listOf(c[2], c[1], c[0]))).clearAndSetSemantics { }) {
         key(look) { AndroidView({ ArtSurface(it, look, abs(id) * 13 % 97) }, Modifier.fillMaxSize(), update = { it.running(running) }) }
     }
+}
+
+/** 页面滑动时画面先停住，把资源让给滑动，停下后接着动。 */
+@Composable fun HoldArt(state: LazyListState) {
+    LaunchedEffect(state) { snapshotFlow { state.isScrollInProgress }.collect { ArtGpu.held = it } }
+    DisposableEffect(state) { onDispose { ArtGpu.held = false } }
 }
 
 /** 画面上放文字时，从下往上压暗，保证可读。 */
@@ -94,13 +104,18 @@ private object ArtGpu {
     private var idle: EGLSurface = EGL14.EGL_NO_SURFACE
     private var dead = false
     private var ticking = false
+    private var clock = 0L
+    private var last = 0L
+    @Volatile var held = false
     private val rgb = TopicArt.inks.map { c -> FloatArray(15) { i -> (c[i / 3] shr (16 - i % 3 * 8) and 255) / 255f } }
     private val triangle = ByteBuffer.allocateDirect(24).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(floatArrayOf(-1f, -1f, 3f, -1f, -1f, 3f)); position(0) }
     private val tick = object : Runnable {
         override fun run() {
             val began = SystemClock.uptimeMillis()
             var any = false
-            for (t in targets) if (t.running) { any = true; paint(t) }
+            if (!held) clock += (began - last).coerceAtMost(100) // 停住的时间不算，接着动时不会跳
+            last = began
+            for (t in targets) if (t.running) { any = true; if (!held) paint(t) }
             ticking = any
             val used = SystemClock.uptimeMillis() - began
             if (any) thread.postDelayed(this, (33 - used).coerceAtLeast(used).coerceIn(12, 500)) // 约 30 帧；机器慢时最多占一半时间，把资源留给操作
@@ -164,7 +179,7 @@ private object ArtGpu {
         GLES20.glViewport(0, 0, t.width, t.height)
         GLES20.glUseProgram(p.id)
         GLES20.glUniform2f(p.size, t.width.toFloat(), t.height.toFloat())
-        GLES20.glUniform1f(p.time, 20 + SystemClock.uptimeMillis() % 3_600_000 / 1000f + t.seed)
+        GLES20.glUniform1f(p.time, 20 + clock % 3_600_000 / 1000f + t.seed)
         GLES20.glUniform3fv(p.ink, 5, rgb[t.look.ink], 0)
         GLES20.glEnableVertexAttribArray(0)
         GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, triangle)

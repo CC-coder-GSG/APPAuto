@@ -145,6 +145,7 @@ fun Modifier.page() = fillMaxWidth().wrapContentWidth().widthIn(max = 720.dp).fi
     Column(Modifier.fillMaxSize().backdrop(!scrolled)) {
         TopBar(if (headed && !scrolled) "" else title, tip, large = large, close = close, onBack = onBack, scrolled = scrolled, actions = actions)
         Refreshing(refresh, Modifier.weight(1f)) {
+            HoldArt(state)
             LazyColumn(Modifier.fillMaxSize().testTag("page"), state) {
                 if (subtitle != null) item(key = "subtitle") { Text(subtitle, Modifier.page().padding(start = 2.dp), style = Type.sub, color = p.soft) }
                 content()

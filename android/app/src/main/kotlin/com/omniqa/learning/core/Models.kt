@@ -149,7 +149,7 @@ val Answer?.orNone get() = this ?: Answer.None
     val reason: String? = null, val read: Boolean = false,
 ) {
     /** 时长和难度里加了不换行的标记，免得“初级”拆成两行。 */
-    val meta get() = listOf(source, "约\u00a0${max(1, minutes ?: 1)}\u00a0分\u2060钟", LEVELS.getOrNull(difficulty ?: 0).orEmpty().toList().joinToString("\u2060")).filter { it.isNotEmpty() }.joinToString(" · ")
+    val meta get() = listOf(source, "约\u00a0${max(1, minutes ?: 1)}\u00a0分\u2060钟", LEVELS.getOrNull(difficulty ?: 0).orEmpty().toList().joinToString("\u2060")).filter { it.isNotEmpty() }.joinToString("\u00a0· ")
 
     companion object { val LEVELS = listOf("", "入门", "初级", "中级", "高级", "专家") }
 }
@@ -266,7 +266,7 @@ data class Feature(val route: Route, val topic: Int, val artId: Int, val tag: St
     constructor(x: DailyCard, tag: String) : this(Route.Daily(x.id), x.topicId ?: 0, x.id, tag, x.topic, x.title, x.reason, x.meta, x.read)
     constructor(c: LearnContent, tag: String) : this(
         Route.Content(c.id), 0, c.id, tag, if (c.isCourse) "课程" else "资料", c.title, c.description,
-        listOf(c.creatorName, if (c.files.isEmpty()) "" else "${c.files.size} 个附件").filter { it.isNotEmpty() }.joinToString(" · "),
+        listOf(c.creatorName, if (c.files.isEmpty()) "" else "${c.files.size} 个附件").filter { it.isNotEmpty() }.joinToString("\u00a0· "),
     )
 
     companion object {

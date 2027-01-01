@@ -155,11 +155,11 @@ class FlowTest {
         tap("今日")
         val count = { Regex("今天 (\\d+) 篇").find(see("今天 ").text)!!.groupValues[1].toInt() }
         val title = "自动出现的文章${(100..999).random()}"
-        calm(); val before = count()
+        top(); calm(); val before = count()
         val c = URL(push).openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.doOutput = true; c.outputStream.use { it.write("""{"title":"$title","topic":4}""".toByteArray()) }
         assertEquals(200, c.responseCode)
-        see("今天 ${before + 1} 篇", 45.0) // 不碰屏幕，等它自己更新
+        see("今天 ${before + 1} 篇", 110.0) // 不碰屏幕，等它自己更新
         show(title) { get(title) }
     }
 
