@@ -45,6 +45,13 @@ const base = (over = {}) => ({ supported: true, enabled: true, paused: null, dai
       assert.equal(writes.length, 2); assert.deepEqual(writes[0], writes[1]); assert.deepEqual({ ...writes[1][2], set_id: 0 }, { set_id: 0, title: '第一周', issues: [1, 53], per_article: 2, kinds: ['fill_blank'] }); assert.match(writes[1][2].set_id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
       t = await text(); assert.ok(t.includes('排队中') && t.includes('正在出题')); assert.equal(await page.locator('#qaiUse').count(), 0);
     },
+    async '书的章节：写明主题和第几节，一次选中整章，不超过 20 篇'() {
+      const part = (id, chapter) => ({ id, day: '2027-01-05', topic_id: 7, title: '节' + id, questions: 0, read_count: 1, book: { no: id, total: 60, theme: '入门' + EVIL, title: '某书', chapter: chapter + EVIL } });
+      const s = { d: base(), arts: [...[1, 2, 3].map((i) => part(i, '第1章')), ...Array.from({ length: 21 }, (_, i) => part(i + 4, '第2章')), { id: 40, day: '2027-01-04', topic_id: 1, title: '普通文章', questions: 0, read_count: 1 }] }, { page, text, clean } = await open(s, 390);
+      await page.click('[data-new]'); await page.waitForSelector('.chs'); assert.equal(await page.locator('[data-chapter]').count(), 2); assert.ok((await text()).includes('第 3 节，1 / 6 人读完')); await clean();
+      await page.click('[data-chapter="0"]'); assert.ok((await text()).includes('3 篇，最多 9 道题')); assert.ok(await page.isChecked('#qaiA2')); assert.equal(await page.getAttribute('[data-chapter="0"]', 'aria-pressed'), 'true');
+      await page.click('[data-chapter="1"]'); assert.ok((await page.evaluate(() => window.said.at(-1)[0])).includes('最多选 20 篇')); assert.ok(!(await page.isChecked('#qaiA4'))); await page.click('[data-chapter="0"]'); assert.ok((await text()).includes('先选文章'));
+    },
     async '逐题挑选后导入草稿；重试说明会再花钱；导入后不能再动'() {
       const s = { d: base({ items: [set('s1', { failed: 1 })] }), x: { ...set('s1', { failed: 1 }), parts: [part(1, { questions: [q(11), q(12, 'multiple_choice'), q(13, 'fill_blank')], rejected: ['依据不在原文' + EVIL], withdrawn: true }), part(2, { status: 'unknown' })] } }, { page, writes, text, clean } = await open(s, 390);
       await clean(); assert.ok((await text()).includes('6 人里 4 人读完，建议都读完再开始答题')); await page.click('[data-open=s1]'); await page.waitForSelector('.qai-part'); const t = await text(); for (const x of ['3 道，另有 1 道不合格已去掉', '已经撤下', '可能已经计费', '参考答案：边界值', '选用 3 道，每道 10 分']) assert.ok(t.includes(x), x); await clean();

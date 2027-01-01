@@ -362,7 +362,7 @@ window.MobileManage = function (M) {
     S.steerMode ||= "zh";
     function paint() {
       const m = !x.original && x.sections.length, mode = x.original ? "zh" : S.steerMode, pos = st.d.queue.findIndex((q) => q.article_id === id), planned = x.issue?.status === "planned", same = (s) => s.en.trim() === s.zh.trim();
-      const state = x.issue?.status === "published" ? "已经推送过" : planned ? `${pos < 0 ? "已排入" : `已排在第 ${pos + 1} 篇`}${x.issue.picked_by ? `，${esc(x.issue.picked_by)} 指定` : "，系统自动选"}` : !x.sections.length ? (x.original ? "中文文章，不用翻译。排入后复核通过就会推送" : `还没有翻译。排入后先翻译，${st.d.auto?.score ? "复核通过或达到自动通过门槛" : "你复核通过"}才会推送`) : x.gate === "ready" ? (x.auto ? "已自动通过，还没有人看过，排入后可直接推送" : "已通过复核，排入后可直接推送") : x.original ? "中文原文，复核通过才会推送" : "已译好，复核通过才会推送";
+      const state = x.issue?.status === "published" ? "已经推送过" : planned ? `${pos < 0 ? "已排入" : `已排在第 ${pos + 1} 篇`}${x.issue.picked_by ? `，${esc(x.issue.picked_by)} 指定` : "，系统自动选"}` : !x.sections.length ? (x.original ? "不用翻译。排入后复核通过就会推送" : `还没有翻译。排入后先翻译，${st.d.auto?.score ? "复核通过或达到自动通过门槛" : "你复核通过"}才会推送`) : x.gate === "ready" ? (x.auto ? "已自动通过，还没有人看过，排入后可直接推送" : "已通过复核，排入后可直接推送") : x.original ? "直接用原文，复核通过才会推送" : "已译好，复核通过才会推送";
       const body = !x.sections.length ? `<div class="md" ${x.original ? "" : 'lang="en"'}>${MdLite.render(String(x.body || ""))}</div>${x.truncated ? '<p class="hint">文章很长，这里只显示前面一部分，其余请打开网页看</p>' : ""}` : x.sections.map((s) => (mode === "pair" && !same(s) ? `<div class="md">${MdLite.render(s.zh)}</div><div class="src"><div class="md" lang="en">${MdLite.render(s.en)}</div></div>` : `<div class="md" ${mode === "en" ? 'lang="en"' : ""}>${MdLite.render(mode === "en" ? s.en : s.zh)}</div>`)).join("");
       const check = ["review", "blocked"].includes(x.gate) || (x.gate === "ready" && x.auto), pin = !x.issue || (planned && !x.issue.picked_by);
       app.className = "no-tabs has-actions";
@@ -451,7 +451,7 @@ window.MobileManage = function (M) {
       const n = f.pick.length; app.className = "no-tabs has-actions";
       ctx.draw(`${navbar("出一份题", "/steer/quiz")}<label class="field">名称<input id="q-title" maxlength="100" value="${esc(f.title)}"></label><div class="list">${pickRow("q-per", "每篇出几道", [1, 2, 3, 4, 5, 6, 8, 10].map((i) => [i, `${i} 道`]), f.per)}</div>
         <div class="sec"><h2>题型</h2></div><div class="list">${Object.entries(Q.KINDS).map(([k, t]) => box("kind", k, f.kinds.includes(k), t)).join("")}</div>
-        <div class="sec"><h2>学过的文章</h2><span>已选 ${n} 篇，最多 20 篇</span></div><div class="list">${a.items.map((x) => box("pick", x.id, f.pick.includes(x.id), esc(x.title), `${P.name(x.day)} · ${num(x.read_count)} / ${num(a.members)} 人读完${x.questions ? ` · 出过 ${num(x.questions)} 道` : ""}`)).join("")}</div>
+        <div class="sec"><h2>学过的文章</h2><span>已选 ${n} 篇，最多 20 篇</span></div><div class="list">${a.items.map((x) => box("pick", x.id, f.pick.includes(x.id), esc(x.title), `${x.book ? `${esc(x.book.theme)} · 第 ${num(x.book.no)} 节 · ` : ""}${P.name(x.day)} · ${num(x.read_count)} / ${num(a.members)} 人读完${x.questions ? ` · 出过 ${num(x.questions)} 道` : ""}`)).join("")}</div>
         ${a.items.length < a.total ? '<button class="btn quiet wide" data-act="more" style="margin-top:14px">更早的文章</button>' : ""}
         <p class="hint">每道题都要能在文章里找到依据，找不到的会自动去掉，所以可能比要求的少。</p>
         <div class="actions"><div><p class="state">${esc(Q.trouble(qz.d) || Q.cost(qz.d, n))}</p><button class="btn fit" data-act="save" ${n && f.kinds.length && !Q.trouble(qz.d) ? "" : "disabled"}>开始出题</button></div></div>`);

@@ -185,7 +185,7 @@ struct SteerArticle: Codable {
         if issue?.status == "planned" { return (at.map { "已排在第 \($0 + 1) 篇" } ?? "已排入") + (issue?.pickedBy.map { "，\($0) 指定" } ?? "，系统自动选") }
         if sections.isEmpty { return original == true ? "中文文章，不用翻译。排入后复核通过就会推送" : "还没有翻译。排入后先翻译，\(autoOn ? "复核通过或达到自动通过门槛" : "你复核通过")才会推送" }
         if gate == "ready" { return auto == true ? "已自动通过，还没有人看过，排入后可直接推送" : "已通过复核，排入后可直接推送" }
-        return original == true ? "中文原文，复核通过才会推送" : "已译好，复核通过才会推送"
+        return original == true ? "直接用原文，复核通过才会推送" : "已译好，复核通过才会推送"
     }
 }
 

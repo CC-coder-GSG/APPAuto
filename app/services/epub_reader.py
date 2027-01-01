@@ -18,6 +18,7 @@ from xml.etree import ElementTree
 MAX_FILES, MAX_TOTAL, MAX_TEXT, MAX_IMAGE = 20_000, 600 * 1024 * 1024, 20 * 1024 * 1024, 15 * 1024 * 1024
 MAX_BLOCKS, MAX_BLOCK_CHARS, MAX_DEPTH = 60_000, 20_000, 60
 GOAL, LIMIT = 10.0, 15.0  # 一节大约读 10 分钟，最长 15 分钟
+SHORT, STRETCH = 3.0, 18.0  # 不到 3 分钟的碎片并进同一章的邻居，合起来不超过 18 分钟
 ZH_SPEED, EN_SPEED = 400.0, 1100.0  # 每分钟字符数，与 QA Learn 的算法一致
 IMAGE_HOST = "https://book.invalid/"  # 正文里的图片先写成占位网址，显示时再换成带签名的地址
 
@@ -575,12 +576,62 @@ def _read(z: _Zip, save_image: Callable[[str, bytes], None], prefix: str) -> dic
 
 
 # ── 分节 ─────────────────────────────────────
+PART = re.compile(r"^(第\s*[零一二三四五六七八九十百\d]+\s*(部分|篇|编|卷|部|单元)|[上中下]\s*(篇|卷|编|部)|part\s+([ivxlc]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b)", re.I)
 NOT_BODY = re.compile(r"^(封面|封底|扉页|书名页?|版权(页|信息|声明)?|目录|总目录|献辞|题献|致谢|鸣谢|贡献者|许可证|索引|术语索引|参考文献|参考资料|作者简介|译者简介|关于作者|广告|前折页|后折页|图书在版编目.*|"
-                      r"cover|title ?page|copyright.*|contents|table of contents|dedication|acknowledge?ments?|index|bibliography|references|about the authors?|contributors|license|colophon|praise.*)$", re.I)
+                      r"cover|title ?page|copyright.*|contents|table of contents|dedication|acknowledge?ments?|index|bibliography|references|about the authors?|contributors|license|colophon|praise.*|foreword.*|序言?|序[一二三四五六]|(推荐|译者|作者|总|自|代|再版|中文版).{0,8}序.{0,20}|译序|.{2,30} 序)$", re.I)
+
+
+def _by_chapter(marks: list[tuple[int, int, str]], ends: list[int], mins: Callable[[int, int], float]) -> list[tuple[int, int, str]]:
+    """让最外层都是“章”：拆掉“第一部分”“第二篇”，以及把整本书包在里面的总标题，它们下面的各章提上来。"""
+    whole = mins(0, ends[-1]) or 1
+    for _ in range(4):
+        out: list[tuple[int, int, str]] = []
+        k, changed = 0, False
+        while k < len(marks):
+            a, level, name = marks[k]
+            j = k + 1
+            while j < len(marks) and marks[j][1] > level:
+                j += 1
+            kids = marks[k + 1:j]
+            if kids:
+                up = min(m[1] for m in kids)
+                wraps = mins(a, ends[j - 1]) > whole * 0.8 and (sum(m[1] == up for m in kids) >= 3 or any(m[1] == up and PART.match(m[2].strip()) for m in kids))
+                if PART.match(name.strip()) or wraps:
+                    changed = True
+                    kids = [(s, n - up + level, t) for s, n, t in kids]
+                    if mins(a, kids[0][0]) < 2:  # 部分前面的几句话，跟着第一章走
+                        kids[0] = (a, level, kids[0][2])
+                    else:
+                        out.append((a, level, name))
+                    out += kids
+                    k = j
+                    continue
+            out += marks[k:j]
+            k = j
+        marks = out
+        ends = [m[0] for m in marks[1:]] + [ends[-1]]
+        if not changed:
+            break
+    return marks
+
+
+def _title(names: list[str]) -> str:
+    names = [n for k, n in enumerate(names) if n and n not in names[:k]]
+    cut = [re.fullmatch(r"(.*)（(\d+)/(\d+)）", n) for n in names]
+    if len(names) > 1 and all(cut) and len({m[1] for m in cut}) == 1 and len(names) == int(cut[0][3]):
+        return cut[0][1]  # 切开的几块又合回来了
+    title = "、".join(names)
+    if len(title) > 40 and len(names) > 1:
+        k = 1
+        while len("、".join(names[:k + 1])) <= 30:
+            k += 1
+        title = "、".join(names[:k]) + "等"
+    return (title or "未命名")[:200]
 
 
 def split(blocks: list[dict], toc: dict[int, tuple[int, str]], zh: bool) -> list[dict]:
-    """先按目录和标题切成小段，再把同一章里相邻的短段合起来，太长的按段落切开。"""
+    """分节的规则：一节只讲一章里连着的内容，不跨章；先按目录和标题切成小段，同一章里相邻的短段合起来，
+    太长的在段落之间切开，不留不到 3 分钟的碎片。所有小节首尾相接，按顺序读就是整本书。"""
     size = [size_of(b["md"], zh) for b in blocks]
     total = [0]
     for n in size:
@@ -602,18 +653,26 @@ def split(blocks: list[dict], toc: dict[int, tuple[int, str]], zh: bool) -> list
                 marks.append((i, depth + 1, b["title"]))
     if not marks or marks[0][0] > 0:
         marks.insert(0, (0, 1, blocks[0].get("title") or "开头"))
+    marks = _by_chapter(marks, [m[0] for m in marks[1:]] + [len(blocks)], mins)
     ends = [m[0] for m in marks[1:]] + [len(blocks)]
     out: list[dict] = []
 
     def emit(a: int, b: int, names: list[str]) -> None:
-        names = [n for k, n in enumerate(names) if n and n not in names[:k]]
-        title = "、".join(names)
-        if len(title) > 40 and len(names) > 1:
-            k = 1
-            while len("、".join(names[:k + 1])) <= 30:
+        out.append({"start": a, "end": b, "names": names})
+
+    def tidy(first: int) -> None:
+        """一章分好以后，把太短的并进前后较短的那一节。"""
+        k = first
+        while k < len(out):
+            p = out[k]
+            near = [i for i in (k - 1, k + 1) if first <= i < len(out) and mins(min(p["start"], out[i]["start"]), max(p["end"], out[i]["end"])) <= STRETCH]
+            if mins(p["start"], p["end"]) >= SHORT or not near:
                 k += 1
-            title = "、".join(names[:k]) + "等"
-        out.append({"start": a, "end": b, "title": (title or "未命名")[:200]})
+                continue
+            i = min(near, key=lambda i: mins(out[i]["start"], out[i]["end"]))
+            x, y = sorted((i, k))
+            out[x:y + 1] = [{"start": out[x]["start"], "end": out[y]["end"], "names": out[x]["names"] + out[y]["names"]}]
+            k = x
 
     def leaf(a: int, b: int, name: str) -> None:
         n = mins(a, b)
@@ -687,8 +746,10 @@ def split(blocks: list[dict], toc: dict[int, tuple[int, str]], zh: bool) -> list
             j += 1
         before = len(out)
         node(k, j)
+        tidy(before)
         chapter = marks[k][2]
         for p in out[before:]:
+            p["title"] = _title(p.pop("names"))
             p["chapter"] = chapter
             p["on"] = not NOT_BODY.match(chapter.strip()) and mins(p["start"], p["end"]) >= 0.3
         k = j

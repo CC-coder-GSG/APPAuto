@@ -60,13 +60,20 @@ function listHtml(d) {
     ${d.items.length ? `<ul class="qai-list">${d.items.map((x) => `<li><button type="button" id="qaiS${x.id}" data-open="${x.id}"><strong>${esc(x.title)}</strong><span>${esc(Q.progress(x))}</span><small>${esc(x.created_by)}，${esc(Q.readers(x))}</small></button>${tag(Q.tag(x))}</li>`).join('')}</ul>` : bad ? '' : '<div class="dly-none">还没有出过题。先选几篇大家学过的文章</div>'}`;
 }
 const form0 = () => ({ title: Q.title(st.a?.items[0]?.day || new Date().toISOString().slice(0, 10)), per: 3, kinds: ['single_choice', 'multiple_choice'], id: Q.id() });
+/** 已推送的书的各章，一次选中整章。 */
+function chapters(a) {
+  const out = [];
+  for (const x of a.items) { if (!x.book?.chapter) continue; let c = out.find((y) => y.title === x.book.title && y.chapter === x.book.chapter); if (!c) out.push(c = { title: x.book.title, theme: x.book.theme, chapter: x.book.chapter, ids: [] }); c.ids.push(x.id); }
+  return out.slice(0, 12);
+}
 function newHtml(d) {
   const a = st.a, back = `<button type="button" class="secondary lrn-back" data-back>返回</button>`;
   if (!a) return `${back}<div class="dly-none">${st.error ? '' : '正在加载…'}</div>`;
   if (!a.items.length) return `${back}<div class="dly-none">还没有推送过文章，推送以后才能出题</div>`;
   const f = st.form ||= form0(), n = st.pick.size, tops = [...new Set(a.items.map((x) => x.day))];
   return `${back}<form class="qai-new"><section><h3>选学过的文章</h3><p>最多 20 篇，每篇单独出题</p>
-      ${tops.map((day) => `<fieldset><legend>${P.name(day)}</legend>${a.items.filter((x) => x.day === day).map((x) => `<label><input type="checkbox" id="qaiA${x.id}" data-pick="${x.id}" ${st.pick.has(x.id) ? 'checked' : ''}><span><b>${esc(x.title)}</b><small>${Number(x.read_count)} / ${Number(a.members)} 人读完${x.questions ? `，出过 ${Number(x.questions)} 道题` : ''}</small></span></label>`).join('')}</fieldset>`).join('')}
+      ${chapters(a).length ? `<div class="chs" role="group" aria-label="按书的章节选">${chapters(a).map((c, i) => `<button type="button" class="secondary" id="qaiC${i}" data-chapter="${i}" aria-pressed="${c.ids.every((k) => st.pick.has(k))}">${esc(c.theme)}：${esc(c.chapter)}<small>${c.ids.length} 节</small></button>`).join('')}</div>` : ''}
+      ${tops.map((day) => `<fieldset><legend>${P.name(day)}</legend>${a.items.filter((x) => x.day === day).map((x) => `<label><input type="checkbox" id="qaiA${x.id}" data-pick="${x.id}" ${st.pick.has(x.id) ? 'checked' : ''}><span><b>${esc(x.title)}</b><small>${x.book ? `${esc(x.book.theme)}，第 ${Number(x.book.no)} 节，` : ''}${Number(x.read_count)} / ${Number(a.members)} 人读完${x.questions ? `，出过 ${Number(x.questions)} 道题` : ''}</small></span></label>`).join('')}</fieldset>`).join('')}
       ${a.items.length < a.total ? '<button type="button" class="secondary" data-more>更早的文章</button>' : ''}</section>
     <aside><h3>怎么出</h3><label>名称<input id="qaiTitle" maxlength="100" required value="${esc(f.title)}"></label>
       <label>每篇出几道<select id="qaiPer">${[1, 2, 3, 4, 5, 6, 8, 10].map((i) => `<option value="${i}" ${i === f.per ? 'selected' : ''}>${i} 道</option>`).join('')}</select></label>
@@ -96,6 +103,7 @@ async function onClick(e) {
   else if ('back' in d) { const id = st.id; await go('list'); document.getElementById(id ? `qaiS${id}` : 'qaiNew')?.focus(); }
   else if (d.open) await go('set', d.open);
   else if ('more' in d) { b.disabled = true; try { const more = await json(`${URL0}/articles?offset=${st.a.items.length}`), had = new Set(st.a.items.map((x) => x.id)); st.a = { ...more, items: st.a.items.concat(more.items.filter((x) => !had.has(x.id))) }; } catch (x) { say(x.message, 'error'); } draw(); }
+  else if (d.chapter) { const c = chapters(st.a)[Number(d.chapter)], all = c.ids.every((k) => st.pick.has(k)); if (!all && new Set([...st.pick, ...c.ids]).size > 20) { say('一次最多选 20 篇', 'error'); return; } c.ids.forEach((k) => st.pick[all ? 'delete' : 'add'](k)); draw(); }
   else if ('retry' in d) { if (await window.OmniQADialog.confirm({ title: '重新出题？', message: Q.again(st.x), okText: '重新出题' })) { await act(() => send('POST', `${URL0}/${st.id}/retry`), () => '已重新排队'); await refresh(); } }
   else if ('del' in d) { if (await window.OmniQADialog.confirm({ title: '删除这次出的题？', message: '题目会一起删除，不能恢复。', danger: true })) if (await act(() => send('DELETE', `${URL0}/${st.id}`), () => '已删除')) await go('list'); }
   else if (d.edit) { await window.loadLearningCenter?.(); window.openQuizEditor?.(Number(d.edit)); }

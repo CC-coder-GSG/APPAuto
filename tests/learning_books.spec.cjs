@@ -8,7 +8,7 @@ const page0 = `<!doctype html><meta charset="utf-8">${['weave', 'daily-articles'
 const TOPICS = [{ id: 1, name: '测试设计与方法', weekly: 5 }, { id: 7, name: '书籍连载' + EVIL, weekly: 0 }];
 const item = (over = {}) => ({ key: KEY, title: '测试之道' + EVIL, author: '作者' + EVIL, language: 'zh', created_by: 'boss', created_at: '2027-01-01T01:00:00+00:00', has_file: true, parts: 4, chosen: 3, sent: 0, progress: null, ...over });
 const part = (start, end, title, chapter, over = {}) => ({ start, end, title: title + EVIL, chapter, on: true, sent: false, locked: false, minutes: 8, stage: null, day: null, ...over });
-const book = (over = {}) => ({ key: KEY, version: 1, title: '测试之道' + EVIL, author: '作者', publisher: '出版社', language: 'zh', rights: '', topic: null, level: 2, ai: false, file_name: 'a.epub', images: 3, lost_images: 1, state: null, notice: null,
+const book = (over = {}) => ({ key: KEY, version: 1, title: '测试之道' + EVIL, author: '作者', publisher: '出版社', language: 'zh', rights: '', theme: '', level: 2, ai: false, translate: false, file_name: 'a.epub', images: 3, lost_images: 1, state: null, notice: null,
   parts: [part(0, 3, '前言', '第一章', { on: false }), part(3, 6, '目的', '第一章'), part(6, 9, '成本', '第一章'), part(9, 12, '概念', '第二章')], ...over });
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true }), errors = [];
@@ -49,12 +49,12 @@ const book = (over = {}) => ({ key: KEY, version: 1, title: '测试之道' + EVI
       const s = { b: book() }, { page, writes, said, text, clean } = await open(s);
       await page.setInputFiles('#bkFile', { name: 'a.pdf', mimeType: 'application/pdf', buffer: Buffer.from('x') }); await said('只支持 EPUB'); assert.equal(writes.length, 0);
       const f = { name: 'a.epub', mimeType: 'application/epub+zip', buffer: Buffer.from('PKx') }; s.write = () => ({ http: 400, detail: '这本书有加密' }); await page.setInputFiles('#bkFile', f); await said('这本书有加密'); await page.waitForSelector('#bkFile:not([disabled])');
-      s.write = () => s.b; await page.setInputFiles('#bkFile', f); await page.waitForSelector('.bk-toc'); assert.ok(writes[1][2].includes('filename="a.epub"')); await said('已分成 4 节'); const t = await text(); assert.ok(t.includes('请先填写') && t.includes('1 张图片没能取出') && t.includes('先填写并保存授权依据')); assert.ok(await page.isDisabled('#bkGo')); await clean();
+      s.write = () => s.b; await page.setInputFiles('#bkFile', f); await page.waitForSelector('.bk-toc'); assert.ok(writes[1][2].includes('filename="a.epub"')); await said('已分成 4 节'); const t = await text(); assert.ok(t.includes('请先填写') && t.includes('1 张图片没能取出') && t.includes('先填写并保存主题名和授权依据')); assert.ok(await page.isDisabled('#bkGo')); await clean();
     },
     async '填授权：没有推送日要提醒，保存后才能导入'() {
       const s = { b: book() }, { page, writes, text, enter, said } = await open(s); await enter(); assert.ok((await text()).includes('还没有推送日'));
-      await page.fill('#bkRights', '出版社邮件同意'); await page.selectOption('#bkTopic', '1'); assert.equal(await page.inputValue('#bkRights'), '出版社邮件同意', '换板块不丢已填内容'); assert.ok(!(await text()).includes('还没有推送日')); await page.check('#bkAi'); await page.click('#bkSave'); await said('已保存');
-      const { title, ...rest } = writes[0][2]; assert.deepEqual(rest, { version: 1, author: '作者', rights: '出版社邮件同意', topic: 1, level: 2, ai: true }); assert.ok(!(await page.isDisabled('#bkGo'))); assert.equal(await page.locator('.bk-info[open]').count(), 0);
+      assert.equal(await page.inputValue('#bkTheme'), ('测试之道' + EVIL).slice(0, 30), '主题名先用书名'); await page.fill('#bkRights', '出版社邮件同意'); await page.fill('#bkTheme', '测试入门'); await page.selectOption('#bkLevel', '2'); assert.equal(await page.inputValue('#bkRights'), '出版社邮件同意', '换难度不丢已填内容'); assert.ok((await text()).includes('书籍 · 测试入门') && (await text()).includes('不会发给 AI')); assert.equal(await page.locator('[name=bkTr]').count(), 0, '中文书不问翻译'); await page.check('#bkAi'); await page.click('#bkSave'); await said('已保存');
+      const { title, ...rest } = writes[0][2]; assert.deepEqual(rest, { version: 1, author: '作者', rights: '出版社邮件同意', theme: '测试入门', level: 2, ai: true, translate: false }); assert.ok(!(await page.isDisabled('#bkGo'))); assert.equal(await page.locator('.bk-info[open]').count(), 0);
       await page.click('.bk-info summary'); await page.fill('#bkAuthor', '别人'); assert.ok(await page.isDisabled('#bkGo'), '改过没保存不能导入');
     },
     async '勾选合并成一次保存；合并、分开、改名'() {
@@ -69,14 +69,19 @@ const book = (over = {}) => ({ key: KEY, version: 1, title: '测试之道' + EVI
       const s = { b: book({ rights: '有' }) }, { page, enter, said, text } = await open(s); await enter(); s.write = () => ({ http: 409, detail: '刚刚有别人改过' }); s.b = book({ rights: '有', version: 5, parts: [part(0, 12, '合成一节', '第一章')] }); await page.check('#bkP0'); await said('刚刚有别人改过'); await page.waitForFunction(() => document.querySelectorAll('.bk-toc li').length === 1); assert.ok((await text()).includes('合成一节'));
     },
     async '导入：先确认，分批进行，中断后可以接着来'() {
-      const s = { b: book({ rights: '有', topic: 1 }) }, { page, writes, enter, said, text } = await open(s); await enter(); await page.click('#bkGo'); await page.waitForFunction(() => window.asked.length === 1); assert.equal(writes.length, 0); assert.ok((await page.evaluate(() => window.asked[0].message)).includes('还要复核'));
+      const s = { b: book({ rights: '有', theme: '入门' }) }, { page, writes, enter, said, text } = await open(s); await enter(); await page.click('#bkGo'); await page.waitForFunction(() => window.asked.length === 1); assert.equal(writes.length, 0); assert.ok((await page.evaluate(() => window.asked[0].message)).includes('还要复核'));
       await page.evaluate(() => { window.yes = true; }); await page.check('#bkSeen'); let n = 0; s.write = () => (++n === 1 ? { sent: 2, left: 1 } : ((s.b.parts[1].sent = s.b.parts[1].locked = s.b.parts[2].sent = s.b.parts[2].locked = s.b.parts[3].locked = true), { http: 502, detail: '暂时连不上' })); await page.click('#bkGo'); await said('已导入 2 节，可以接着导入');
       assert.deepEqual(writes[0], ['POST', '/learning-books/K/import', { version: 1, previewed: true }]); await page.waitForFunction(() => document.getElementById('bkGo')?.textContent.includes('继续导入 1 节')); assert.ok(await page.isDisabled('#bkP3'));
-      s.write = () => { s.b.parts[3].sent = true; s.b.state = 'active'; return { sent: 1, left: 0 }; }; await page.click('#bkGo'); await said('按顺序连载'); await page.waitForFunction(() => !document.getElementById('bkGo')); assert.ok((await text()).includes('连载中')); assert.equal(await page.locator('[data-del]').count(), 0);
+      s.write = () => { s.b.parts[3].sent = true; s.b.state = 'active'; return { sent: 1, left: 0 }; }; await page.click('#bkGo'); await said('按顺序推送'); await page.waitForFunction(() => !document.getElementById('bkGo')); assert.ok((await text()).includes('连载中')); assert.equal(await page.locator('[data-del]').count(), 0);
     },
-    async '外文书必须允许 AI；连载中可暂停、停用，已导入的不能改'() {
+    async '外文书翻不翻译自己选，翻译要允许 AI'() {
+      const s = { b: book({ language: 'en', rights: '有', theme: '入门' }) }, { page, writes, enter, text, said } = await open(s); await enter(); await page.click('.bk-info summary'); assert.ok(await page.isChecked('#bkTr0') && !(await page.isChecked('#bkAi'))); let t = await text(); assert.ok(t.includes('外文，不翻译') && t.includes('不用再逐节复核'));
+      await page.check('#bkTr1'); assert.ok(await page.isChecked('#bkAi') && await page.isDisabled('#bkAi')); await page.click('#bkSave'); await said('已保存'); assert.deepEqual([writes[0][2].ai, writes[0][2].translate], [true, true]); t = await text(); assert.ok(t.includes('外文，译成中文') && t.includes('每节翻译后要在“内容复核”里通过')); assert.equal(await page.locator('#bkSeen').count(), 0);
+      await page.click('.bk-info summary'); await page.check('#bkTr0'); assert.ok(!(await page.isDisabled('#bkAi'))); await page.click('#bkSave'); await page.waitForFunction(() => window.said.length === 2); assert.equal(writes[1][2].translate, false);
+    },
+    async '连载中可暂停、停用，已导入的不能改'() {
       const parts = [part(0, 6, 'Why', 'One', { sent: true, locked: true, stage: 'published', day: '2027-01-04' }), part(6, 12, 'How', 'One', { sent: true, locked: true, stage: 'review' })];
-      const s = { b: book({ language: 'en', rights: '有', topic: 1, ai: true, state: 'active', parts }) }, { page, writes, enter, said, text, clean } = await open(s, 390); await enter(); await clean(); let t = await text(); for (const x of ['1月4日推送', '待复核', '连载中']) assert.ok(t.includes(x), x); await page.click('.bk-info summary'); assert.ok(await page.isDisabled('#bkAi'));
+      const s = { b: book({ language: 'en', rights: '有', theme: '入门', ai: true, translate: true, state: 'active', parts }) }, { page, writes, enter, said, text, clean } = await open(s, 390); await enter(); await clean(); let t = await text(); for (const x of ['1月4日推送', '待复核', '连载中']) assert.ok(t.includes(x), x); await page.click('.bk-info summary'); assert.ok(await page.isDisabled('#bkAi')); assert.ok((await text()).includes('后面的按新的来'));
       await page.click('#bkT6'); await page.waitForSelector('.bk-text .md'); assert.equal(await page.locator('[data-cut], [data-merge], .bk-name button').count(), 0); assert.ok(await page.isDisabled('#bkName')); await clean();
       await page.click('[data-state=stopped]'); await page.waitForFunction(() => window.asked.length === 1); assert.equal(writes.length, 0); await page.evaluate(() => { window.yes = true; }); s.write = () => { s.b.state = 'stopped'; return null; }; await page.click('[data-state=stopped]'); await said('已停用'); assert.deepEqual(writes[0], ['PUT', '/learning-books/K/state', { state: 'stopped' }]); await page.waitForSelector('[data-state=active]'); assert.equal(await page.locator('[data-state=stopped]').count(), 0);
     },

@@ -16,11 +16,11 @@ from app.api.deps import get_db
 from app.core.config import settings
 from app.main import app
 from app.models import AuditLog, User, UserRole
-from app.services.epub_reader import BookError, read_epub
+from app.services.epub_reader import BookError, read_epub, split
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 P = "<p>" + "测试要回答的问题只有一个：这个软件在真实使用时会不会出错。" * 24 + "</p>"  # 约 700 字，近两分钟
-INFO = {"title": "测试之道", "author": "作者甲", "rights": "2026年12月出版社邮件同意", "topic": 7, "level": 2, "ai": False}
+INFO = {"title": "测试之道", "author": "作者甲", "rights": "2026年12月出版社邮件同意", "theme": "测试入门", "level": 2, "ai": False, "translate": False}
 
 
 def chapter(title: str, *sections: str, head: str = "") -> str:
@@ -179,7 +179,7 @@ def test_overview_without_upgrade_and_with_remote_only_book(books):
     books.state["reply"] = lambda q: {"status": "bad_request"}
     d = books.send("get", "/learning-books").json()
     assert d["supported"] is False and [x["key"] for x in d["items"]] == [b["key"]] and d["items"][0]["progress"] is None
-    far = {"key": "f" * 32, "title": "别处的书", "author": None, "language": "zh", "created_by": "omniqa:7:boss", "created_at": "2026-01-01T00:00:00+00:00", "state": "active", "total": 3, "published": 1, "waiting": 2, "review": 0, "next": "第二节", "last_day": None, "topic": 7}
+    far = {"key": "f" * 32, "title": "别处的书", "author": None, "language": "zh", "created_by": "omniqa:7:boss", "created_at": "2026-01-01T00:00:00+00:00", "state": "active", "total": 3, "published": 1, "waiting": 2, "review": 0, "next": "第二节", "last_day": None, "theme": "别的"}
     books.state["reply"] = lambda q: {"status": "ok", "items": [far, {**far, "key": "e" * 32, "total": 0}], "topics": [{"id": 7, "name": "书籍连载", "weekly": 0}]}
     d = books.send("get", "/learning-books").json()
     assert d["supported"] and [(x["key"], x["has_file"]) for x in d["items"]] == [(b["key"], True), ("f" * 32, False)] and d["items"][1]["created_by"] == "boss"
@@ -224,7 +224,7 @@ def test_images_open_only_with_valid_signature(books, monkeypatch):
 def test_import_needs_rights_then_registers_in_order(books):
     b = books.upload().json()
     assert books.run(b).status_code == 400 and books.calls == []
-    for bad in ({"rights": " "}, {"title": "  "}, {"topic": 0}, {"level": 6}):
+    for bad in ({"rights": " "}, {"title": "  "}, {"theme": " "}, {"theme": "长" * 31}, {"level": 6}):
         assert books.send("put", f"/learning-books/{b['key']}", {**INFO, **bad, "version": b["version"]}).status_code == 422
     b = books.send("put", f"/learning-books/{b['key']}", {**INFO, "version": b["version"]}).json()
     assert b["rights"] == INFO["rights"] and books.calls == []  # 还没导入，不通知 QA Learn
@@ -234,14 +234,18 @@ def test_import_needs_rights_then_registers_in_order(books):
     r = books.run(b)
     assert r.json() == {"sent": len(p) - 1, "left": 0}
     save, *rest = books.calls
-    assert {k: save[k] for k in ("op", "key", "title", "author", "rights", "topic", "level", "language", "ai", "previewed", "username")} == {"op": "steer_book_save", "key": b["key"], "title": "测试之道", "author": "作者甲", "rights": INFO["rights"], "topic": 7, "level": 2, "language": "zh", "ai": False, "previewed": True, "username": "boss"}
+    assert {k: save[k] for k in ("op", "key", "title", "author", "theme", "level", "language", "ai", "translate", "previewed", "username")} == {"op": "steer_book_save", "key": b["key"], "title": "测试之道", "author": "作者甲", "theme": "测试入门", "level": 2, "language": "zh", "ai": False, "translate": False, "previewed": True, "username": "boss"}
     assert [(q["op"], q["pos"]) for q in rest] == [("steer_book_part", x["start"]) for x in p if x["on"]]
+    assert rest[0]["chapter"] == "第一章 为什么测试"
+    # 授权依据只留在平台的草稿文件里：不发给 QA Learn（也就到不了 AI），不进操作记录
+    assert not any("rights" in q or INFO["rights"] in json.dumps(q, ensure_ascii=False) for q in books.calls)
+    assert INFO["rights"] in (books.root / b["key"] / "book.json").read_text(encoding="utf-8")
     md = rest[0]["md"]
     assert md.startswith(f"# {rest[0]['title']}\n\n") and md.count("为什么测试") == 1 and f"https://book.invalid/{b['key']}/" in md and "testserver" not in md
     assert 10 <= len(rest[0]["summary"]) <= 90 and "![" not in rest[0]["summary"]
     assert books.run(b).status_code == 400  # 没有新的
     log = [a.detail for a in books.db.query(AuditLog).filter(AuditLog.action == "learning_book.import").all()]
-    assert len(log) == 1 and INFO["rights"] in log[0]
+    assert len(log) == 1 and not any(INFO["rights"] in (a.detail or "") for a in books.db.query(AuditLog).all())
 
 
 def test_interrupted_import_continues_without_duplicates(books, monkeypatch):
@@ -292,7 +296,7 @@ def test_after_import(books):
     for bad in ([{**p[0], "title": "x"}, *p[1:]], [{**p[0], "on": False}, *p[1:]], [p[0], *p[2:]], [p[0], {"start": p[0]["start"] + 1, "title": "x", "on": True}, *p[1:]]):
         assert books.parts(d, bad).status_code == 409
     url = f"/learning-books/{b['key']}"
-    assert books.send("delete", url).status_code == 409 and books.send("put", url, {**INFO, "ai": True, "version": d["version"]}).status_code == 409
+    assert books.send("delete", url).status_code == 409
     books.calls.clear()
     r = books.send("put", url, {**INFO, "title": "新书名", "version": d["version"]}).json()
     assert r["title"] == "新书名" and (books.calls[0]["op"], books.calls[0]["title"], books.calls[0]["previewed"]) == ("steer_book_save", "新书名", False)
@@ -306,14 +310,19 @@ def test_after_import(books):
     assert books.send("put", url + "/state", {"state": "gone"}).status_code == 422
 
 
-def test_foreign_book_needs_ai(books):
-    en = {"c1.xhtml": "<html><body><h1>Why test</h1><h2 id='s1'>Goal</h2>" + "<p>" + "Testing shows the presence of bugs, not their absence. " * 40 + "</p>" * 1 + "</body></html>"}
+def test_foreign_book_translation_is_the_admins_choice(books):
+    en = {"c1.xhtml": "<html><body><h1>Why test</h1><h2 id='s1'>Goal</h2>" + "<p>" + "Testing shows the presence of bugs, not their absence. " * 40 + "</p>" + "</body></html>"}
     b = books.upload(epub("en", en, title="The Art")).json()
-    assert b["language"] == "en"
-    b = books.send("put", f"/learning-books/{b['key']}", {**INFO, "version": b["version"]}).json()
-    assert books.run(b).status_code == 400 and books.calls == []
-    b = books.send("put", f"/learning-books/{b['key']}", {**INFO, "ai": True, "version": b["version"]}).json()
-    assert books.run(b, False).status_code == 200 and (books.calls[0]["language"], books.calls[0]["ai"]) == ("en", True)
+    url = f"/learning-books/{b['key']}"
+    assert b["language"] == "en" and b["translate"] is False
+    assert books.send("put", url, {**INFO, "translate": True, "version": b["version"]}).status_code == 400  # 翻译就要交给 AI
+    b = books.send("put", url, {**INFO, "version": b["version"]}).json()
+    assert books.run(b).status_code == 200 and [(q["language"], q["ai"], q["translate"]) for q in books.calls if q["op"] == "steer_book_save"] == [("en", False, False)]
+    b = books.send("get", url).json()
+    b = books.send("put", url, {**INFO, "ai": True, "translate": True, "version": b["version"]}).json()  # 导入以后还能改
+    assert b["translate"] and (books.calls[-2]["op"], books.calls[-2]["translate"]) == ("steer_book_save", True)
+    zh = books.upload().json()
+    assert books.send("put", f"/learning-books/{zh['key']}", {**INFO, "ai": True, "translate": True, "version": zh["version"]}).status_code == 400
 
 
 def test_readers_get_signed_images(books, monkeypatch):
@@ -351,3 +360,39 @@ def test_old_books_without_headings(tmp_path, ncx):
     assert "".join(x["md"] for x in b["blocks"]).count("会不会出错") == 24 * 14 * 3 and all(p["title"].strip() for p in parts) and len(parts) >= 3
     if ncx:
         assert [c for i, c in enumerate(p["chapter"] for p in parts) if not i or parts[i - 1]["chapter"] != c] == ["第1章", "第2章", "第3章"]
+
+
+# ── 分节 ──
+def cut(*items, zh=True):
+    """items: (层级, 标题, 分钟)；层级 0 表示接着写正文。返回 (小节, 段落)。"""
+    blocks, toc = [], {}
+    for level, title, mins in items:
+        if level:
+            toc[len(blocks)] = (level, title)
+            blocks.append({"md": f"# {title}", "level": level, "title": title, "code": False})
+        blocks += [{"md": "字" * 200, "level": 0, "title": "", "code": False} for _ in range(round(mins * 2))]
+    parts = split(blocks, toc, zh)
+    assert parts[0]["start"] == 0 and parts[-1]["end"] == len(blocks) and all(x["end"] == y["start"] for x, y in zip(parts, parts[1:])), "首尾相接，不丢内容"
+    return [(p["chapter"], p["title"], round(sum(not b["level"] for b in blocks[p["start"]:p["end"]]) / 2)) for p in parts]
+
+
+def test_split_never_crosses_chapters_and_unwraps_parts():
+    tree = [(1, "第一部分 基础", 0.5), (2, "第1章 概念", 1), (3, "定义", 4), (3, "目的", 4), (2, "第2章 流程", 1), (3, "计划", 6), (1, "第二部分 技术", 4), (2, "第3章 边界值", 6), (2, "第4章 等价类", 5)]
+    got = cut(*tree)
+    assert [x[0] for x in got] == ["第1章 概念", "第2章 流程", "第二部分 技术", "第3章 边界值", "第4章 等价类"]
+    # 整本书包在一个总标题下面，也一样按章分
+    assert [x[0] for x in cut((1, "软件测试入门", 0), *((n + 1, t, m) for n, t, m in tree))] == [x[0] for x in got]
+
+
+def test_split_balances_length():
+    got = cut((1, "第1章", 0), *((2, f"小节{i}", 3.5) for i in range(6)), (1, "第2章", 40), (1, "第3章", 0), (2, "很长", 14), (2, "总结", 2))
+    assert [t for c, t, _ in got if c == "第1章"] == ["小节0、小节1、小节2", "小节3、小节4、小节5"]
+    assert [t for c, t, _ in got if c == "第2章"] == [f"第2章（{i}/4）" for i in range(1, 5)]
+    assert [x for x in got if x[0] == "第3章"] == [("第3章", "很长、总结", 16)]  # 太短的总结不单独成一节
+    assert all(3 <= m <= 18 for _, _, m in got)
+
+
+@pytest.mark.parametrize("name,on", [("推荐序一", False), ("译者序", False), ("Scott Chacon 序", False), ("序言", False), ("前言", True), ("排序", True), ("第7章 测试程序", True), ("附录A 检查表", True)])
+def test_front_matter_is_left_out_by_default(name, on):
+    blocks = [{"md": "字" * 2000, "level": 0, "title": "", "code": False}]
+    assert split(blocks, {0: (1, name)}, True)[0]["on"] is on

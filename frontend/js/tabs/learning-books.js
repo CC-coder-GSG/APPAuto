@@ -16,7 +16,8 @@ const day = (s) => { const [, m, d] = /^\d{4}-(\d\d)-(\d\d)/.exec(s || '') || []
 const STATE = { active: ['连载中', 'ok'], paused: ['已暂停', ''], stopped: ['已停用', ''] };
 const STAGE = { published: ['已推送', 'ok'], ready: ['已排好', 'ok'], review: ['待复核', 'hot'], preparing: ['准备中', ''], waiting: ['等待中', ''], rejected: ['已退回', ''], removed: ['已移出', ''], withdrawn: ['已撤下', ''] };
 const LEVEL = ['', '入门', '基础', '进阶', '深入', '专家'];
-const KEYS = ['title', 'author', 'rights', 'topic', 'level', 'ai'];
+const KEYS = ['title', 'author', 'rights', 'theme', 'level', 'ai', 'translate'];
+const HOME = 7; // 板块“书籍”
 
 export async function activate() {
   const el = root();
@@ -42,7 +43,9 @@ function take(b) {
   const p = same && st.at !== null && b.parts.find((x) => x.start === st.at);
   if (!p) { st.at = null; st.text = null; } else if (st.text && st.text.end !== p.end) openPart(p.start);
 }
-const infoOf = (b) => ({ title: b.title || '', author: b.author || '', rights: b.rights || '', topic: b.topic || (st.d?.topics.some((t) => t.id === 7) ? 7 : st.d?.topics[0]?.id), level: b.level || 2, ai: b.language === 'zh' ? Boolean(b.ai) : true });
+const infoOf = (b) => ({ title: b.title || '', author: b.author || '', rights: b.rights || '', theme: b.theme || shortName(b.title), level: b.level || 2, ai: Boolean(b.ai), translate: Boolean(b.translate) });
+/** 主题名先用书名里冒号、括号前面的部分。 */
+const shortName = (t) => String(t || '').split(/[:：(（\[【—]/)[0].trim().slice(0, 30);
 async function act(job, done) {
   if (st.busy) return null;
   st.busy = true; root().setAttribute('aria-busy', 'true'); root().inert = true;
@@ -70,32 +73,33 @@ function progress(x) {
 }
 function listHtml() {
   const bad = trouble(), up = st.up;
-  return `<header class="bk-top"><div><h3>书籍</h3><p>上传有授权的电子书，分成十分钟左右的小节，按顺序连载给大家</p></div>
+  return `<header class="bk-top"><div><h3>书籍</h3><p>上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题</p></div>
       <label class="bk-file ${up ? 'off' : ''}">${ic('upload')}${up ? esc(up) : '上传电子书'}<input type="file" id="bkFile" accept=".epub,application/epub+zip" ${up ? 'disabled' : ''}></label></header>
-    ${bad ? `<p class="bk-warn">${esc(bad)}</p>` : ''}<p class="bk-hint">目前支持没有加密的 EPUB，不超过 100 MB。书只存在公司服务器上，组员登录后才能看。请只上传允许分发给团队的书。</p>
-    ${st.d.items.length ? `<ul class="bk-list">${st.d.items.map((x) => `<li><button type="button" id="bkB${x.key}" data-open="${x.key}" ${x.has_file ? '' : 'disabled'}><strong>《${esc(x.title)}》</strong><span>${esc(progress(x))}</span><small>${esc([x.author, `${x.created_by} ${day(x.created_at)}上传`, !x.has_file && '本机没有这本书的文件'].filter(Boolean).join('，'))}</small></button>${tag(x.progress ? STATE[x.progress.state] : ['草稿', ''])}</li>`).join('')}</ul>` : '<div class="dly-none">还没有上传过书</div>'}`;
+    ${bad ? `<p class="bk-warn">${esc(bad)}</p>` : ''}<p class="bk-hint">目前支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。同时有几本时，学完一本再开始下一本。</p>
+    ${st.d.items.length ? `<ul class="bk-list">${st.d.items.map((x) => `<li><button type="button" id="bkB${x.key}" data-open="${x.key}" ${x.has_file ? '' : 'disabled'}><strong>《${esc(x.title)}》</strong><span>${esc(progress(x))}</span><small>${esc([x.theme && `主题“${x.theme}”`, x.author, `${x.created_by} ${day(x.created_at)}上传`, !x.has_file && '本机没有这本书的文件'].filter(Boolean).join('，'))}</small></button>${tag(x.progress ? STATE[x.progress.state] : ['草稿', ''])}</li>`).join('')}</ul>` : '<div class="dly-none">还没有上传过书</div>'}`;
 }
 function bookHtml() {
   const b = st.b, back = '<button type="button" class="secondary lrn-back" data-back>返回</button>';
   if (!b) return `${back}<div class="dly-none">正在加载…</div>`;
   const s = b.state, sent = b.parts.filter((p) => p.sent).length, used = b.parts.some((p) => p.locked);
   const btn = (to, text, cls = 'secondary') => `<button type="button" class="${cls}" data-state="${to}">${text}</button>`;
-  return `${back}<header class="bk-top"><div><h3>《${esc(b.title)}》</h3><p>${esc([b.author, b.publisher, b.language === 'zh' ? '中文' : '外文', `${b.parts.length} 节`, b.images && `${b.images} 张图`].filter(Boolean).join('，'))}</p></div>
+  return `${back}<header class="bk-top"><div><h3>《${esc(b.title)}》</h3><p>${esc([b.author, b.publisher, b.language === 'zh' ? '中文' : b.translate ? '外文，译成中文' : '外文，不翻译', `${b.parts.length} 节`, b.images && `${b.images} 张图`].filter(Boolean).join('，'))}</p></div>
       <div class="btns">${s ? tag(STATE[s]) : ''}${s === 'active' ? btn('paused', '暂停连载') : s ? btn('active', s === 'paused' ? '继续连载' : '恢复使用') : ''}${s && s !== 'stopped' ? btn('stopped', '停用') : ''}${used ? '' : '<button type="button" class="secondary" data-del>删除</button>'}</div></header>
     ${b.notice ? `<p class="bk-warn">${esc(b.notice)}，推送情况暂时看不到</p>` : ''}${b.lost_images ? `<p class="bk-warn">有 ${Number(b.lost_images)} 张图片没能取出，预览时请留意</p>` : ''}
-    ${infoHtml(b, used)}
+    ${infoHtml(b)}
     <div class="bk-two"><section class="bk-toc" aria-label="分节">${tocHtml(b)}</section><section class="bk-read" aria-label="预览" tabindex="-1">${readHtml(b)}</section></div>
     ${s === 'stopped' ? '' : barHtml(b, sent)}`;
 }
-function infoHtml(b, used) {
-  const f = st.info, zh = b.language === 'zh', t = st.d.topics.find((x) => x.id === Number(f.topic));
-  return `<details class="bk-info" data-info ${st.open ?? !b.rights ? 'open' : ''}><summary>书籍信息和授权${b.rights ? '' : '<b>请先填写</b>'}</summary><form>
+function infoHtml(b) {
+  const f = st.info, zh = b.language === 'zh', t = st.d.topics.find((x) => x.id === HOME);
+  return `<details class="bk-info" data-info ${st.open ?? !b.rights ? 'open' : ''}><summary>书籍信息、主题和授权${b.rights ? '' : '<b>请先填写</b>'}</summary><form>
       <label>书名<input id="bkTitle" maxlength="190" required value="${esc(f.title)}"></label><label>作者<input id="bkAuthor" maxlength="200" value="${esc(f.author)}"></label>
-      <label>放在哪个板块<select id="bkTopic">${st.d.topics.map((x) => `<option value="${x.id}" ${x.id === Number(f.topic) ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      <label>主题名<input id="bkTheme" maxlength="30" required value="${esc(f.theme)}"><small>归在“书籍”板块，大家阅读时看到“书籍 · ${esc(f.theme || '主题名')}”</small></label>
       <label>难度<select id="bkLevel">${[1, 2, 3, 4, 5].map((i) => `<option value="${i}" ${i === Number(f.level) ? 'selected' : ''}>${i} ${LEVEL[i]}</option>`).join('')}</select></label>
-      <label class="wide">授权依据<textarea id="bkRights" rows="2" maxlength="1000" required placeholder="例如：2026年12月出版社邮件同意，可在团队内部分发学习">${esc(f.rights)}</textarea><small>只有管理员能看到</small></label>
-      <label class="check wide"><input type="checkbox" id="bkAi" ${f.ai ? 'checked' : ''} ${used || !zh ? 'disabled' : ''}><span>授权允许把正文交给外部 AI 处理<small>${zh ? '勾选后，推送过的章节可以用 AI 出题。不勾选，正文不会发给任何 AI' : '外文书要靠 AI 翻译，授权不允许的话不能导入'}</small></span></label>
-      ${t && !t.weekly ? `<p class="bk-warn wide">“${esc(t.name)}”在“学习安排”里还没有推送日，导入后要先安排，才会开始连载</p>` : ''}
+      <label class="wide">授权依据<textarea id="bkRights" rows="2" maxlength="1000" required placeholder="例如：2026年12月出版社邮件同意，可在团队内部分发学习">${esc(f.rights)}</textarea><small>只存在平台服务器上，只有管理员能看到，不会发给 AI</small></label>
+      ${zh ? '' : `<fieldset class="wide"><legend>要翻译吗</legend><label><input type="radio" name="bkTr" id="bkTr0" value="" ${f.translate ? '' : 'checked'}><span>不翻译，直接看原文</span></label><label><input type="radio" name="bkTr" id="bkTr1" value="1" ${f.translate ? 'checked' : ''}><span>用 AI 译成中文，复核后推送</span></label>${b.state ? '<small>改了以后，已经排上或推送的不变，后面的按新的来</small>' : ''}</fieldset>`}
+      <label class="check wide"><input type="checkbox" id="bkAi" ${f.ai ? 'checked' : ''} ${f.translate ? 'disabled' : ''}><span>授权允许把正文交给外部 AI<small>${f.translate ? '翻译必须交给 AI，推送后也可以出题' : '勾选后，推送过的章节可以用 AI 出题。不勾选就不能出题'}。只发标题、主题名和正文，不发授权依据</small></span></label>
+      ${t && !t.weekly ? `<p class="bk-warn wide">“${esc(t.name)}”在“学习安排”里还没有推送日，导入后要先安排，才会开始推送</p>` : ''}
       <button type="submit" id="bkSave" ${changed() ? '' : 'disabled'}>保存</button></form></details>`;
 }
 const changed = () => st.b && (!st.b.rights || KEYS.some((k) => st.info[k] !== infoOf(st.b)[k]));
@@ -119,10 +123,10 @@ function readHtml(b) {
     <footer>${prev ? `<button type="button" class="secondary" data-part="${prev.start}">上一节</button>` : '<span></span>'}${b.parts[i + 1] ? `<button type="button" class="secondary" data-part="${b.parts[i + 1].start}">下一节</button>` : ''}</footer>`;
 }
 function barHtml(b, sent) {
-  const todo = b.parts.filter((p) => p.on && !p.sent), mins = todo.reduce((n, p) => n + p.minutes, 0), zh = b.language === 'zh', bad = trouble(), r = st.run;
+  const todo = b.parts.filter((p) => p.on && !p.sent), mins = todo.reduce((n, p) => n + p.minutes, 0), zh = !b.translate, bad = trouble(), r = st.run;
   if (r) return `<div class="bk-bar"><progress max="${r.total}" value="${r.done}" aria-label="导入进度"></progress><p role="status">正在导入，${r.done} / ${r.total} 节。可以离开这一页，没导完的下次接着导</p></div>`;
   if (!todo.length) return sent ? '' : '<div class="bk-bar"><p>先勾选要学的章节</p></div>';
-  const why = bad || (!b.rights ? '先填写并保存授权依据' : changed() ? '书籍信息改过，请先保存' : '');
+  const why = bad || (!b.rights ? '先填写并保存主题名和授权依据' : changed() ? '书籍信息改过，请先保存' : '');
   return `<form class="bk-bar" data-import>${zh ? `<label><input type="checkbox" id="bkSeen" ${st.previewed ? 'checked' : ''}><span>选中的章节我都看过，不用再逐节复核</span></label>` : ''}<p>${why ? esc(why) : `选了 ${todo.length} 节，共约 ${mins >= 90 ? `${Math.round(mins / 6) / 10} 小时` : `${mins} 分钟`}。${zh ? (st.previewed ? '' : '不勾选的话，每节推送前要在“内容复核”里通过') : '每节翻译后要在“内容复核”里通过，翻译按现有的每日额度进行'}`}</p><button type="submit" id="bkGo" ${why ? 'disabled' : ''}>${sent ? '继续导入' : '导入'} ${todo.length} 节</button></form>`;
 }
 
@@ -169,7 +173,7 @@ async function upload(file) {
 }
 async function importAll() {
   if (!(await flush())) return;
-  const b = st.b, todo = b.parts.filter((p) => p.on && !p.sent), zh = b.language === 'zh';
+  const b = st.b, todo = b.parts.filter((p) => p.on && !p.sent), zh = !b.translate;
   if (!(await window.OmniQADialog.confirm({ title: `导入 ${todo.length} 节？`, message: `导入后这些章节的分法和标题不能再改。${zh ? (st.previewed ? '你确认已经逐节看过，轮到时会直接推送。' : '每节推送前还要复核。') : '正文会交给 AI 翻译和分级。'}`, okText: '导入' })) || st.b !== b) return;
   st.run = { done: 0, total: todo.length }; draw();
   const run = st.run;
@@ -180,7 +184,7 @@ async function importAll() {
       if (st.run !== run) return; // 已经离开，停在这一批
       draw();
     }
-    say(`已导入 ${run.total} 节，按顺序连载`);
+    say(`已导入 ${run.total} 节，按顺序推送`);
   } catch (e) { say(`${e.message}。已导入 ${run.done} 节，可以接着导入`, 'error'); }
   if (st.run === run) { st.run = null; await refresh(); }
 }
@@ -210,10 +214,10 @@ function onToggle(e) { if (e.target.dataset?.info !== undefined) st.open = e.tar
 function onChange(e) {
   const el = e.target, d = el.dataset;
   if (el.id === 'bkFile') { const f = el.files[0]; if (f) upload(f); return; }
-  if (d.on) { st.b.parts.find((p) => p.start === Number(d.on)).on = el.checked; saveSoon(); draw(); } else if (el.id === 'bkSeen') { st.previewed = el.checked; draw(); } else if (['bkTopic', 'bkLevel', 'bkAi'].includes(el.id)) { st.info[{ bkTopic: 'topic', bkLevel: 'level', bkAi: 'ai' }[el.id]] = el.type === 'checkbox' ? el.checked : Number(el.value); st.open = true; draw(); }
+  if (d.on) { st.b.parts.find((p) => p.start === Number(d.on)).on = el.checked; saveSoon(); draw(); } else if (el.id === 'bkSeen') { st.previewed = el.checked; draw(); } else if (el.name === 'bkTr') { st.info.translate = el.value === '1'; st.info.ai = st.info.translate || Boolean(st.b.ai); st.open = true; draw(); } else if (el.id === 'bkLevel' || el.id === 'bkAi') { st.info[el.id === 'bkAi' ? 'ai' : 'level'] = el.id === 'bkAi' ? el.checked : Number(el.value); st.open = true; draw(); }
 }
 function onInput(e) {
-  const k = { bkTitle: 'title', bkAuthor: 'author', bkRights: 'rights' }[e.target.id];
+  const k = { bkTitle: 'title', bkAuthor: 'author', bkRights: 'rights', bkTheme: 'theme' }[e.target.id];
   if (k) { st.info[k] = e.target.value; $('bkSave').disabled = !changed(); if ($('bkGo')) $('bkGo').disabled = true; }
 }
 async function onSubmit(e) {
@@ -222,6 +226,7 @@ async function onSubmit(e) {
   const f = e.target;
   if ('import' in f.dataset) { await importAll(); return; }
   if (f.classList.contains('bk-name')) { const title = $('bkName').value.trim(), parts = plan(), p = parts.find((x) => x.start === st.at); if (!title || title === p.title) return; p.title = title; await setParts(parts, '已改名'); return; }
+  if (!st.info.theme.trim()) { say('请给这本书起一个主题名', 'error'); return; }
   if (!st.info.rights.trim()) { say('请写明授权依据', 'error'); return; }
   if (!(await flush())) return;
   const b = await act(() => send('PUT', `${URL0}/${st.key}`, { version: st.b.version, ...st.info }), '已保存');

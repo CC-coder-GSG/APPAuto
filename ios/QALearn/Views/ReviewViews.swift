@@ -48,7 +48,7 @@ struct ReviewListView: View {
         NavigationLink(value: Route.review(x.documentId)) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
-                    RowText(title: x.title, detail: x.kind == .lesson ? "团队自编课程" : x.kind == .original ? "中文原文" : x.sourceTitle)
+                    RowText(title: x.title, detail: x.kind == .lesson ? "团队自编课程" : x.kind == .original ? "原文，不翻译" : x.sourceTitle)
                     FlowTags {
                         if x.status != "review" { Tag(Gate.label(x.status), x.gateStatus == "ready" ? .good : ["blocked", "rejected"].contains(x.gateStatus) ? .bad : .inkSoft) }
                         if x.flagCount > 0 { Tag("\(x.flagCount) 处要核对", .accentColor) }
@@ -139,7 +139,7 @@ struct ReviewDetailView: View {
             Tag(Gate.label(x.status), x.gateStatus == "ready" ? .good : ["blocked", "rejected"].contains(x.gateStatus) ? .bad : .accentColor)
             Text(draft.sections[0] ?? x.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
             if x.isEditable { Button("修改标题", systemImage: "pencil") { editing = .title }.font(.subheadline) }
-            Text(x.kind == .lesson ? "团队自编课程" : x.kind == .original ? "中文原文，未翻译" : x.sourceTitle).font(.subheadline).foregroundStyle(Color.inkSoft)
+            Text(x.kind == .lesson ? "团队自编课程" : x.kind == .original ? "原文，未翻译" : x.sourceTitle).font(.subheadline).foregroundStyle(Color.inkSoft)
             Text([x.kind == .lesson ? nil : x.sourceAuthor?.nilIfBlank, "版本 \(x.translationVersion)", x.revisedBy.map { "\($0) 修改" }].compactMap(\.self).joined(separator: " · ")).font(.footnote).foregroundStyle(Color.inkSoft)
             if let u = x.sourceUrl?.webURL { Link(destination: u) { Label("查看原文", systemImage: "safari") }.font(.subheadline) }
         }

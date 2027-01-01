@@ -1,6 +1,7 @@
 """书籍：管理员上传有授权的电子书，拆成小节、预览、选好后登记到 QA Learn，按顺序连载。
 
-书的原文件、图片和分节草稿只存在平台服务器的 uploads/learning-books/<编号>/，不进数据库也不进代码仓库。
+书的原文件、图片、分节草稿和授权依据只存在平台服务器的 uploads/learning-books/<编号>/，不进数据库也不进代码仓库。
+授权依据不发给 QA Learn，翻译和出题的程序接触不到，也就不会发给 AI。
 选中的章节登记到 QA Learn 后，翻译、复核、排期都走原来的流程；同一节重复提交不会产生第二份。
 """
 from __future__ import annotations
@@ -43,7 +44,7 @@ _lock = threading.RLock()  # 平台只有一个进程，草稿的读改写都在
 
 ERRORS = {
     "not_found": (404, "这本书还没有导入过，请刷新后再试"),
-    "stale": (409, "这本书已经导入过，语言和“可以交给 AI 处理”不能再改"),
+    "stale": (409, "这本书已经导入过，语言不能再改"),
     "already_published": (409, "有一节已经推送过，不能再改"),
     "bad_request": (400, "提交的内容不完整，请检查后重试"),
 }
@@ -195,7 +196,7 @@ class LearningBookService:
             items.append({
                 **{k: base.get(k) for k in ("key", "title", "author", "language", "created_by", "created_at")}, "has_file": x is not None,
                 "parts": len(base["parts"]), "chosen": sum(1 for p in base["parts"] if p["on"]), "sent": sum(1 for p in base["parts"] if p.get("sent")),
-                "progress": {k: r.get(k) for k in ("state", "total", "published", "waiting", "review", "next", "last_day", "topic")} if r else None,
+                "progress": {k: r.get(k) for k in ("state", "total", "published", "waiting", "review", "next", "last_day", "theme")} if r else None,
             })
         items.sort(key=lambda x: str(x["created_at"]), reverse=True)
         return {"configured": True, "supported": supported, "topics": topics, "items": items}
@@ -220,7 +221,7 @@ class LearningBookService:
             "start": p["start"], "end": p["end"], "title": p["title"], "chapter": p.get("chapter") or "", "on": p["on"], "sent": bool(p.get("sent")), "locked": _locked(p),
             "minutes": max(1, round(minutes(total[p["end"]] - total[p["start"]], zh))), "stage": (stage.get(p["start"]) or {}).get("stage"), "day": (stage.get(p["start"]) or {}).get("day"),
         } for p in book["parts"]]
-        return {**{k: book.get(k) for k in ("key", "version", "title", "author", "publisher", "language", "rights", "topic", "level", "ai", "file_name", "images", "lost_images", "created_by", "created_at")},
+        return {**{k: book.get(k) for k in ("key", "version", "title", "author", "publisher", "language", "rights", "theme", "level", "ai", "translate", "file_name", "images", "lost_images", "created_by", "created_at")},
                 "parts": parts, "state": (remote or {}).get("state"), "notice": notice}
 
     def text(self, key: str, start: int, end: int) -> dict:
@@ -256,7 +257,7 @@ class LearningBookService:
             except BookError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from None
             blocks = parsed.pop("blocks")
-            book = {**parsed, "key": key, "version": 1, "sha256": digest.hexdigest(), "file_name": name, "title": (parsed["title"] or Path(name).stem)[:190], "rights": "", "topic": None, "level": 2, "ai": False,
+            book = {**parsed, "key": key, "version": 1, "sha256": digest.hexdigest(), "file_name": name, "title": (parsed["title"] or Path(name).stem)[:190], "rights": "", "theme": "", "level": 2, "ai": False, "translate": False,
                     "created_by": actor.username, "created_by_id": actor.id, "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
             _write(folder / "blocks.json", blocks)
             _write(folder / "book.json", book)
@@ -282,8 +283,8 @@ class LearningBookService:
         def change(book: dict) -> None:
             nonlocal sent
             sent = any(_locked(p) for p in book["parts"])
-            if sent and data["ai"] != book["ai"]:
-                raise HTTPException(*ERRORS["stale"])
+            if data["translate"] and (book["language"] == "zh" or not data["ai"]):
+                raise HTTPException(status_code=400, detail="中文书不用翻译" if book["language"] == "zh" else "翻译要把正文交给 AI，请先允许")
             if sent:  # 先改 QA Learn，失败时两边都不变
                 self._save_remote({**book, **data}, actor, False)
             book.update(data)
@@ -291,7 +292,7 @@ class LearningBookService:
         book = self._change(key, version, change)
         if sent:
             clear_cache()
-        audit(self.db, action="learning_book.info", target_type="learning_book", actor_id=actor.id, target_id=key, detail=str(data)[:500])
+        audit(self.db, action="learning_book.info", target_type="learning_book", actor_id=actor.id, target_id=key, detail=str({k: v for k, v in data.items() if k != "rights"})[:500])  # 授权依据不进操作记录
         return self.detail(key) if sent else self._present(book, _blocks(key))
 
     def set_parts(self, key: str, version: int, parts: list[dict]) -> dict:
@@ -320,8 +321,8 @@ class LearningBookService:
 
     # ── 导入 ──
     def _save_remote(self, book: dict, actor: User, previewed: bool) -> None:
-        self._write_remote("book_save", actor, key=book["key"], title=book["title"], author=book.get("author") or "", rights=book["rights"], topic=book["topic"], level=book["level"],
-                           language=book["language"], ai=book["ai"], previewed=previewed)
+        self._write_remote("book_save", actor, key=book["key"], title=book["title"], author=book.get("author") or "", theme=book["theme"], level=book["level"],
+                           language=book["language"], ai=book["ai"], translate=book["translate"], previewed=previewed)
 
     def send(self, key: str, version: int, previewed: bool, actor: User) -> dict:
         """每次登记几节，页面接着调用直到完成。中途断开后再点一次，从没登记的接着来。"""
@@ -329,10 +330,8 @@ class LearningBookService:
             book = _load(key)
             if book["version"] != version:
                 raise HTTPException(status_code=409, detail="刚刚有别人改过，页面已更新，请核对后再操作")
-            if not book["topic"] or not book["rights"]:
-                raise HTTPException(status_code=400, detail="请先填写授权依据并选择板块")
-            if book["language"] != "zh" and not book["ai"]:
-                raise HTTPException(status_code=400, detail="外文书要交给 AI 翻译，授权里不允许的话不能导入")
+            if not book["theme"] or not book["rights"]:
+                raise HTTPException(status_code=400, detail="请先填写授权依据和主题名")
             todo = [p for p in book["parts"] if p["on"] and not p.get("sent")]
             if not todo:
                 raise HTTPException(status_code=400, detail="没有新选中的章节")
@@ -345,7 +344,7 @@ class LearningBookService:
                     p["trying"] = True
                     _write(path, book)  # 先记下再提交：平台中途退出也知道哪一节可能已登记
                     try:
-                        self._write_remote("book_part", actor, key=key, pos=p["start"], title=part_title(p), summary=_excerpt(body), md=part_text(p, body))
+                        self._write_remote("book_part", actor, key=key, pos=p["start"], chapter=p.get("chapter") or "", title=part_title(p), summary=_excerpt(body), md=part_text(p, body))
                     except HTTPException as exc:
                         if exc.status_code < 500:  # 明确没有登记
                             del p["trying"]
@@ -359,7 +358,7 @@ class LearningBookService:
                 _write(path, book)  # 版本不变，页面可以接着提交
         if first or count == len(todo):
             audit(self.db, action="learning_book.import", target_type="learning_book", actor_id=actor.id, target_id=key,
-                  detail=f"{book['title']}; previewed={previewed}; ai={book['ai']}; rights={book['rights']}; left={len(todo) - count}"[:500])
+                  detail=f"{book['title']}; previewed={previewed}; ai={book['ai']}; translate={book['translate']}; left={len(todo) - count}"[:500])
         return {"sent": count, "left": len(todo) - count}
 
     def set_state(self, key: str, state: str, actor: User) -> dict:

@@ -231,7 +231,13 @@ struct DailyArticle: Codable {
     /// 书籍连载：这是第几节、共几节。
     let book: BookPart?
     var read: Bool
-    struct BookPart: Codable, Hashable { let no: Int; let total: Int }
+    struct BookPart: Codable, Hashable {
+        let no: Int, total: Int
+        var theme: String?, chapter: String?
+        /// 已经推送的上一节、下一节。
+        var prev: Near?, next: Near?
+        struct Near: Codable, Hashable { let id: Int; let title: String }
+    }
     /// 中文书的一节：简介取自正文开头，不是 AI 写的。
     var isBookText: Bool { book != nil && original == true }
     /// 团队自己写的课程，没有外部原文。
@@ -239,7 +245,7 @@ struct DailyArticle: Codable {
     var card: DailyCard { DailyCard(id: id, day: "", topicId: topicId, topic: topic, title: title, source: source, minutes: minutes, difficulty: difficulty, reason: reason, read: read) }
     /// 署名说明：转载、机器翻译、是否经过人工复核要如实区分。
     var statement: String {
-        isLesson ? "团队整理的课程，参考资料和许可见文中说明。" : reposted == true ? "本文为中文原文，未作改动。" : reviewed == false ? "本文为机器翻译，已通过自动检查，还没有人工复核，有疑问请对照原文。" : "本文为机器翻译并经人工复核，有改动。"
+        isLesson ? "团队整理的课程，参考资料和许可见文中说明。" : reposted == true ? (book != nil ? "本文为书中原文，未作改动。" : "本文为中文原文，未作改动。") : reviewed == false ? "本文为机器翻译，已通过自动检查，还没有人工复核，有疑问请对照原文。" : "本文为机器翻译并经人工复核，有改动。"
     }
     /// 课程第一段如果只是标题，页面顶部已经有了，不重复显示。
     var shownSections: [Section] { original == true && sections.first?.zh.trimmed == "# \(title)" ? Array(sections.dropFirst()) : sections }

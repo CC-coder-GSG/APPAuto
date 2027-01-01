@@ -125,7 +125,7 @@ def test_summary_executed_requirements_increased_after_upsert_execution(db_sessi
     )
 
     service = ReportService(db_session)
-    result = service.summary(date(2026, 1, 1), date(2026, 12, 31), user)
+    result = service.summary(date(2026, 1, 1), date.today() + timedelta(days=1), user)
     assert result["overview"]["executed_requirements"] == 1
 
 
@@ -138,13 +138,13 @@ def test_summary_executed_requirements_increased_after_backfill(db_session):
 
     # 回填前统计为 0
     service = ReportService(db_session)
-    before = service.summary(date(2026, 1, 1), date(2026, 12, 31), user)
+    before = service.summary(date(2026, 1, 1), date.today() + timedelta(days=1), user)
     assert before["overview"]["executed_requirements"] == 0
 
     backfill_result = backfill_test_executions(db_session, apply=True, major_id=major.id, verbose=False)
     assert backfill_result["failed"] == 0
 
-    after = service.summary(date(2026, 1, 1), date(2026, 12, 31), user)
+    after = service.summary(date(2026, 1, 1), date.today() + timedelta(days=1), user)
     assert after["overview"]["executed_requirements"] == 1
 
 

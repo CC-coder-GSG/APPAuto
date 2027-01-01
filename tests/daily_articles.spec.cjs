@@ -42,6 +42,15 @@ const card = (id, day, over = {}) => ({ id, day, topic_id: 1, topic: '设计' + 
   }
   const clean = async (page) => { assert.equal(await page.evaluate(() => window.pwned), undefined, '外部内容被执行'); assert.equal(await page.locator('a[href^="javascript"]').count(), 0); };
   const tests = {
+    async '书的一节：显示主题、章名，能翻到相邻的一节'() {
+      const near = (id) => ({ id, title: `第${id}节` + EVIL });
+      const part = (id) => ({ ...card(id, '2026-12-30'), topic: '书籍 · 入门' + EVIL, source: '《某书》', original: true, reposted: true, reviewed: true, url: 'internal:books/x/1', source_title: 'T', author: '张三', license: '仅供团队内部学习，请勿外传', sections: [{ zh: '正文', en: '正文' }], book: { no: id - 3, total: 60, theme: '入门' + EVIL, title: '某书', chapter: '第2章 边界' + EVIL, prev: near(id - 1), next: id < 7 ? near(id + 1) : null } });
+      const list = { configured: true, today: '2026-12-30', state: 'published', topics: [], items: [card(6, '2026-12-30')], more: false };
+      const { page } = await open({ 'GET /daily-articles/today': { ...list, unread: 1 }, 'GET /daily-articles': list, 'GET /daily-articles/6': part(6), 'GET /daily-articles/7': part(7), 'POST /daily-articles/6/read': { read: true }, 'POST /daily-articles/7/read': { read: true } });
+      await page.evaluate(() => window.OmniQADailyArticles.check(true)); await page.click('[data-dly-go]'); await page.waitForSelector('.dly-turn');
+      const t = await page.innerText('.dly-art'); for (const x of ['书籍 · 入门', '第2章 边界', '本文为书中原文，未作改动', '请勿外传', '上一节', '下一节']) assert.ok(t.includes(x), x); await clean(page);
+      await page.click('.dly-turn .next'); await page.waitForFunction(() => document.querySelector('.dly-art h2')?.textContent.startsWith('文章7')); assert.equal(await page.locator('.dly-turn button').count(), 1, '后面没推送的不列'); await clean(page);
+    },
     async '提示每天一次，失败不打扰，读完角标消失'() {
       let read = false, fail = true;
       const items = () => [card(9, '2026-12-30', { read })];

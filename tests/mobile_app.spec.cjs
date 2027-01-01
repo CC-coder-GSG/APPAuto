@@ -194,6 +194,12 @@ const item = (over = {}) => ({
       await clean(page);
       const u = await open('user', {}, { hash: '#/health' }); await u.page.waitForURL(/#\/home$/); assert.ok(!u.calls.some((c) => c.key.includes('/health')));
     },
+    async '书的一节：显示主题、章名，能翻到相邻的一节'() {
+      const near = (id) => ({ id, title: `第${id}节` + EVIL });
+      const part = (id) => ({ id, day: '2026-12-30', topic_id: 7, topic: '书籍 · 入门', title: `文章${id}`, minutes: 6, difficulty: 2, read: true, source: '《某书》', original: true, reposted: true, reviewed: true, url: 'internal:books/x/1', source_title: 'T', author: '张三', license: '仅供团队内部学习，请勿外传', term_notes: [], sections: [{ zh: '正文', en: '正文' }], book: { no: id - 3, total: 60, theme: '入门' + EVIL, title: '某书', chapter: '第2章 边界' + EVIL, prev: near(id - 1), next: id < 7 ? near(id + 1) : null } });
+      const { page } = await open('user', { 'GET /daily-articles/6': part(6), 'GET /daily-articles/7': part(7) }, { hash: '#/daily/6' }); await page.waitForSelector('[data-turn=next]'); const t = await page.innerText('#app'); for (const x of ['书籍', '第2章 边界', '第 3 / 60 节', '本文为书中原文，未作改动', '请勿外传']) assert.ok(t.includes(x), x + t); await clean(page);
+      await page.click('[data-turn=next]'); await page.waitForURL(/#\/daily\/7$/); await page.waitForFunction(() => document.querySelectorAll('[data-turn]').length === 1); await clean(page);
+    },
     async '每日文章：署名按实际情况写'() {
       const card = (id, day) => ({ id, day, topic_id: 1, topic: '测试设计', title: `文章${id}`, minutes: 6, difficulty: 2, read: false });
       const body = (over) => ({ ...card(9, '2026-12-30'), reason: '好', url: 'https://e.com/a', source_title: 'T', author: '张三', source: 'S', license: 'CC BY 4.0', license_url: 'https://e.com/l', term_notes: [], sections: [{ zh: '正文', en: over.original ? '正文' : 'text' }], ...over });

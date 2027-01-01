@@ -102,7 +102,13 @@ private struct DailyReader: View {
                 }
                 TermNotes(notes: article.termNotes).padding(.top, 18)
                 credit
-                if let next = model.daily.items.first(where: { !$0.read && $0.id != article.id }) {
+                if let b = article.book, b.prev != nil || b.next != nil {
+                    SectionTitle(b.theme ?? "这本书").padding(.top, 14)
+                    ForEach([("下一节", b.next), ("上一节", b.prev)], id: \.0) { name, x in
+                        if let x { NavigationLink(value: Route.daily(x.id)) { RowText(title: x.title, note: name).frame(maxWidth: .infinity, alignment: .leading).padding(14).background(Color.sunken, in: .rect(cornerRadius: 18, style: .continuous)) }.buttonStyle(.plain) }
+                    }
+                }
+                if let next = model.daily.items.first(where: { !$0.read && $0.id != article.id && $0.id != article.book?.next?.id && $0.id != article.book?.prev?.id }) {
                     SectionTitle("接着看").padding(.top, 14)
                     NavigationLink(value: Route.daily(next.id)) { FeatureCard(item: Feature(next, tag: When.day(next.day, today: model.daily.today)), small: true) }.buttonStyle(.plain)
                 }

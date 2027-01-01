@@ -34,11 +34,12 @@ class InfoPayload(BaseModel):
     title: str = Field(max_length=190)
     author: str = Field(default="", max_length=200)
     rights: str = Field(max_length=1000)
-    topic: int = Field(ge=1, le=99)
+    theme: str = Field(max_length=30)
     level: int = Field(ge=1, le=5)
     ai: bool
+    translate: bool
 
-    @field_validator("title", "author")
+    @field_validator("title", "author", "theme")
     @classmethod
     def one_line(cls, value: str) -> str:
         return _line(value)
@@ -48,6 +49,13 @@ class InfoPayload(BaseModel):
     def has_title(cls, value: str) -> str:
         if not value:
             raise ValueError("请填写书名")
+        return value
+
+    @field_validator("theme")
+    @classmethod
+    def has_theme(cls, value: str) -> str:
+        if not value:
+            raise ValueError("请给这本书起一个主题名")
         return value
 
     @field_validator("rights")
