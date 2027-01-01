@@ -130,6 +130,7 @@ class AppModel(private val context: Context) {
     private fun adopt(u: User) {
         user = u
         seenResults = store.get<Set<Int>>("seen:${u.id}") ?: emptySet()
+        readIds = emptySet()
         phase = Phase.Ready
         Reminder.schedule(context)
         wanted?.let(::openDaily)
@@ -211,7 +212,7 @@ class AppModel(private val context: Context) {
                 val nd = d.await()
                 if (nd != null && user == me) {
                     // 请求发出后刚读完的，不要被旧数据改回未读
-                    val read = daily.items.filter { it.read }.map { it.id }.toSet()
+                    val read = daily.items.filter { it.read }.map { it.id }.toSet() + readIds
                     daily = nd.copy(items = nd.items.map { if (it.id in read) it.copy(read = true) else it })
                 }
                 val nr = r.await()
@@ -239,8 +240,11 @@ class AppModel(private val context: Context) {
         store.set("seen:${u.id}", seenResults)
     }
 
+    /** 这次打开后读完的。各处列表的数据取得早晚不同，都按它补上已读。 */
+    var readIds by mutableStateOf(emptySet<Int>()); private set
     suspend fun markRead(id: Int): Boolean = try {
         api.write("POST", "/daily-articles/$id/read")
+        readIds = readIds + id
         daily = daily.copy(items = daily.items.map { if (it.id == id) it.copy(read = true) else it })
         true
     } catch (e: Exception) { handle(e, quiet = true); false }

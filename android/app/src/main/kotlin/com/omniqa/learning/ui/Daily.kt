@@ -73,7 +73,7 @@ import kotlinx.coroutines.launch
 
 @Composable fun RowScope.DailyRow(x: DailyCard, today: String?) {
     RowText(x.title, listOf(When.day(x.day, today), x.topic, x.meta).joinToString(" · "), modifier = Modifier.weight(1f))
-    if (x.read) Glyph(Glyph.Done, 21.dp, palette.good, label = "已读") else Chevron()
+    if (x.read || x.id in LocalModel.current.readIds) Glyph(Glyph.Done, 21.dp, palette.good, label = "已读") else Chevron()
 }
 
 @Composable fun ArchivePage() {

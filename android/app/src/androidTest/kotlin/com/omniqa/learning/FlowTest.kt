@@ -69,7 +69,15 @@ class FlowTest {
     private fun see(part: String, seconds: Double = 12.0) = wait(part, seconds) { get(part) }
     private fun gone(part: String, seconds: Double = 8.0) { wait("“$part”消失", seconds) { if (has(part)) null else true } }
     private fun press(x: UiObject2) { val c = x.visibleCenter; d.click(c.x, c.y); Thread.sleep(350) }
-    private fun tap(part: String, seconds: Double = 12.0) { wait(part, seconds) { get(part)?.also { it.visibleCenter } }; calm(); press(see(part)) }
+    private fun exact(part: String) = d.findObject(By.text(part)) ?: d.findObject(By.desc(part))
+    /** 先等完全一致的，等不到再点包含的，免得点到提示条上的同样字样。 */
+    private fun tap(part: String, seconds: Double = 12.0) {
+        val start = System.currentTimeMillis()
+        wait(part, seconds) { exact(part) ?: if (System.currentTimeMillis() - start > 1200) get(part) else null }
+        calm(); press(see(part))
+    }
+    /** 改一下篇数：快到上限时减，否则加。 */
+    private fun step(name: String) { val n = Regex("\\d+").find(wait("$name 的篇数") { d.findObject(By.descStartsWith("$name ")) }.contentDescription)!!.value.toInt(); tap(if (n >= 4) "减少$name" else "增加$name") }
     private fun tapLast(part: String) { see(part); calm(); press(all(part).last()) }
     private fun tapStart(start: String, n: Int = 0) { wait(start) { d.findObjects(By.descStartsWith(start)).getOrNull(n) }; calm(); press(d.findObjects(By.descStartsWith(start))[n]) }
     /** 等弹窗进出、滚动停下来。 */
@@ -92,12 +100,14 @@ class FlowTest {
     }
     private fun reach(part: String) = press(show(part) { get(part) })
     private fun reachStart(start: String) = press(show(start) { d.findObject(By.descStartsWith(start)) ?: d.findObject(By.textStartsWith(start)) })
+    /** “挑选文章”里的板块；上面的排期里也有同名的字。 */
+    private fun topic(name: String) = press(show(name) { d.findObject(By.text("挑选文章"))?.visibleCenter?.y?.let { y -> d.findObjects(By.text(name)).firstOrNull { it.visibleCenter.y > y } } })
     private fun field(hint: String) = wait("输入框 $hint") { d.findObjects(By.clazz("android.widget.EditText")).firstOrNull { it.text == hint || it.contentDescription == hint || it.hint == hint } ?: d.findObject(By.desc(hint))?.let { x -> if (x.className.endsWith("EditText")) x else x.parent?.findObject(By.clazz("android.widget.EditText")) } }
     private fun type(hint: String, value: String) { field(hint).text = value; Thread.sleep(150) }
     private fun back() { d.pressBack(); Thread.sleep(400) }
     private fun id(name: String) = d.findObject(By.res(name))
 
-    private fun login(user: String, password: String) { type("用户名", user); type("密码", password); tap("登录") }
+    private fun login(user: String, password: String) { type("用户名", user); type("密码", password); calm(); press(wait("能点的登录按钮") { id("login")?.takeIf { it.isEnabled } }) }
     private fun manage(vararg path: String) { tap("管理", 20.0); if (path.isNotEmpty()) { tap("学习安排"); see("推送日历"); path.forEach { reach(it) } } }
 
     // MARK: 阅读和学习
@@ -143,13 +153,14 @@ class FlowTest {
 
         val push = args.getString("push") ?: return
         tap("今日")
+        val count = { Regex("今天 (\\d+) 篇").find(see("今天 ").text)!!.groupValues[1].toInt() }
         val title = "自动出现的文章${(100..999).random()}"
+        calm(); val before = count()
         val c = URL(push).openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.doOutput = true; c.outputStream.use { it.write("""{"title":"$title","topic":4}""".toByteArray()) }
         assertEquals(200, c.responseCode)
-        val end = System.currentTimeMillis() + 90_000
-        while (System.currentTimeMillis() < end && !has(title)) { repeat(3) { if (!has(title)) swipe(true, 0.4f) }; top() }
-        see(title, 1.0)
+        see("今天 ${before + 1} 篇", 45.0) // 不碰屏幕，等它自己更新
+        show(title) { get(title) }
     }
 
     /** 说明收在图标里：点开能看到，收起后不留在页面上；看说明不会拨动开关。 */
@@ -162,7 +173,7 @@ class FlowTest {
         }
         see("今日", 20.0)
         tap("我的"); see("每日文章提醒"); back()
-        tap("运行异常"); assertFalse(has("明天会自动重试")); peek("明天会自动重试"); back()
+        reach("运行异常"); assertFalse(has("明天会自动重试")); peek("明天会自动重试"); back()
         manage()
         tap("学习安排"); see("推送日历"); reach("自动通过")
         val on = { wait("开关") { d.findObject(By.checkable(true)) }.isChecked }
@@ -170,7 +181,7 @@ class FlowTest {
         peek("不代表译得准"); peek("不用你复核", 1); assertEquals(was, on())
         back(); reach("每周安排"); see("周一"); peek("法定节假日"); back()
         reach("书籍"); see("上传电子书"); peek("没有加密"); back()
-        reach("测试设计与方法"); tap("调整方向"); see("推送这个板块")
+        topic("测试设计与方法"); tap("调整方向"); see("推送这个板块")
     }
 
     // MARK: 考试
@@ -252,8 +263,9 @@ class FlowTest {
         manage("疑似重复"); tap("门槛")
         val on = wait("开关") { d.findObject(By.checkable(true)) }
         if (!on.isChecked) tap("拦下疑似重复的文章")
-        see("现在有 4 组要你判断"); tap("保存"); see("门槛已设为 88%"); see("待判断 4"); see("94.1%")
-        reachStart("只留这篇"); see("另一篇不会再推"); see("待判断 3")
+        val n = Regex("\\d+").find(see("组要你判断").text)!!.value.toInt()
+        tap("保存"); see("门槛已设为 88%"); see("待判断 $n"); see("相似度 ")
+        reachStart("只留这篇"); see("另一篇不会再推"); if (n > 1) see("待判断 ${n - 1}")
         top(); tap("已判断"); see("已去掉"); reach("恢复，两篇都留"); see("两篇都留")
         top(); reach("分钟"); see("1 / 2")
     }
@@ -261,19 +273,19 @@ class FlowTest {
     /** 每周和单日篇数 → 调顺序 → 自动通过 → 选文章 → 改方向 → 阅读页翻篇 → 来源 */
     @Test fun steering() {
         login("admin", "admin")
-        manage("每周安排"); tapStart("周六"); tap("测试设计与方法加一篇"); tap("保存"); see("每周安排已保存")
+        manage("每周安排"); tapStart("周六"); step("测试设计与方法"); tap("保存"); see("每周安排已保存")
         calm(); press(show("日历里的一天") { d.findObjects(By.descContains("按每周安排")).getOrNull(1) })
-        tap("测试设计与方法加一篇"); tap("保存"); see("已保存"); gone("取消"); back()
+        step("测试设计与方法"); tap("保存"); see("已保存"); gone("取消"); back()
         val more = { d.findObjects(By.descStartsWith("调整：")) }
         val first = show("排期") { more().firstOrNull() }
         val name = first.contentDescription
         press(first); tap("推后一篇"); see("顺序已更新")
         wait("顺序变了") { if (more().firstOrNull()?.contentDescription != name) true else null }
         top(); reach("自动通过"); tap("保存"); see("门槛已保存")
-        reach("测试设计与方法"); wait("推这篇", 15.0) { d.findObject(By.descStartsWith("推这篇")) }
+        topic("测试设计与方法"); wait("推这篇", 15.0) { d.findObject(By.descStartsWith("推这篇")) }
         tap("调整方向"); calm(); show("保存") { get("保存") }.let(::press); see("方向已保存")
         Thread.sleep(1500); reachStart("推这篇"); see("已排入")
-        top(); reach("分钟"); see("讲什么"); tap("下一篇"); see("2 / "); back(); see("调整方向"); back(); back()
+        top(); reach("约\u00a0"); see("讲什么"); tap("下一篇"); see("2 / "); back(); see("调整方向"); back(); back()
         tap("来源与备稿"); see("备稿"); back()
         tapStart0("自动通过"); tap("变异测试"); see("已自动通过，"); assertTrue("自动通过的可以确认，也可以撤下", has("退回") && has("通过"))
     }

@@ -79,7 +79,7 @@ private class Marks(val notes: List<TermNote>, val marked: Map<String, Inline>, 
         }
         is Block.Quote -> Blocks(b.inner, Marks(m.notes, m.marked, m.style, p.soft), Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.sunken).padding(14.dp))
         is Block.Items -> Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            b.items.forEachIndexed { i, item -> Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) { if (b.ordered) Text("${b.start + i}.", style = m.style, color = p.soft) else Box(Modifier.padding(top = with(LocalDensity.current) { (m.style.lineHeight.toPx() / 2).toDp() } - 3.dp, start = 3.dp, end = 2.dp).size(6.dp).clip(CircleShape).background(p.soft)); Blocks(item, m, Modifier.weight(1f), 9.dp) } }
+            b.items.forEachIndexed { i, item -> Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) { if (b.ordered) Text("${b.start + i}.", style = m.style, color = p.soft) else Dot(m.style); Blocks(item, m, Modifier.weight(1f), 9.dp) } }
         }
         is Block.Table -> Table(b.rows, m)
         is Block.Image -> Picture(b.url, b.alt)
@@ -88,6 +88,12 @@ private class Marks(val notes: List<TermNote>, val marked: Map<String, Inline>, 
 }
 
 /** 列宽按内容定，最宽 240，放不下时横向滑动。 */
+/** 列表圆点，和第一行文字居中对齐。行高可能按倍数（em）也可能按字号（sp）给。 */
+@Composable private fun Dot(style: TextStyle) {
+    val middle = with(LocalDensity.current) { val h = style.lineHeight; ((if (h.isSp) h.toPx() else style.fontSize.toPx() * (if (h.isEm) h.value else 1.5f)) / 2).toDp() }
+    Box(Modifier.padding(top = (middle - 3.dp).coerceAtLeast(0.dp), start = 3.dp, end = 2.dp).size(6.dp).clip(CircleShape).background(palette.soft))
+}
+
 @Composable private fun Table(rows: List<List<String>>, m: Marks) {
     val p = palette
     val style = Type.sub
