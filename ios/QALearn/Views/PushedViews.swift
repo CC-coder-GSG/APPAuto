@@ -114,6 +114,7 @@ struct QuizSetsView: View {
     var body: some View {
         Page(spacing: 16) {
             if let m = maker {
+                if m.waiting != nil { Rows { PowerToggle(title: "AI 出题", name: "quiz", on: m.enabled == true, power: m.power) { await load() } } }
                 if let t = m.trouble { Notice(icon: "exclamationmark.circle", text: t + (m.paused == nil ? "" : "。处理好以后，在没出成的那份里点“重新出题”继续")) } else { Text("今天已调用 AI \(m.used ?? 0) / \(m.daily ?? 0) 次").font(.footnote).foregroundStyle(Color.inkSoft) }
                 if let xs = m.items, !xs.isEmpty {
                     RowList(data: xs) { x in

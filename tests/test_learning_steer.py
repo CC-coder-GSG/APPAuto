@@ -181,6 +181,20 @@ def test_push_book(steer):
     assert steer.send("put", "/learning-steer/book", {"key": "x"}).status_code == 422 and steer.send("get", "/learning-steer/candidates?book=x").status_code == 422 and len(steer.calls) == n
 
 
+def test_switch(steer):
+    for name, on in (("push", True), ("quiz", False)):
+        steer.state["reply"] = {"status": "ok"}
+        assert steer.send("put", "/learning-steer/switch", {"name": name, "on": on}).status_code == 200
+        assert {k: steer.calls[-1][k] for k in ("op", "name", "on")} == {"op": "steer_switch", "name": name, "on": on}
+    steer.state["reply"] = {"status": "bad_request"}
+    r = steer.send("put", "/learning-steer/switch", {"name": "push", "on": True})
+    assert r.status_code == 503 and "没有升级" in r.json()["detail"]
+    n = len(steer.calls)
+    for body in ({"name": "push"}, {"name": "push", "on": "true"}, {"name": "push", "on": 1}, {"name": "other", "on": True}):
+        assert steer.send("put", "/learning-steer/switch", body).status_code == 422
+    assert len(steer.calls) == n
+
+
 def test_candidates_and_bad_input(steer):
     steer.state["reply"] = {"status": "ok", "total": 0, "items": []}
     assert steer.send("get", "/learning-steer/candidates?topic=1&q=%20ab%20&fits=true&offset=20").json() == {"total": 0, "items": []}

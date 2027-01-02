@@ -38,11 +38,16 @@ enum PushDay {
     }
 }
 
+/// 拨总开关前要说清楚的后果。
+struct Power: Equatable { let title: String, text: String }
+
 struct Steer: Codable, Equatable {
     let configured: Bool
     let supported: Bool
     var enabled: Bool?
     var publishAt: String?
+    /// 今天的推送时间已经过了。旧版 QA Learn 没有，也就不能在 App 里开关。
+    var late: Bool?
     var perDay: Int?
     var version: String?
     var auto: Auto?
@@ -66,6 +71,12 @@ struct Steer: Codable, Equatable {
     var pushing: BookSeries? { books?.first { $0.now == true } }
     /// 有书要推，却没有安排日子，或者推送总开关还关着。
     var bookIdle: String? { pushing.flatMap { $0.nextDay == nil ? "“书籍”还没有推送日，在“每周安排”里加上以后，每到那天自动推下一节" : enabled == true ? nil : "每日推送还没有开启，章节会先按日期排好，开启后才推给大家" } }
+    func power(_ on: Bool) -> Power {
+        guard on else { return Power(title: "关闭每日推送？", text: "到了推送日也不会推给大家，以后打开也不补推关着的这些天。推送过的不受影响，排好的留着。") }
+        let today = nextDay != nil && nextDay?.day == calendar?.first?.day
+        let first = nextDay.map { today && late == true ? "今天安排的 \($0.left()) 篇几分钟内就会推给大家。" : "\(today ? "今天" : PushDay.name($0.day)) \(publishAt ?? "") 开始推，那天安排了 \($0.left()) 篇。" } ?? "最近五周都没有推送日，要先在“每周安排”里加上。"
+        return Power(title: "打开每日推送？", text: first + "没有指定文章的板块，系统会自动选文、翻译。")
+    }
     func way(_ t: Topic) -> String {
         guard isShelf(t.id) else { return t.way }
         return !t.active ? "已暂停，系统不会自动排书籍" : books!.isEmpty ? "还没有导入过书" : pushing.map { "正在推“\($0.theme)”，按顺序自动排" } ?? "没有要推的书了"
@@ -225,6 +236,13 @@ struct PushedPage: Codable {
 
 struct QuizMaker: Codable {
     let supported: Bool, enabled: Bool?, paused: String?, daily: Int?, used: Int?, total: Int?, items: [Batch]?
+    /// 排着队还没发给 AI 的篇数。旧版 QA Learn 没有，也就不能在 App 里开关。
+    var waiting: Int? = nil
+    func power(_ on: Bool) -> Power {
+        let n = waiting ?? 0
+        return on ? Power(title: "打开 AI 出题？", text: "每次出题会把选中文章的正文发给 DeepSeek 并计费，每天最多 \(daily ?? 0) 次。" + (n > 0 ? "之前排着队的 \(n) 篇会马上开始出题。" : "打开本身不会出题。"))
+            : Power(title: "关闭 AI 出题？", text: "不能再出新题。" + (n > 0 ? "排着队的 \(n) 篇先停下，重新打开后继续。" : "") + "已经出好的题不受影响。")
+    }
     static let kinds: [(key: String, name: String)] = [("single_choice", "单选题"), ("multiple_choice", "多选题"), ("fill_blank", "填空题")]
     static func kind(_ k: String) -> String { kinds.first { $0.key == k }?.name ?? "" }
     static func title(_ day: String) -> String { PushDay.parts(day).map { "\($0.month)月\($0.day)日测验" } ?? "测验" }

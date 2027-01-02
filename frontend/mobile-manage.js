@@ -55,6 +55,11 @@ window.MobileManage = function (M) {
     if (ok) toast(ok);
     return !!ok;
   }
+  /** 每日推送、AI 出题的总开关：先说清后果，确认了才拨。 */
+  async function power(b, name, label, on, [title, text]) {
+    if (!(await ask({ title, text, ok: on ? "打开" : "关闭" }))) return false;
+    return steerWrite(b, () => send("PUT", "/learning-steer/switch", { name, on }), () => `${label}已${on ? "打开" : "关闭"}`);
+  }
   const queueRow = (x, i) => `<div class="row two"><a href="#/steer/read/${x.article_id}"><span class="lead mute n">${i + 1}</span><span class="m"><span class="h">${esc(label(x))}</span><span class="s">${facts(x, st.d.calendar ? [] : [topicOf(x.topic_id)?.name])}</span><span class="tags">${tagOf(x.stage === "ready" && x.auto ? ["自动通过", "ok"] : STAGE[x.stage] || [x.stage, ""])}<span class="tag">${x.picked_by ? `${esc(x.picked_by)} 指定` : "系统自动选"}</span></span></span></a><button class="more" data-act="queue" data-id="${x.id}" aria-label="调整：${esc(label(x))}">${ic("more")}</button></div>`;
   /** 五周日历：每格是日期、当天几篇；点进去按板块加减。 */
   function calendar(d) {
@@ -78,7 +83,7 @@ window.MobileManage = function (M) {
       const next = d.calendar?.find((y) => P.left(y));
       ctx.draw(`${navbar("学习安排", "/review", "", d.enabled ? "" : "每日推送还没有开启，可以先排好顺序，系统会照常翻译。")}
         <div class="figures"><div><b>${d.enabled ? esc(d.publish_at) : "未开启"}</b><span>${d.enabled ? (next ? `下次 ${P.month(next.day)}月${P.date(next.day)}日` : "推送时间") : "每日推送"}</span></div><div><b>${n("ready")}</b><span>篇可发布</span></div>${wait ? `<a href="#/review"><b>${wait}</b><span>篇等你复核</span></a>` : `<div><b>${work}</b><span>篇在翻译</span></div>`}</div>
-        <div class="list">${d.calendar ? `<a class="row" href="#/steer/week"><span class="m"><span class="h">每周安排</span><span class="s">${`${P.weekText(d.week)}，节假日不推`}</span></span>${ic("next")}</a>` : ""}${d.auto ? `<a class="row" href="#/steer/auto"><span class="m"><span class="h">自动通过</span><span class="s">${esc(autoNow(d.auto))}</span></span>${ic("next")}</a>` : ""}
+        <div class="list">${"late" in d ? flip("push", d.enabled, "每日推送", "", "power") : ""}${d.calendar ? `<a class="row" href="#/steer/week"><span class="m"><span class="h">每周安排</span><span class="s">${`${P.weekText(d.week)}，节假日不推`}</span></span>${ic("next")}</a>` : ""}${d.auto ? `<a class="row" href="#/steer/auto"><span class="m"><span class="h">自动通过</span><span class="s">${esc(autoNow(d.auto))}</span></span>${ic("next")}</a>` : ""}
           ${d.auto?.unseen ? `<button class="row" data-act="unseen"><span class="m"><span class="h">${Number(d.auto.unseen)} 篇自动通过的还没人看过</span></span>${ic("next")}</button>` : ""}
           ${d.similar ? `<a class="row" href="#/steer/similar"><span class="m"><span class="h">疑似重复</span><span class="s">${esc(W.trouble(d.similar) || W.rule(d.similar))}</span></span>${d.similar.pending ? `<span class="val">${num(d.similar.pending)} 组</span>` : ""}${ic("next")}</a>` : ""}
           ${d.gaps ? `<a class="row" href="#/steer/sent"><span class="m"><span class="h">推送过的文章</span></span>${ic("next")}</a><a class="row" href="#/steer/quiz"><span class="m"><span class="h">AI 出题</span></span>${ic("next")}</a><a class="row" href="#/steer/books"><span class="m"><span class="h">书籍</span></span>${ic("next")}</a>` : ""}
@@ -95,6 +100,7 @@ window.MobileManage = function (M) {
       sync: again,
       on: {
         unseen: () => { S.reviewTab = "auto"; go("/review"); },
+        power: async (b) => { if (await power(b, "push", "每日推送", !st.d.enabled, P.power(st.d, !st.d.enabled)) && ctx.live()) { paint(); $("[data-act=power]")?.focus({ preventScroll: true }); } },
         queue: async (b) => {
           const q = st.d.queue, x = q.find((y) => y.id === Number(b.dataset.id)), mine = q.filter((y) => y.topic_id === x.topic_id).map((y) => y.id), i = mine.indexOf(x.id), last = mine.length - 1;
           const k = await menu(label(x), [i > 0 && ["up", "提前一篇"], i > 0 && ["top", "这个板块里最先推"], i < last && ["down", "推后一篇"], i < last && ["end", "这个板块里最后推"], ["read", "先看全文"], ["drop", "移出", "系统不会再自动选它，需要时可以重新指定", "bad"]]);
@@ -471,11 +477,11 @@ window.MobileManage = function (M) {
     const paint = () => {
       const d = qz.d, bad = d && Q.trouble(d);
       ctx.draw(`${navbar("AI 出题", "/steer", d && d.supported && d.enabled ? `<button data-act="newSet" aria-label="出一份题">${ic("plus")}</button>` : "", "根据推送过的文章出题，每篇文章调用一次 AI。你逐题看过、选用后才会变成答题活动。建议等大家读完再开始答题。")}
-        ${!d ? skeleton : `${bad ? `<div class="notice">${ic("flag")}<div>${esc(bad)}${d.paused ? "。处理好以后，在没出成的那份里点“重新出题”继续" : ""}</div></div>` : `<p class="hint" style="margin:4px 0 10px">今天已调用 AI ${num(d.used)} / ${num(d.daily)} 次</p>`}
+        ${!d ? skeleton : `${"waiting" in d ? `<div class="list" style="margin-bottom:14px">${flip("quiz", d.enabled, "AI 出题", "", "power")}</div>` : ""}${bad ? `<div class="notice">${ic("flag")}<div>${esc(bad)}${d.paused ? "。处理好以后，在没出成的那份里点“重新出题”继续" : ""}</div></div>` : `<p class="hint" style="margin:4px 0 10px">今天已调用 AI ${num(d.used)} / ${num(d.daily)} 次</p>`}
         ${d.items.length ? `<div class="list">${d.items.map((x) => `<a class="row" href="#/steer/quiz/${esc(x.id)}"><span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc(Q.progress(x))}</span><span class="tags">${tagOf(Q.tag(x))}</span></span>${ic("next")}</a>`).join("")}</div>` : bad ? "" : empty("还没有出过题", "点右上角，先选几篇大家学过的文章")}`}`);
     };
     const load = async () => { const d = await getJson(AI); qz.d = d; if (ctx.live()) paint(); };
-    page({ sync: load, on: { newSet: () => { qz.form = null; go("/steer/quiz/new"); } } }); paint(); await load();
+    page({ sync: load, on: { newSet: () => { qz.form = null; go("/steer/quiz/new"); }, power: async (b) => { if (await power(b, "quiz", "AI 出题", !qz.d.enabled, Q.power(qz.d, !qz.d.enabled))) { await load(); $("[data-act=power]")?.focus({ preventScroll: true }); } } } }); paint(); await load();
   }
   async function quizNew(ctx) {
     ctx.draw(navbar("出一份题", "/steer/quiz") + skeleton);

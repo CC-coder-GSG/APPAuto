@@ -21,6 +21,13 @@
       const at = [g.reviewing && `${g.reviewing} 篇等你复核`, g.held && `${g.held} 篇等你判断是否重复`, g.working && `${g.working} 篇在翻译或检查`].filter(Boolean).join("，") || "还没有选出文章，指定一篇或调整方向";
       return [g.ready ? `缺 ${g.want - g.ready} 篇` : "没有文章", "bad", at];
     },
+    /** 打开或关闭每日推送前要说清楚的后果：[标题, 说明]。 */
+    power(d, on) {
+      if (!on) return ["关闭每日推送？", "到了推送日也不会推给大家，以后打开也不补推关着的这些天。推送过的不受影响，排好的留着。"];
+      const P = root.PushPlan, x = d.calendar?.find((y) => P.left(y)), today = x && x === d.calendar[0];
+      const first = !x ? "最近五周都没有推送日，要先在“每周安排”里加上。" : today && d.late ? `今天安排的 ${P.left(x)} 篇几分钟内就会推给大家。` : `${today ? "今天" : P.name(x.day)} ${d.publish_at} 开始推，那天安排了 ${P.left(x)} 篇。`;
+      return ["打开每日推送？", `${first}没有指定文章的板块，系统会自动选文、翻译。`];
+    },
     /** 1月4日 周一 */
     name: (day) => `${parts(day)[1]}月${parts(day)[2]}日 周${WEEK[weekday(day) - 1]}`,
     date: (day) => parts(day)[2],

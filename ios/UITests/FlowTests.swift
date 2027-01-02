@@ -482,6 +482,29 @@ import XCTest
 
     /// 选文章出题 → 改一道、加一道、去掉一道 → 导入草稿
     /// 书籍板块按书看，换一本推，再看这本书接下来的章节。测试库里至少要有两本没推完的书。
+    /// 每日推送、AI 出题的总开关：打开再关上。
+    func testSwitches() {
+        login("admin", "admin")
+        find(app.tabBars.buttons["管理"], 15).tap()
+        find(button("学习安排")).tap()
+        find(text("推送日历"))
+        flip("每日推送", "篇", "87-push")
+        reach(button("AI 出题"))
+        flip("AI 出题", "计费", "88-quiz")
+    }
+    private func flip(_ name: String, _ said: String, _ shotName: String) {
+        let s = find(app.switches[name].firstMatch)
+        XCTAssertEqual(s.value as? String, "0")
+        (s.switches.firstMatch.exists ? s.switches.firstMatch : s).tap()
+        find(text(said)); shot(shotName + "-ask")
+        app.buttons["打开"].firstMatch.tap()
+        toast(name + "已打开")
+        expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: app.switches[name].firstMatch); waitForExpectations(timeout: 15); shot(shotName)
+        let on = app.switches[name].firstMatch
+        (on.switches.firstMatch.exists ? on.switches.firstMatch : on).tap()
+        app.buttons["关闭"].firstMatch.tap()
+        toast(name + "已关闭")
+    }
     func testBookSeries() {
         login("admin", "admin")
         find(app.tabBars.buttons["管理"], 15).tap()

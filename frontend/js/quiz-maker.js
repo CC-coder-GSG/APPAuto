@@ -17,6 +17,10 @@
     title: (day) => { const [, m, d] = String(day).split("-").map(Number); return `${m}月${d}日测验`; },
     /** 现在能不能出题；能就返回空。 */
     trouble: (d) => (!d.supported ? "QA Learn 还没有升级到支持 AI 出题的版本" : !d.enabled ? "AI 出题还没有开启" : d.paused ? `已暂停：${d.paused}` : ""),
+    /** 打开或关闭 AI 出题前要说清楚的后果：[标题, 说明]。 */
+    power: (d, on) => (on
+      ? ["打开 AI 出题？", `每次出题会把选中文章的正文发给 DeepSeek 并计费，每天最多 ${Number(d.daily)} 次。${d.waiting ? `之前排着队的 ${Number(d.waiting)} 篇会马上开始出题。` : "打开本身不会出题。"}`]
+      : ["关闭 AI 出题？", `不能再出新题。${d.waiting ? `排着队的 ${Number(d.waiting)} 篇先停下，重新打开后继续。` : ""}已经出好的题不受影响。`]),
     room: (d) => Math.max(0, Number(d.daily) - Number(d.used)),
     /** 选了 n 篇会怎样。 */
     cost: (d, n) => (!n ? "先选文章" : `调用 AI ${n} 次，${n > Q.room(d) ? `今天只剩 ${Q.room(d)} 次，其余的明天继续` : `今天还能用 ${Q.room(d)} 次`}`),

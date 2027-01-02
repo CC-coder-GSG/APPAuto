@@ -227,6 +227,11 @@ enum Route: Hashable {
         await steerWrite { try await api.write("POST", "/learning-steer/queue", ["article_id": article]); return "已排入。英文的会先翻译，通过后推送" }
     }
     /// 改推这一本书；别的书排好没推的会退回。
+    /// 每日推送（push）、AI 出题（quiz）的总开关。
+    @discardableResult func turn(_ name: String, _ on: Bool) async -> Bool {
+        struct Body: Encodable { let name: String, on: Bool }
+        return await steerWrite { try await api.write("PUT", "/learning-steer/switch", Body(name: name, on: on)); return (name == "push" ? "每日推送" : "AI 出题") + (on ? "已打开" : "已关闭") }
+    }
     @discardableResult func push(_ b: BookSeries) async -> Bool {
         await steerWrite { try await api.write("PUT", "/learning-steer/book", ["key": b.key]); return "已改推“\(b.theme)”，从还没推的那一节开始排" }
     }

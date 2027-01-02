@@ -223,6 +223,17 @@ import XCTest
         XCTAssertNotNil(try d.decode(BookShelf.self, from: Data(#"{"configured":false,"supported":false,"topics":[],"items":[]}"#.utf8)).trouble)
     }
 
+    func testPower() throws {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+        func steer(_ x: String) throws -> Steer { try d.decode(Steer.self, from: Data(#"{"configured":true,"supported":true,"enabled":false,"publish_at":"09:00",\#(x)"calendar":[{"day":"2027-01-04","slots":{"1":1,"7":2},"own":false,"version":"","work":false,"done":{}}]}"#.utf8)) }
+        XCTAssertTrue(try steer(#""late":true,"#).power(true).text.hasPrefix("今天安排的 3 篇几分钟内就会推给大家。"))
+        XCTAssertTrue(try steer(#""late":false,"#).power(true).text.hasPrefix("今天 09:00 开始推，那天安排了 3 篇。"))
+        var s = try steer(""); XCTAssertNil(s.late, "旧版 QA Learn 没有开关"); XCTAssertTrue(s.power(false).text.contains("不补推"))
+        s.calendar = []; XCTAssertTrue(s.power(true).text.hasPrefix("最近五周都没有推送日"))
+        var q = try d.decode(QuizMaker.self, from: Data(#"{"supported":true,"enabled":false,"daily":20,"used":0,"waiting":0,"items":[]}"#.utf8))
+        XCTAssertTrue(q.power(true).text.hasSuffix("每天最多 20 次。打开本身不会出题。")); XCTAssertEqual(q.power(false).text, "不能再出新题。已经出好的题不受影响。")
+        q.waiting = 2; XCTAssertTrue(q.power(true).text.contains("2 篇会马上开始")); XCTAssertTrue(q.power(false).text.contains("2 篇先停下"))
+    }
     func testBookSeries() throws {
         let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
         var s = try d.decode(Steer.self, from: Data(#"""

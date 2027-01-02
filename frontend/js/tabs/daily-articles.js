@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import '../md-lite.js?v=20261229-1';
 import '../topic-art.js?v=20261230-8';
-import '../push-plan.js?v=20261231-3';
+import '../push-plan.js?v=20270102-1';
 
 // 每日文章（QA Learn 已复核并发布的译文）：学习中心里的今日与往期、网页提示、管理员的备稿情况。
 // 标题和正文来自外部文章与模型译文，一律转义或经 MdLite 渲染。
