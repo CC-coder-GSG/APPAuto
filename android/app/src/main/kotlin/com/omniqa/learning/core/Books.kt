@@ -18,6 +18,32 @@ import kotlin.math.roundToInt
 
 // 书籍：上传有授权的电子书，拆成小节，挑好后导入，按顺序推送。规则和文字与网页端的 book-plan.js、iOS 一致。
 
+/** 一本书连载到哪。left、now、nextDay、ends 只有新版 QA Learn 才给；有推送日时才有日期。 */
+interface Serial {
+    val state: BookState?
+    val left: Int?
+    val now: Boolean?
+    val nextDay: String?
+    val ends: String?
+    /** 状态名，以及要不要用醒目的颜色。 */
+    val mark: Pair<String, Boolean>? get() { val s = state ?: return null; return if (s == BookState.stopped) s.label to false else if (left == 0) "已推完" to false else if (s == BookState.paused) s.label to false else if (now == true) "正在推" to true else if (now == false) "排在后面" to false else s.label to true }
+    /** 能不能改推这一本。 */
+    val canPush get() = now == false && (left ?: 0) > 0 && state != BookState.stopped
+    /** 正在推的那本：下一节哪天推、预计哪天推完。 */
+    val flowing: String? get() = if (now == true) nextDay?.let(Book::day)?.let { "${it}推下一节" + ends?.let(Book::day)?.let { e -> "，预计${e}推完" }.orEmpty() } else null
+    /** 换书前说清楚后果；没有要说的返回空。 */
+    fun swap(from: String?, translate: Boolean) = listOfNotNull(from?.let { "“$it”排好还没推的会退回，以后换回来时从那里接着推。" }, if (state == BookState.paused) "这本书会继续连载。" else null, if (translate) "每节要先翻译、复核，才会推送。" else null).joinToString("")
+}
+
+/** “学习安排”里的一本书。 */
+@Serializable data class BookSeries(
+    val key: String, val title: String, val author: String? = null, val theme: String = "", val translate: Boolean = false, override val state: BookState = BookState.active, val total: Int = 0, val published: Int = 0, val review: Int = 0,
+    override val left: Int? = null, override val now: Boolean? = null, val next: String? = null, override val nextDay: String? = null, override val ends: String? = null,
+) : Serial {
+    val flow get() = listOfNotNull("推送了 $published / $total 节", if (review > 0) "$review 节待复核" else null, flowing).joinToString("，")
+    val upNext get() = if ((left ?: 0) > 0) next.filled?.let { "下一节：$it" } else null
+}
+
 @Serializable data class BookShelf(val configured: Boolean = false, val supported: Boolean = false, val topics: List<Topic> = emptyList(), val items: List<Item> = emptyList()) {
     @Serializable data class Topic(val id: Int, val name: String, val weekly: Int? = null)
 
@@ -30,13 +56,14 @@ import kotlin.math.roundToInt
         val key: String, val title: String, val author: String? = null, val createdBy: String? = null, val createdAt: String? = null, val hasFile: Boolean = false,
         val parts: Int = 0, val chosen: Int = 0, val sent: Int = 0, val progress: Progress? = null,
     ) {
-        @Serializable data class Progress(val state: BookState = BookState.active, val total: Int = 0, val published: Int = 0, val review: Int? = null, val next: String? = null, val theme: String? = null)
+        @Serializable data class Progress(override val state: BookState = BookState.active, val total: Int = 0, val published: Int = 0, val review: Int? = null, val next: String? = null, val theme: String? = null,
+            override val left: Int? = null, override val now: Boolean? = null, override val nextDay: String? = null, override val ends: String? = null) : Serial
 
         val said: String get() {
             val p = progress ?: return if (chosen > 0) "分成 $parts 节，选了 $chosen 节，还没有导入" else "分成 $parts 节，还没有选"
             val left = if (hasFile) chosen - sent else 0
             val next = if (p.state == BookState.active) p.next.filled else null
-            return listOfNotNull("导入 ${p.total} 节，推送了 ${p.published} 节", if (left > 0) "还有 $left 节没导入" else null, if ((p.review ?: 0) > 0) "${p.review} 节待复核" else null, next?.let { "下一节：$it" }).joinToString("，")
+            return listOfNotNull("导入 ${p.total} 节，推送了 ${p.published} 节", p.flowing, if (left > 0) "还有 $left 节没导入" else null, if ((p.review ?: 0) > 0) "${p.review} 节待复核" else null, next?.let { "下一节：$it" }).joinToString("，")
         }
         val origin get() = listOfNotNull(progress?.theme.filled?.let { "主题“$it”" }, author.filled, "${createdBy.orEmpty()} ${createdAt?.let(Book::day).orEmpty()}上传", if (hasFile) null else "本机没有这本书的文件").joinToString("，")
     }
@@ -47,8 +74,9 @@ import kotlin.math.roundToInt
 
 @Serializable data class Book(
     val key: String, val version: Int = 0, val title: String, val author: String? = null, val publisher: String? = null, val language: String = "", val rights: String? = null, val theme: String? = null, val level: Int? = null,
-    val ai: Boolean? = null, val translate: Boolean? = null, val images: Int? = null, val lostImages: Int? = null, val state: BookState? = null, val notice: String? = null, val parts: List<Part> = emptyList(),
-) {
+    val ai: Boolean? = null, val translate: Boolean? = null, val images: Int? = null, val lostImages: Int? = null, override val state: BookState? = null, val notice: String? = null, val parts: List<Part> = emptyList(),
+    override val left: Int? = null, override val now: Boolean? = null, override val nextDay: String? = null, override val ends: String? = null,
+) : Serial {
     @Serializable data class Part(
         val start: Int, val end: Int, val title: String, val chapter: String = "", val on: Boolean = false, val sent: Boolean = false, val locked: Boolean = false, val minutes: Int = 0, val stage: String? = null, val day: String? = null,
     ) {
@@ -248,6 +276,10 @@ class BookDesk(private val model: AppModel, private val cache: File) {
         val said = when (state) { BookState.active -> "已继续"; BookState.paused -> "已暂停"; BookState.stopped -> "已停用" }
         if (write(said) { b -> api.write("PUT", "$PATH/${b.key}/state", Wire.body("state" to state.name)) }) reload()
     }
+    /** 改推这一本。 */
+    suspend fun push() { if (write("已改推“${book?.theme.orEmpty()}”，从还没推的那一节开始排") { b -> api.write("PUT", "/learning-steer/book", Wire.body("key" to b.key)) }) book?.key?.let { attempt { open(it) } } }
+    /** 现在正在推的另一本。 */
+    val pushing get() = shelf?.items?.firstOrNull { it.progress?.now == true && it.key != book?.key }?.progress?.theme
     suspend fun drop(): Boolean {
         timer?.cancel(); dirty = false
         if (!write("已删除") { b -> api.write("DELETE", "$PATH/${b.key}") }) return false

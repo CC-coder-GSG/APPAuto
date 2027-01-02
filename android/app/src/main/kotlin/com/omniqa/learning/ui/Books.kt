@@ -42,7 +42,7 @@ import com.omniqa.learning.core.filled
 import com.omniqa.learning.localFile
 import kotlinx.coroutines.launch
 
-@Composable private fun Bar(done: Float) = LinearProgressIndicator({ done }, Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), palette.accent, palette.sunken)
+@Composable fun Bar(done: Float) = LinearProgressIndicator({ done }, Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), palette.accent, palette.sunken, gapSize = 0.dp, drawStopIndicator = {})
 
 /** 上传过的书。选一本 EPUB，拆成小节后直接打开核对。 */
 @Composable fun BooksPage() {
@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
     fun upload(f: LocalFile) { model.scope.launch { val key = desk.upload(f) ?: return@launch; if (model.screen.route == Route.Books) model.push(Route.BookPage(key)) else desk.loadShelf() } }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let { u -> upload(context.localFile(u)) } }
     val s = desk.shelf
-    Page("书籍", "上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题。同时有几本时，学完一本再开始下一本。\n\n支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。", refresh = { x.again() },
+    Page("书籍", "上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题。同时有几本时，推完一本自动接着推下一本，也可以随时换。\n\n支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。", refresh = { x.again() },
         actions = { IconBtn(Glyph.Plus, "上传电子书", enabled = desk.sending == null && s != null) { pick.launch("application/epub+zip") } }) {
         val f = desk.incoming
         val u = desk.sending
@@ -75,7 +75,7 @@ import kotlinx.coroutines.launch
             item(key = "b-${b.key}") {
                 Box(Modifier.page().padding(top = if (i == 0) 12.dp else 0.dp)) {
                     ListRow(i, s.items.size, click = if (b.hasFile) ({ model.push(Route.BookPage(b.key)) }) else null) {
-                        Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) { RowText(b.title, b.origin, b.said); Tag(b.progress?.state?.label ?: "草稿", if (b.progress?.state == BookState.active) palette.good else palette.soft) }
+                        Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) { RowText(b.title, b.origin, b.said); Tag(b.progress?.mark?.first ?: "草稿", if (b.progress?.mark?.second == true) palette.good else palette.soft) }
                         if (b.hasFile) Chevron()
                     }
                 }
@@ -84,7 +84,7 @@ import kotlinx.coroutines.launch
     }
 }
 
-private enum class BookAsk { Send, Pause, Stop, Drop }
+private enum class BookAsk { Send, Push, Pause, Stop, Drop }
 
 /** 一本书：填信息和授权、按章勾选、导入、暂停或停用。 */
 @Composable fun BookPage(key: String) {
@@ -100,6 +100,7 @@ private enum class BookAsk { Send, Pause, Stop, Drop }
     fun set(s: BookState) { model.scope.launch { desk.set(s) } }
     Page(b.title, headed = true, state = kept("scroll") { LazyListState() }, refresh = { x.again() }, actions = {
         if (b.state != null || !b.used) MenuBtn(Glyph.More, "更多", enabled = free && !desk.busy) {
+            if (b.canPush) Choice("推这本", Glyph.Up) { asking = BookAsk.Push }
             if (b.state == BookState.active) Choice("暂停连载", Glyph.Pause) { asking = BookAsk.Pause }
             if (b.state != null && b.state != BookState.active) Choice(if (b.state == BookState.paused) "继续连载" else "恢复使用", Glyph.Play) { set(BookState.active) }
             if (b.state != null && b.state != BookState.stopped) Choice("停用", Glyph.EyeOff, danger = true) { asking = BookAsk.Stop }
@@ -110,7 +111,8 @@ private enum class BookAsk { Send, Pause, Stop, Drop }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(b.title, Modifier.semantics { heading() }, style = Type.title)
                 Text(b.facts, style = Type.sub, color = palette.soft)
-                b.state?.let { Tag(it.label, if (it == BookState.active) palette.good else palette.soft) }
+                b.flowing?.let { Text(it, style = Type.sub, color = palette.soft) }
+                b.mark?.let { Tag(it.first, if (it.second) palette.good else palette.soft) }
                 b.notice?.let { Notice(Glyph.Warn, "$it，推送情况暂时看不到") }
                 if ((b.lostImages ?: 0) > 0) Notice(Glyph.Image, "有 ${b.lostImages} 张图片没能取出，预览时请留意")
                 desk.shelf?.noDay?.let { Notice(Glyph.Calendar, it) }
@@ -141,6 +143,7 @@ private enum class BookAsk { Send, Pause, Stop, Drop }
             Text("导入后这些章节的分法和标题不能再改。" + if (b.translate == true) "正文会交给 AI 翻译和分级，每节翻译后要复核。" else "选“不用再复核”的，轮到时直接推送。", color = palette.soft)
             if (b.translate == true) Btn("导入", Modifier.fillMaxWidth()) { send(false) } else { Btn("导入，每节推送前再复核", Modifier.fillMaxWidth()) { send(false) }; Btn("都看过了，导入后不用再复核", Modifier.fillMaxWidth(), Look.Soft) { send(true) } }
         }
+        BookAsk.Push -> Ask("改推“${b.theme.orEmpty()}”？", b.swap(desk.pushing, b.translate == true), "推这本", close) { model.scope.launch { desk.push() } }
         BookAsk.Pause -> Ask("暂停连载？", "还没推送的章节先不推，已经推送的不受影响。", "暂停", close) { set(BookState.paused) }
         BookAsk.Stop -> Ask("停用这本书？", "已经推送的章节，组员也会马上看不到。以后可以恢复。", "停用", close, danger = true) { set(BookState.stopped) }
         BookAsk.Drop -> Ask("删除这本书？", "上传的文件和分节会一起删除，不能恢复。", "删除", close, danger = true) { model.scope.launch { if (desk.drop()) model.close(Route.BookPage(key)) } }

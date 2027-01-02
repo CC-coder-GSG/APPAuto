@@ -23,7 +23,7 @@ import com.omniqa.learning.core.Route
     Route.Week -> WeekPage()
     is Route.Day -> DayPage(route.day)
     Route.Similar -> SimilarList()
-    is Route.Topic -> TopicPage(route.id)
+    is Route.Topic -> TopicPage(route.id, route.book)
     is Route.Read -> ReadPage(route.id)
     Route.Pushed -> PushedList()
     Route.QuizSets -> QuizSetsPage()

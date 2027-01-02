@@ -341,8 +341,19 @@ class FlowTest {
         tap("改名"); calm(); wait("改名输入框") { d.findObject(By.clazz("android.widget.EditText")) }.text = "开头（改过）"; tap("保存"); see("已改名"); see("（改过）")
         tap("分开"); press(show("从这里分开") { d.findObject(By.text("从这里分开")) }); see("已分开"); see("并到上一节"); gone("已分开"); tap("并到上一节"); tap("合并"); see("已合并")
         tap("下一节"); see("2 / "); back()
-        tap("导入"); tap("都看过了，导入后不用再复核"); see("连载中", 60.0)
+        tap("导入"); tap("都看过了，导入后不用再复核"); wait("导入完成", 60.0) { get("排在后面") ?: get("正在推") ?: get("连载中") }
         tap("更多"); tap("停用"); see("组员也会马上看不到"); tapLast("停用"); see("已停用"); assertFalse(has("继续导入"))
+    }
+
+    /** 书籍板块按书看，换一本推，再看这本书接下来的章节。测试库里至少要有两本没推完的书。 */
+    @Test fun bookSeries() {
+        login("admin", "admin")
+        tap("管理", 20.0); tap("学习安排"); see("推送日历"); topic("书籍"); see("选一本来推"); see("自动推送书籍")
+        val push = show("推这本") { d.findObject(By.descStartsWith("推这本：")) }
+        val name = push.contentDescription.removePrefix("推这本：")
+        press(push); see("会退回"); tap("推这本"); see("已改推", 20.0)
+        wait("正在推的不能再点") { if (d.findObject(By.desc("推这本：$name")) == null) true else null }
+        top(); tap(name); see("接下来排这节", 15.0); see("节没排"); assertTrue(has("正在推"))
     }
 
     /** 选文章出题 → 改一道、加一道、去掉一道 → 导入草稿 */

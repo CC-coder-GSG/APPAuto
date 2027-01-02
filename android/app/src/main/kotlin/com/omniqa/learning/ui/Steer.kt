@@ -57,6 +57,7 @@ import com.omniqa.learning.core.SimilarPage
 import com.omniqa.learning.core.SimilarPair
 import com.omniqa.learning.core.Slots
 import com.omniqa.learning.core.Stage
+import com.omniqa.learning.core.BookSeries
 import com.omniqa.learning.core.Steer
 import com.omniqa.learning.core.SteerArticle
 import com.omniqa.learning.core.SteerFound
@@ -149,7 +150,7 @@ fun Steer.facts(x: SteerItem, withTopic: Boolean = false) = listOfNotNull(Level5
                 rows(lines, "queue-${b.day}", { it.first.id ?: 0 }, 10.dp, { model.reading = q.mapNotNull { it.articleId }; model.push(Route.Read(it.first.articleId ?: 0)) }) { (x, i, name) -> Queued(s, x, i, name) }
             }
             block("topics") { SectionTitle("挑选文章") }
-            rows(s.topics.orEmpty(), "topic", { it.id }, click = { model.push(Route.Topic(it.id)) }) { t -> RowText(t.name, t.way, modifier = Modifier.weight(1f)); Soft(if (!t.active) "已暂停" else if (t.total > 0) "${t.fit} 篇" else "暂无"); Chevron() }
+            rows(s.topics.orEmpty(), "topic", { it.id }, click = { model.push(Route.Topic(it.id)) }) { t -> RowText(t.name, s.way(t), modifier = Modifier.weight(1f)); Soft(if (!t.active) "已暂停" else if (s.isShelf(t.id)) "${s.books?.size ?: 0} 本" else if (t.total > 0) "${t.fit} 篇" else "暂无"); Chevron() }
         }
         if (auto && s.auto != null) AutoSheet(s, s.auto) { auto = false }
     }
@@ -205,12 +206,14 @@ private suspend fun attemptShow(model: AppModel, job: suspend () -> Unit) { try 
 }
 
 /** 各板块加减篇数。没有文章的板块加不了。 */
-@Composable private fun SlotRows(topics: List<Steer.Topic>, slots: Slots, enabled: Boolean, hint: (Steer.Topic, Int) -> String, set: (Slots) -> Unit) = Column {
+@Composable private fun SlotRows(s: Steer, slots: Slots, enabled: Boolean, hint: (Steer.Topic, Int) -> String, set: (Slots) -> Unit) = Column {
+    val topics = s.topics.orEmpty()
     topics.forEachIndexed { i, t ->
         val n = slots.of(t.id)
+        val any = s.stocked(t)
         ListRow(i, topics.size) {
-            RowText(t.name, if (t.total == 0) "还没有文章" else hint(t, n), modifier = Modifier.weight(1f))
-            Stepper(n, 0..if (slots.total < DAY_MAX && (t.total > 0 || n > 0)) TOPIC_MAX else n, t.name, Modifier.semantics { contentDescription = "${t.name} $n 篇" }, enabled) { set(slots.with(t.id, it)) }
+            RowText(t.name, if (any) hint(t, n) else "还没有文章", modifier = Modifier.weight(1f))
+            Stepper(n, 0..if (slots.total < DAY_MAX && (any || n > 0)) TOPIC_MAX else n, t.name, Modifier.semantics { contentDescription = "${t.name} $n 篇" }, enabled) { set(slots.with(t.id, it)) }
         }
     }
 }
@@ -242,10 +245,10 @@ private suspend fun attemptShow(model: AppModel, job: suspend () -> Unit) { try 
             if (skipped.isNotEmpty()) block("skipped", 12.dp) { Notice(Glyph.Calendar, "到推送时间还没准备好，已跳过：${skipped.joinToString("、")}。准备好以后可以补推。") { Btn("现在补推", look = Look.Soft, small = true, enabled = !model.steerBusy) { save(x.slots, x.version, "几分钟内会补推已准备好的文章") } } }
             if (moved) block("moved", 12.dp) { Moved("你修改期间，别人改过这一天") { draft = null } }
             block("slots", 14.dp) {
-                SlotRows(s.topics.orEmpty(), slots, !model.steerBusy, { t, n ->
+                SlotRows(s, slots, !model.steerBusy, { t, n ->
                     val have = mine.count { it.topicId == t.id } + x.done.of(t.id)
                     val closed = x.closed?.get("${t.id}")
-                    if (closed != null && !dirty) "推了 ${closed.sent} 篇" else if (n > 0 && !dirty) (if (have >= n) "文章已排好" else "已排 $have 篇，还差 ${n - have} 篇") else "可选 ${t.fit} 篇"
+                    if (closed != null && !dirty) "推了 ${closed.sent} 篇" else if (n > 0 && !dirty) (if (have >= n) "文章已排好" else if (s.isShelf(t.id)) s.later(day) else "已排 $have 篇，还差 ${n - have} 篇") else s.stock(t)
                 }) { if (draft == null) version = x.version; draft = it }
                 Text(if (slots.total == 0) "这天不推送" else "这天共 ${slots.total} 篇" + if (slots.total >= DAY_MAX) "，最多 $DAY_MAX 篇" else "", Modifier.padding(start = 4.dp, top = 12.dp), style = Type.sub, color = palette.soft)
             }
@@ -286,7 +289,7 @@ private suspend fun attemptShow(model: AppModel, job: suspend () -> Unit) { try 
             }
         }
         block("title", 20.dp) { SectionTitle("周${PushDay.week[day - 1]}") { Soft(if (slots.total == 0) "不推送" else "共 ${slots.total} 篇" + if (slots.total >= DAY_MAX) "，最多 $DAY_MAX 篇" else "") } }
-        block("slots", 12.dp) { SlotRows(s.topics.orEmpty(), slots, !model.steerBusy, { t, _ -> "可选 ${t.fit} 篇" }) { put(week + ("$day" to it)) } }
+        block("slots", 12.dp) { SlotRows(s, slots, !model.steerBusy, { t, _ -> s.stock(t) }) { put(week + ("$day" to it)) } }
         if (slots.total > 0) block("same", 14.dp) { Btn("周一到周五都这样推", Modifier.fillMaxWidth(), Look.Plain, enabled = !model.steerBusy) { put(week + (1..5).associate { "$it" to slots }); model.toast = "周一到周五已改成一样，保存后生效" } }
     }
 }
@@ -432,7 +435,10 @@ fun <T> LazyListScope.paged(x: Paged<T>, key: String, none: String, icon: Glyph,
 
 private data class Query(val level: Int? = null, val direction: Int = 0, val text: String = "", val fits: Boolean = false)
 
-@Composable fun TopicPage(id: Int) = SteerGate("板块") { s ->
+@Composable fun TopicPage(id: Int, book: String? = null) = SteerGate("板块") { s ->
+    if (book == null && s.isShelf(id)) { s.topic(id)?.let { ShelfPage(s, it) }; return@SteerGate }
+    val b = book?.let { k -> s.books?.firstOrNull { it.key == k } }
+    var swapping by remember { mutableStateOf(false) }
     val model = LocalModel.current
     val screen = LocalScreen.current
     val t = s.topic(id)
@@ -441,12 +447,17 @@ private data class Query(val level: Int? = null, val direction: Int = 0, val tex
     var editing by remember { mutableStateOf(false) }
     suspend fun find(more: Boolean = false) {
         val p = q.copy(text = q.text.trim())
-        val ask = buildMap { put("topic", "$id"); p.level?.let { put("level", "$it") }; if (p.direction != 0) put("direction", "${p.direction}"); if (p.text.isNotEmpty()) put("q", p.text.take(100)); if (p.fits) put("fits", "true") }
+        val ask = buildMap { put("topic", "$id"); book?.let { put("book", it) }; p.level?.let { put("level", "$it") }; if (p.direction != 0) put("direction", "${p.direction}"); if (p.text.isNotEmpty()) put("q", p.text.take(100)); if (p.fits) put("fits", "true") }
         found.load(p.toString(), more, { it.articleId ?: 0 }, strict = false) { from -> val r = model.api.get<SteerFound>("/learning-steer/candidates", if (from > 0) ask + ("offset" to "$from") else ask); r.total to r.items }
     }
     val key = q.copy(text = q.text.trim()).toString()
     LaunchedEffect(key) { if (found.key != key || found.items == null) { if (q.text.isNotBlank()) delay(300); screen.scope.launch { find() } } }
-    if (t == null) Page("") { block { Empty(Glyph.Folder, "没有这个板块") } } else Page(t.name, refresh = { attemptShow(model) { model.loadSteer() }; find() }) {
+    if (t == null || book != null && b == null) Page("") { block { Empty(Glyph.Folder, if (book == null) "没有这个板块" else "没有这本书") } } else Page(b?.title ?: t.name, headed = b != null, refresh = { attemptShow(model) { model.loadSteer() }; find() }) {
+        if (b != null) {
+            block("book", 4.dp) { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { Text(b.title, Modifier.semantics { heading() }, style = Type.title); Text(b.flow, style = Type.sub, color = palette.soft); b.mark?.let { Tag(it.first, if (it.second) palette.good else palette.soft) } } }
+            if (b.canPush) block("push", 14.dp) { Btn("推这本", Modifier.fillMaxWidth(), busy = model.steerBusy) { swapping = true } }
+            block("search", 14.dp) { Field(q.text, { q = q.copy(text = it) }, "搜索章节", color = palette.surface) }
+        } else {
         block("way", 8.dp) { Entry(Glyph.Compass, "调整方向", t.way + t.steeredBy?.let { "，$it 设定" }.orEmpty()) { editing = true } }
         t.evaluation?.let { e -> block("eval", 12.dp) { ListRow(0, 1) { RowText("今天评估新文章", if (e.waiting > 0) "还有 ${e.waiting} 篇没评估过" else "没有等待评估的", modifier = Modifier.weight(1f)); Soft("${e.used} / ${e.daily}") } } }
         if (t.total == 0) { block("none") { Empty(Glyph.Folder, "这个板块还没有通过评估的文章", "方向可以先定好，采集到合适的文章后会出现在这里") }; return@Page }
@@ -467,22 +478,56 @@ private data class Query(val level: Int? = null, val direction: Int = 0, val tex
             ListRow(1, 2) { SwitchRow("只看符合方向的", q.fits) { q = q.copy(fits = it) } }
             Field(q.text, { q = q.copy(text = it) }, "搜索标题或简介", Modifier.padding(top = 12.dp), color = palette.surface)
         }
-        val best = t.recommended.orEmpty().mapNotNull { it.articleId }.toSet()
+        }
+        val best = (if (b == null) t.recommended.orEmpty() else emptyList()).mapNotNull { it.articleId }.toSet()
         val queued = s.queue.orEmpty().mapNotNull { it.articleId }.toSet()
-        paged(found, key, "没有符合条件的文章", Glyph.Search, { "加载更多" }, { find() }, { find(true) }) { all ->
-            block("total", 16.dp) { Text("共 ${found.total} 篇，按推荐程度排列", Modifier.padding(horizontal = 4.dp), style = Type.foot, color = palette.soft) }
+        paged(found, key, if (b == null) "没有符合条件的文章" else if (q.text.isBlank()) "剩下的章节都排好了" else "没有找到这样的章节", Glyph.Search, { "加载更多" }, { find() }, { find(true) }) { all ->
+            block("total", 16.dp) { Text(if (b == null) "共 ${found.total} 篇，按推荐程度排列" else "还有 ${found.total} 节没排，按书里的顺序自动接着排", Modifier.padding(horizontal = 4.dp), style = Type.foot, color = palette.soft) }
             rows(all.filter { it.articleId !in queued }, "a", { it.articleId ?: 0 }, click = { model.reading = all.mapNotNull { x -> x.articleId }; model.push(Route.Read(it.articleId ?: 0)) }) { x ->
                 val top = x.articleId in best
                 Column(Modifier.weight(1f), Arrangement.spacedBy(7.dp)) {
                     Text(x.name, style = Type.head)
                     Level(x.level, s.facts(x))
                     x.summary.filled?.let { Text(it, style = Type.sub, color = palette.soft, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                    Spread { Box(Modifier.weight(1f)) { Tags { if (top) Tag("推荐", palette.accent); if (x.removed == true) Tag("你移出过", palette.bad); if (x.fits == false) Tag("不符合当前方向"); x.reasons.orEmpty().take(3).forEach { Tag(it) } } }; Btn("推这篇", Modifier.semantics { contentDescription = "推这篇：${x.name}" }, if (top) Look.Strong else Look.Soft, small = true, enabled = !model.steerBusy) { model.scope.launch { if (model.pin(x.articleId ?: 0)) { found.items = found.items?.filter { it.articleId != x.articleId }; found.total -= 1 } } } }
+                    Spread { Box(Modifier.weight(1f)) { Tags { if (top) Tag("推荐", palette.accent); if (x.removed == true) Tag("你移出过", palette.bad); if (b != null) { if (x.fits == true) Tag("接下来排这节", palette.accent) } else if (x.fits == false) Tag("不符合当前方向"); x.reasons.orEmpty().take(3).forEach { Tag(it) } } }; Btn("推这篇", Modifier.semantics { contentDescription = "推这篇：${x.name}" }, if (top) Look.Strong else Look.Soft, small = true, enabled = !model.steerBusy) { model.scope.launch { if (model.pin(x.articleId ?: 0)) { found.items = found.items?.filter { it.articleId != x.articleId }; found.total -= 1 } } } }
                 }
             }
         }
     }
     if (editing && t != null) WaySheet(s, t, { editing = false }) { screen.scope.launch { find() } }
+    if (swapping && b != null) Swap(s, b, { swapping = false }) { find() }
+}
+
+/** 换书前确认：别的书排好没推的会退回。 */
+@Composable private fun Swap(s: Steer, b: BookSeries, dismiss: () -> Unit, done: suspend () -> Unit = {}) {
+    val model = LocalModel.current
+    Ask("改推“${b.theme}”？", b.swap(s.pushing?.theme, b.translate), "推这本", dismiss) { model.scope.launch { if (model.push(b)) done() } }
+}
+
+/** 书籍板块：选一本来推，系统按顺序排进每个推送日。 */
+@Composable private fun ShelfPage(s: Steer, t: Steer.Topic) {
+    val model = LocalModel.current
+    var picked by remember { mutableStateOf<BookSeries?>(null) }
+    Page(t.name, "每到推送日，按顺序自动推下一节，推完一本接着推下一本。换了书，原来那本以后可以从停下的地方接着推。", refresh = { attemptShow(model) { model.loadSteer() } }) {
+        block("auto", 8.dp) {
+            ListRow(0, 1) { SwitchRow("自动推送书籍", t.active, "关掉后系统不再自动排，已指定的不受影响。", enabled = !model.steerBusy) { on -> model.scope.launch { model.steerWrite { model.api.write("PUT", "/learning-steer/topics/${t.id}", Way(t).copy(active = on).json); if (on) "已打开，按顺序自动排" else "已关闭，不再自动排" } } } }
+        }
+        if (t.active) s.bookIdle?.let { block("idle", 12.dp) { Notice(Glyph.Calendar, it) } }
+        val xs = s.books.orEmpty()
+        if (xs.isEmpty()) { block("none") { Empty(Glyph.Library, "还没有导入过书", "在“书籍”里上传电子书，选好章节导入后会出现在这里") }; return@Page }
+        block("pick") { SectionTitle("选一本来推") }
+        rows(xs, "book", { it.key }, click = { model.push(Route.Topic(t.id, it.key)) }) { b ->
+            Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
+                Text(b.title, style = Type.head)
+                Text(b.flow, style = Type.foot, color = palette.soft)
+                Bar(b.published / maxOf(1, b.total).toFloat())
+                b.upNext?.let { Text(it, style = Type.foot, color = palette.soft, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                Tags { b.mark?.let { Tag(it.first, if (it.second) palette.good else palette.soft) }; Tag(b.theme) }
+            }
+            if (b.canPush) Btn("推这本", Modifier.semantics { contentDescription = "推这本：${b.title}" }, Look.Soft, small = true, enabled = !model.steerBusy) { picked = b }
+        }
+    }
+    picked?.let { b -> Swap(s, b, { picked = null }) }
 }
 
 private data class Way(val active: Boolean, val code: Boolean, val min: Int, val max: Int, val directions: List<Int>, val daily: Int?, val version: String) {

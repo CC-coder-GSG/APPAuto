@@ -40,7 +40,8 @@ sealed interface Route {
     data object Week : Route
     data class Day(val day: String) : Route
     data object Similar : Route
-    data class Topic(val id: Int) : Route
+    /** book 不为空时只看这一本书的章节。 */
+    data class Topic(val id: Int, val book: String? = null) : Route
     data class Read(val id: Int) : Route
     data object Pushed : Route
     data object QuizSets : Route
@@ -270,6 +271,8 @@ class AppModel(private val context: Context) {
         } finally { steerBusy = false }
     }.await()
     suspend fun pin(article: Int) = steerWrite { api.write("POST", "/learning-steer/queue", Wire.body("article_id" to article)); "已排入。英文的会先翻译，通过后推送" }
+    /** 改推这一本书；别的书排好没推的会退回。 */
+    suspend fun push(b: BookSeries) = steerWrite { api.write("PUT", "/learning-steer/book", Wire.body("key" to b.key)); "已改推“${b.theme}”，从还没推的那一节开始排" }
     suspend fun dropFromQueue(issue: Int) = steerWrite { api.write("DELETE", "/learning-steer/queue/$issue"); "已移出，需要时可以重新指定" }
 
     // MARK: 草稿

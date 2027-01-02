@@ -45,7 +45,20 @@ object PushDay {
     val grading: Grading? = null, val similar: Similar? = null,
     /** 每天评估的总次数，和不再继续评估旧文章的库存线。 */
     val evalCap: Int? = null, val evalReserve: Int? = null, val gaps: List<Gap>? = null,
+    /** 书籍板块先按书分，再看一本书的各节；旧版 QA Learn 没有，照旧按文章列。booksUntil 是在排的书能推到哪天，为空表示还排不到头。 */
+    val books: List<BookSeries>? = null, val booksUntil: String? = null,
 ) {
+    fun isShelf(id: Int) = id == 7 && books != null
+    val pushing get() = books?.firstOrNull { it.now == true }
+    /** 有书要推，却没有安排日子，或者推送总开关还关着。 */
+    val bookIdle get() = pushing?.let { if (it.nextDay == null) "“书籍”还没有推送日，在“每周安排”里加上以后，每到那天自动推下一节" else if (enabled == true) null else "每日推送还没有开启，章节会先按日期排好，开启后才推给大家" }
+    fun way(t: Topic) = if (!isShelf(t.id)) t.way else if (!t.active) "已暂停，系统不会自动排书籍" else if (books.isNullOrEmpty()) "还没有导入过书" else pushing?.let { "正在推“${it.theme}”，按顺序自动排" } ?: "没有要推的书了"
+    /** 日历里某一天还没排到书时，说清楚会不会自动排。 */
+    fun later(day: String) = if (books.orEmpty().none { it.state == BookState.active && (it.left ?: 0) > 0 }) "书都推完了" else if (booksUntil == null || day <= booksUntil) "到时按顺序自动排" else "书到那天已经推完"
+    /** 能不能给这个板块加篇数：书籍看有没有书，章节全排完了也算有。 */
+    fun stocked(t: Topic) = if (isShelf(t.id)) !books.isNullOrEmpty() else t.total > 0
+    fun stock(t: Topic) = if (isShelf(t.id)) way(t) else "可选 ${t.fit} 篇"
+
     @Serializable data class Auto(val score: Int? = null, val marks: Int = 0, val setBy: String? = null, val unseen: Int? = null, val pending: List<Waiting> = emptyList()) {
         @Serializable data class Waiting(val title: String, val score: Double? = null, val marks: Int? = null, val why: String? = null, val documentId: Int? = null)
         val now get() = score?.let { "评分 $it 以上，自动检查${if (marks > 0) "最多标出 $marks 处" else "一处都没有标出"}" } ?: "未开启，每篇都等你复核"
