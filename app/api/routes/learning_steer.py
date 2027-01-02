@@ -64,6 +64,11 @@ class BookPayload(BaseModel):
     key: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
+class SwitchPayload(BaseModel):
+    name: Literal["push", "quiz"]  # 每日推送、AI 出题
+    on: bool = Field(strict=True)
+
+
 class WeekPayload(BaseModel):
     week: dict[Annotated[str, Field(pattern=r"^[1-7]$")], Slots]  # 周一是 1；没写的日子不推
     version: Version
@@ -185,6 +190,12 @@ def set_topic(payload: TopicPayload, topic_id: int = Path(ge=1, le=99), user: Us
 def push_book(payload: BookPayload, user: User = Depends(admin), db: Session = Depends(get_db)):
     """改推这一本：别的书已排上的退回，以后换回来时从那里接着推。"""
     return LearningSteerService(db).write("book_push", user, payload.key, key=payload.key)
+
+
+@router.put("/switch")
+def set_switch(payload: SwitchPayload, user: User = Depends(admin), db: Session = Depends(get_db)):
+    """打开或关闭每日推送、AI 出题。重复提交结果相同。"""
+    return LearningSteerService(db).write("switch", user, payload.name, name=payload.name, on=payload.on)
 
 
 @router.put("/week")

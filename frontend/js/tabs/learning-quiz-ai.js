@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import '../md-lite.js?v=20261229-1';
-import '../push-plan.js?v=20261231-3';
-import '../quiz-maker.js?v=20270101-3';
+import '../push-plan.js?v=20270102-1';
+import '../quiz-maker.js?v=20270102-1';
 
 // AI 出题（仅管理员）：选推送过的文章 → AI 出题 → 逐题看过、选用 → 成为答题活动草稿，照常编辑和开始。
 // 标题和题目来自外部文章与模型，一律转义。
@@ -57,7 +57,7 @@ function draw() {
 }
 function listHtml(d) {
   const bad = Q.trouble(d);
-  return `<header class="qai-top"><div><h3>AI 出题</h3><p>根据推送过的文章出题，你逐题看过、选用后才会变成答题活动。建议等大家读完再开始答题</p></div>${d.supported && d.enabled ? `<button type="button" id="qaiNew" data-new>${ic('plus')}出一份题</button>` : ''}</header>
+  return `<header class="qai-top"><div><h3>AI 出题</h3><p>根据推送过的文章出题，你逐题看过、选用后才会变成答题活动。建议等大家读完再开始答题</p></div><div class="btns">${'waiting' in d ? `<button type="button" role="switch" class="str-sw" id="qaiPower" data-power aria-checked="${!!d.enabled}">AI 出题</button>` : ''}${d.supported && d.enabled ? `<button type="button" id="qaiNew" data-new>${ic('plus')}出一份题</button>` : ''}</div></header>
     ${bad ? `<p class="qai-warn">${esc(bad)}${d.paused ? '。处理好以后，在下面没出成的那份里点“重新出题”继续' : ''}</p>` : `<p class="qai-room">今天已调用 AI ${Number(d.used)} / ${Number(d.daily)} 次，每篇文章一次</p>`}
     ${d.items.length ? `<ul class="qai-list">${d.items.map((x) => `<li><button type="button" id="qaiS${x.id}" data-open="${x.id}"><strong>${esc(x.title)}</strong><span>${esc(Q.progress(x))}</span><small>${esc(x.created_by)}，${esc(Q.readers(x))}</small></button>${tag(Q.tag(x))}</li>`).join('')}</ul>` : bad ? '' : '<div class="dly-none">还没有出过题。先选几篇大家学过的文章</div>'}`;
 }
@@ -117,6 +117,10 @@ async function onClick(e) {
   if (!b || b.type === 'submit' || st.busy) return;
   const d = b.dataset;
   if ('new' in d) { st.pick = new Set(); st.form = null; st.a = null; await go('new'); }
+  else if ('power' in d) {
+    const on = !st.d.enabled, [title, message] = Q.power(st.d, on);
+    if (await window.OmniQADialog.confirm({ title, message, okText: on ? '打开' : '关闭' })) if (await act(() => send('PUT', '/learning-steer/switch', { name: 'quiz', on }), () => `AI 出题已${on ? '打开' : '关闭'}`)) { await refresh(); document.getElementById('qaiPower')?.focus(); }
+  }
   else if ('back' in d) { const id = st.id; await go('list'); document.getElementById(id ? `qaiS${id}` : 'qaiNew')?.focus(); }
   else if (d.open) await go('set', d.open);
   else if ('more' in d) { b.disabled = true; try { const more = await json(`${URL0}/articles?offset=${st.a.items.length}`), had = new Set(st.a.items.map((x) => x.id)); st.a = { ...more, items: st.a.items.concat(more.items.filter((x) => !had.has(x.id))) }; } catch (x) { say(x.message, 'error'); } draw(); }

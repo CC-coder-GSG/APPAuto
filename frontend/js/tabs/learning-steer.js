@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import '../md-lite.js?v=20261229-1';
-import '../push-plan.js?v=20261231-3';
+import '../push-plan.js?v=20270102-1';
 import '../similar-pairs.js?v=20261231-2';
 import '../book-plan.js?v=20270102-2';
 
@@ -88,7 +88,7 @@ function nextText(d) {
 function statusHtml(d) {
   const g = d.grading, all = g.graded + g.waiting, n = (...k) => d.queue.filter((x) => k.includes(x.stage)).length, review = n('review', 'blocked');
   const way = g.paused ? `已暂停：${esc(g.paused)}` : !g.waiting ? '全部完成' : g.enabled ? `还有 ${g.waiting} 篇在排队` : `还有 ${g.waiting} 篇，AI 分级未开启`;
-  return `<dl class="str-status"><div><dt>每日推送</dt><dd><b>${d.enabled ? `${esc(d.publish_at)} 推送` : '未开启'}</b><span>${nextText(d)}</span></dd></div>
+  return `<dl class="str-status"><div><dt>每日推送${'late' in d ? `<button type="button" role="switch" class="str-sw" id="strPower" data-power aria-checked="${!!d.enabled}" aria-label="每日推送"></button>` : ''}</dt><dd><b>${d.enabled ? `${esc(d.publish_at)} 推送` : '未开启'}</b><span>${nextText(d)}</span></dd></div>
     <div><dt>已排 ${d.queue.length} 篇</dt><dd><b>${n('ready')} 篇可发布</b><span>${review ? `<button type="button" class="dly-link" data-review>${review} 篇等你复核</button>` : n('checking', 'translating', 'queued') ? `${n('checking', 'translating', 'queued')} 篇在翻译或检查` : '没有等待处理的'}</span></dd></div>
     <div><dt>AI 分级</dt><dd><b>${g.graded} / ${all} 篇</b><span class="${g.paused ? 'bad' : ''}">${way}</span><progress max="${all || 1}" value="${g.graded}" aria-label="AI 分级进度"></progress></dd></div></dl>`;
 }
@@ -254,6 +254,11 @@ function booksHtml(t) {
   return `${head}<div class="str-one"><button type="button" class="secondary" id="strShelf" data-book="">全部书籍</button><div><b>《${esc(one.title)}》</b>${tag(...B.status(one))}${flow(one)}</div>${push(one)}</div>
     <div class="str-filter"><label class="q">${ic('search')}<input type="search" id="strQ" placeholder="搜索章节" aria-label="搜索章节" maxlength="100" value="${esc(f.q)}"></label></div><div id="strList" aria-live="polite"></div>`;
 }
+async function power() {
+  const on = !st.d.enabled, [title, message] = P.power(st.d, on);
+  if (!(await window.OmniQADialog.confirm({ title, message, okText: on ? '打开' : '关闭' }))) return;
+  await act(() => send('PUT', '/learning-steer/switch', { name: 'push', on }), () => `每日推送已${on ? '打开' : '关闭'}`);
+}
 async function pushBook(key) {
   const b = bookOf(key), [title, message] = B.swap(st.d, b);
   if (message && !(await window.OmniQADialog.confirm({ title, message, okText: '推这本' }))) return;
@@ -391,6 +396,7 @@ function onClick(e) {
   else if ('unseen' in d) goReview(0, 'auto');
   else if ('toBooks' in d) window.OmniQALearningHub?.show('books');
   else if (d.bookPush) pushBook(d.bookPush);
+  else if ('power' in d) power();
   else if ('book' in d) { const was = st.f.book; st.f = { ...blank(), book: d.book }; redraw(d.book ? '#strShelf' : `#strK${was}`); find(); }
   else if ('auto' in d) { st.auto = st.auto ? null : autoDraft(); draw(); }
   else if ('autoReload' in d) { st.auto = autoDraft(); draw(); document.getElementById('strAuto').focus(); }

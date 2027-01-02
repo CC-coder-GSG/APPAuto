@@ -101,6 +101,16 @@ const series = (c, over = {}) => ({ key: c.repeat(32), title: '书' + c + EVIL, 
       await page.click('[data-view=below]'); s.d.similar = rule({ threshold: null }); const before = calls.length; await page.evaluate(() => window.OmniQALearningSteerTab.activate()); await page.waitForFunction(() => !document.querySelector('[data-view=below]') && document.querySelector('[data-view=pending].active')); await page.waitForFunction(() => document.querySelector('.str-pair')); assert.ok(calls.slice(before).some((c) => c[1].includes('view=pending')));
       const old = await open({ d: plan() }); assert.equal(await old.page.locator('#strSimilar').count(), 0, '旧版 QA Learn 没有这一项');
     },
+    async '每日推送总开关：先说清后果，确认了才拨'() {
+      const s = { d: { ...plan(), enabled: false, late: false }, write: (m, u, b) => { if (u.pathname.endsWith('/switch')) s.d.enabled = b.on; } }, { page, writes } = await open(s), sw = page.locator('[data-power]'), ask = () => page.evaluate(() => window.asked.at(-1));
+      await page.evaluate(() => { window.asked = []; window.yes = false; window.OmniQADialog = { confirm: async (o) => { window.asked.push(o); return window.yes; } }; });
+      assert.equal(await sw.getAttribute('aria-checked'), 'false'); await sw.click(); await page.waitForFunction(() => window.asked.length === 1); let q = await ask(); assert.ok(q.title.includes('打开') && /1月4日 周一 .*开始推，那天安排了 2 篇.*自动选文、翻译/.test(q.message), q.message); assert.equal(writes().length, 0, '没确认不提交');
+      await page.evaluate(() => { window.yes = true; }); await sw.click(); await page.waitForSelector('[data-power][aria-checked=true]'); assert.deepEqual(writes()[0].slice(0, 2), ['PUT', '/learning-steer/switch']); assert.deepEqual(writes()[0][2], { name: 'push', on: true });
+      await sw.click(); await page.waitForSelector('[data-power][aria-checked=false]'); q = await ask(); assert.ok(q.title.includes('关闭') && q.message.includes('不补推')); assert.equal(writes()[1][2].on, false);
+      const P = (d, on) => page.evaluate(([x, y]) => window.PushPlan.power(x, y)[1], [d, on]), day = { day: '2027-01-04', slots: { 1: 2 }, done: {} };
+      assert.ok((await P({ publish_at: '09:00', late: true, calendar: [day] }, true)).startsWith('今天安排的 2 篇几分钟内')); assert.ok((await P({ publish_at: '09:00', late: false, calendar: [day] }, true)).startsWith('今天 09:00 开始推')); assert.ok((await P({ calendar: [] }, true)).includes('没有推送日'));
+      const old = await open({ d: plan() }); assert.equal(await old.page.locator('[data-power]').count(), 0, '旧版 QA Learn 没有开关');
+    },
     async '推送日历：按日期与板块分组，单独改一天，被别人改过时不覆盖'() {
       const s = { d: plan() }, { page, writes } = await open(s), txt = async (q) => (await page.locator(q).innerText()).replace(/\s+/g, ' ');
       const t = await txt('#learningSteerRoot'); for (const x of ['下次 1月4日 周一，2 篇', '元旦', '调休上班', '周一、周二推送', '法定节假日自动不推', '还没有排到日子']) assert.ok(t.includes(x), x);

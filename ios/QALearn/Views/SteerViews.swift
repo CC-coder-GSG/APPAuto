@@ -65,6 +65,23 @@ extension Steer {
     }
 }
 
+/// 总开关：先说清后果，确认了才拨。
+struct PowerToggle: View {
+    @Environment(AppModel.self) private var model
+    let title: String, name: String, on: Bool
+    let power: (Bool) -> Power
+    var done: () async -> Void = {}
+    @State private var asking = false
+    @State private var busy = false
+    var body: some View {
+        let p = power(!on)
+        Toggle(title, isOn: Binding(get: { on }, set: { _ in asking = true })).fontWeight(.semibold).disabled(busy)
+            .confirmationDialog(p.title, isPresented: $asking, titleVisibility: .visible) {
+                Button(on ? "关闭" : "打开") { let to = !on; busy = true; Task { if await model.turn(name, to) { await done() }; busy = false } }
+            } message: { Text(p.text) }
+    }
+}
+
 struct SteerView: View {
     @Environment(AppModel.self) private var model
     @State private var editingAuto = false
@@ -115,6 +132,7 @@ struct SteerView: View {
 
     private func settings(_ s: Steer) -> some View {
         Rows {
+            if s.late != nil { PowerToggle(title: "每日推送", name: "push", on: s.enabled == true, power: s.power) }
             if let auto = s.auto {
                 if let week = s.week { NavigationLink(value: Route.steerWeek) { HStack { RowText(title: "每周安排", note: PushDay.text(week) + "，节假日不推"); Chevron() } }.buttonStyle(.row) }
                 Button { editingAuto = true } label: { HStack { RowText(title: "自动通过", note: auto.now); Chevron() } }.buttonStyle(.row)

@@ -38,6 +38,7 @@ SPECIFIC = {
     ("quiz_new", "not_found"): (409, "选的文章里有的刚被撤下，请重新选择"),
     ("book_push", "not_found"): (404, "这本书还没有导入，请刷新后再看"),
     ("book_push", "stale"): (409, "这本书已经推完或停用了，请刷新后再看"),
+    ("switch", "bad_request"): (503, "QA Learn 还没有升级到可以在这里开关的版本"),
     ("similar_decide", "not_found"): (404, "这一组已经不在了，可能原文有更新，请刷新后再看"),
 }
 
@@ -115,7 +116,7 @@ class LearningSteerService:
         if op == "pin" and body["status"] == "already_pinned":  # 重复点击
             return {"status": "ok", "dropped": 0}
         self._body(body, op)
-        if op in ("withdraw", "restore", "day"):
+        if op in ("withdraw", "restore", "day", "switch"):
             clear_cache()  # 读者马上看到
         audit(self.db, action=f"learning_steer.{op}", target_type="qa_learn_steer", actor_id=actor.id, target_id=str(target), detail=str(data)[:500])
         return {"status": "ok", "dropped": (body.get("plan") or {}).get("dropped") or 0}

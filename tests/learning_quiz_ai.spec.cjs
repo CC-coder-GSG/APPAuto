@@ -35,6 +35,13 @@ const base = (over = {}) => ({ supported: true, enabled: true, paused: null, dai
       s.d = { supported: false, enabled: false, items: [], daily: 0, used: 0, paused: null }; await page.evaluate(() => window.OmniQALearningQuizAiTab.activate()); assert.ok((await text()).includes('还没有升级'));
       s.d = base({ paused: '余额不足' + EVIL, items: [set('a', { failed: 1, questions: 0 })] }); await page.evaluate(() => window.OmniQALearningQuizAiTab.activate()); const t = await text(); assert.ok(t.includes('已暂停：余额不足') && t.includes('没有出成')); assert.equal(await page.evaluate(() => window.pwned), undefined);
     },
+    async '总开关：打开前说明计费，关闭前说明排队的会停下'() {
+      const s = { d: base({ enabled: false, waiting: 0 }), arts: [], write: (m, u, b) => { if (u.pathname === '/learning-steer/switch') s.d = { ...s.d, enabled: b.on, waiting: 2 }; } }, { page, writes } = await open(s), sw = page.locator('#qaiPower'), ask = () => page.evaluate(() => window.asked.at(-1));
+      assert.equal(await sw.getAttribute('aria-checked'), 'false'); await sw.click(); await page.waitForFunction(() => window.asked.length === 1); assert.ok(/DeepSeek 并计费，每天最多 20 次.*打开本身不会出题/.test((await ask()).message)); assert.equal(writes.length, 0, '没确认不提交');
+      await page.evaluate(() => { window.yes = true; }); await sw.click(); await page.waitForSelector('#qaiPower[aria-checked=true]'); await page.waitForSelector('#qaiNew'); assert.deepEqual(writes[0], ['PUT', '/learning-steer/switch', { name: 'quiz', on: true }]);
+      await sw.click(); await page.waitForSelector('#qaiPower[aria-checked=false]'); assert.ok((await ask()).message.includes('排着队的 2 篇先停下')); assert.equal(await page.locator('#qaiNew').count(), 0);
+      const old = await open({ d: base(), arts: [] }); assert.equal(await old.page.locator('#qaiPower').count(), 0, '旧版 QA Learn 没有开关');
+    },
     async '选文章出题：说清调用几次；没收到回音再点，用同一个编号'() {
       const s = { d: base({ daily: 4 }), arts: Array.from({ length: 53 }, (_, i) => ({ id: i + 1, day: i < 2 ? '2027-01-05' : '2027-01-04', topic_id: 1, title: '文章' + (i + 1) + EVIL, questions: i ? 0 : 2, read_count: 3 })) }, { page, writes, text, clean } = await open(s);
       await page.click('[data-new]'); await page.waitForSelector('.qai-new'); let t = await text(); for (const x of ['1月5日', '3 / 6 人读完，出过 2 道题', '先选文章']) assert.ok(t.includes(x), x); await clean(); assert.equal(await page.inputValue('#qaiTitle'), '1月5日测验'); assert.ok(await page.isDisabled('#qaiGo'));
