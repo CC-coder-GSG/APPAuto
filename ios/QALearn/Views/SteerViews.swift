@@ -86,7 +86,7 @@ struct SteerView: View {
                     SectionTitle("挑选文章")
                     RowList(data: s.topics ?? []) { t in
                         NavigationLink(value: Route.steerTopic(t.id)) {
-                            HStack(spacing: 12) { RowText(title: t.name, note: t.way); Text(!t.active ? "已暂停" : t.total > 0 ? "\(t.fit) 篇" : "暂无").font(.subheadline).foregroundStyle(Color.inkSoft).monospacedDigit(); Chevron() }
+                            HStack(spacing: 12) { RowText(title: t.name, note: s.way(t)); Text(!t.active ? "已暂停" : s.isShelf(t.id) ? "\(s.books?.count ?? 0) 本" : t.total > 0 ? "\(t.fit) 篇" : "暂无").font(.subheadline).foregroundStyle(Color.inkSoft).monospacedDigit(); Chevron() }
                         }
                         .buttonStyle(.row)
                     }
@@ -252,18 +252,18 @@ struct PushCalendar: View {
 
 /// 各板块加减篇数。没有文章的板块加不了。
 struct SlotRows: View {
-    let topics: [Steer.Topic]
+    let steer: Steer
     @Binding var slots: Slots
     let hint: (Steer.Topic, Int) -> String
     var body: some View {
         Rows {
-            ForEach(topics) { t in
-                let n = slots[topic: t.id]
+            ForEach(steer.topics ?? []) { t in
+                let n = slots[topic: t.id], any = steer.stocked(t)
                 HStack(spacing: 4) {
-                    RowText(title: t.name, note: t.total == 0 ? "还没有文章" : hint(t, n))
+                    RowText(title: t.name, note: any ? hint(t, n) : "还没有文章")
                     button("minus", "\(t.name)减一篇", n > 0) { slots[topic: t.id] = n - 1 }
                     Text("\(n)").font(.title3.bold()).monospacedDigit().contentTransition(.numericText(value: Double(n))).frame(minWidth: 30).accessibilityLabel("\(t.name) \(n) 篇")
-                    button("plus", "\(t.name)加一篇", n < Slots.topicMax && slots.total < Slots.dayMax && (t.total > 0 || n > 0)) { slots[topic: t.id] = n + 1 }
+                    button("plus", "\(t.name)加一篇", n < Slots.topicMax && slots.total < Slots.dayMax && (any || n > 0)) { slots[topic: t.id] = n + 1 }
                 }
             }
         }
@@ -297,10 +297,10 @@ struct SteerDayView: View {
                 Button { save(x.slots, x.version, said: "几分钟内会补推已准备好的文章") } label: { Text("现在补推").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large).disabled(model.steerBusy)
             }
             if moved { VStack(alignment: .leading, spacing: 10) { Text("你修改期间，别人改过这一天").foregroundStyle(Color.bad); Button("载入最新安排") { draft = nil } }.font(.subheadline).card(padding: 16) }
-            SlotRows(topics: s.topics ?? [], slots: Binding(get: { slots }, set: { if draft == nil { version = x.version }; draft = $0 })) { t, n in
+            SlotRows(steer: s, slots: Binding(get: { slots }, set: { if draft == nil { version = x.version }; draft = $0 })) { t, n in
                 let have = mine.count { $0.topicId == t.id } + x.done[topic: t.id]
                 if let c = x.closed?["\(t.id)"], !dirty { return "推了 \(c.sent) 篇" }
-                return n > 0 && !dirty ? (have >= n ? "文章已排好" : "已排 \(have) 篇，还差 \(n - have) 篇") : "可选 \(t.fit) 篇"
+                return n > 0 && !dirty ? (have >= n ? "文章已排好" : s.isShelf(t.id) ? s.later(day) : "已排 \(have) 篇，还差 \(n - have) 篇") : s.stock(t)
             }
             .disabled(model.steerBusy)
             Text(slots.total == 0 ? "这天不推送" : "这天共 \(slots.total) 篇" + (slots.total >= Slots.dayMax ? "，最多 \(Slots.dayMax) 篇" : "")).font(.subheadline).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
@@ -364,7 +364,7 @@ struct SteerWeekView: View {
                 }
             }
             SectionTitle("周\(PushDay.week[day - 1])") { Text(slots.total == 0 ? "不推送" : "共 \(slots.total) 篇" + (slots.total >= Slots.dayMax ? "，最多 \(Slots.dayMax) 篇" : "")).foregroundStyle(Color.inkSoft) }
-            SlotRows(topics: s.topics ?? [], slots: Binding(get: { slots }, set: { var w = week; w["\(day)"] = $0; put(w) })) { t, _ in "可选 \(t.fit) 篇" }.disabled(model.steerBusy)
+            SlotRows(steer: s, slots: Binding(get: { slots }, set: { var w = week; w["\(day)"] = $0; put(w) })) { t, _ in s.stock(t) }.disabled(model.steerBusy)
             if slots.total > 0 { Button { var w = week; for k in 1...5 { w["\(k)"] = slots }; put(w); model.toast = "周一到周五已改成一样，保存后生效" } label: { Text("周一到周五都这样推").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large).disabled(model.steerBusy) }
         }
         .navigationBarBackButtonHidden(dirty)
@@ -584,6 +584,9 @@ struct SteerSimilarSheet: View {
 struct SteerTopicView: View {
     @Environment(AppModel.self) private var model
     let id: Int
+    /// 只看这一本书的章节。
+    var book: String?
+    @State private var swapping = false
     @State private var level: Int?
     @State private var direction = 0
     @State private var text = ""
@@ -597,7 +600,11 @@ struct SteerTopicView: View {
 
     var body: some View {
         SteerGate { s in
-            if let t = s.topic(id) {
+            if let t = s.topic(id), let book {
+                if let b = s.books?.first(where: { $0.key == book }) { chapters(s, t, b) } else { ZStack { Backdrop(); ContentUnavailableView("没有这本书", systemImage: "questionmark.folder") } }
+            } else if let t = s.topic(id), s.isShelf(id) {
+                SteerShelf(steer: s, topic: t).refreshable { try? await model.loadSteer() }
+            } else if let t = s.topic(id) {
                 Page(spacing: 18) {
                     Button { editing = true } label: {
                         HStack(spacing: 14) { Lead(icon: "safari"); RowText(title: "调整方向", note: t.way + (t.steeredBy.map { "，\($0) 设定" } ?? "")); Chevron() }.padding(16).contentShape(.rect)
@@ -621,7 +628,23 @@ struct SteerTopicView: View {
                 .refreshable { try? await model.loadSteer(); await find() }
             } else { ZStack { Backdrop(); ContentUnavailableView("没有这个板块", systemImage: "questionmark.folder") } }
         }
-        .navigationTitle(model.steer?.topic(id)?.name ?? "").navigationBarTitleDisplayMode(.inline)
+        .titled(book == nil ? model.steer?.topic(id)?.name ?? "" : "", book == nil && model.steer?.isShelf(id) == true ? "每到推送日，按顺序自动推下一节，推完一本接着推下一本。换了书，原来那本以后可以从停下的地方接着推。" : nil)
+    }
+
+    private func chapters(_ s: Steer, _ t: Steer.Topic, _ b: BookSeries) -> some View {
+        Page(spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(b.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(b.flow).font(.subheadline).foregroundStyle(Color.inkSoft)
+                if let m = b.mark { Tag(m.name, m.good ? .good : .inkSoft) }
+            }
+            if b.canPush { Button { swapping = true } label: { Text("推这本").font(.headline).frame(maxWidth: .infinity, minHeight: 30) }.buttonStyle(.glassProminent).controlSize(.large).disabled(model.steerBusy) }
+            list(s, t)
+        }
+        .searchable(text: $text, prompt: "搜索章节")
+        .task(id: query) { await find() }
+        .refreshable { try? await model.loadSteer(); await find() }
+        .swapping(b, $swapping, s) { Task { if await model.push(b) { await find() } } }
     }
 
     private func levels(_ t: Steer.Topic) -> some View {
@@ -644,9 +667,9 @@ struct SteerTopicView: View {
 
     @ViewBuilder private func list(_ s: Steer, _ t: Steer.Topic) -> some View {
         if let found {
-            if found.items.isEmpty { ContentUnavailableView("没有符合条件的文章", systemImage: "magnifyingglass") } else {
-                Text("共 \(found.total) 篇，按推荐程度排列").font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
-                let best = Set((t.recommended ?? []).compactMap(\.articleId))
+            if found.items.isEmpty { ContentUnavailableView(book == nil ? "没有符合条件的文章" : text.trimmed.isEmpty ? "剩下的章节都排好了" : "没有找到这样的章节", systemImage: "magnifyingglass") } else {
+                Text(book == nil ? "共 \(found.total) 篇，按推荐程度排列" : "还有 \(found.total) 节没排，按书里的顺序自动接着排").font(.footnote).foregroundStyle(Color.inkSoft).padding(.horizontal, 4)
+                let best = Set(book == nil ? (t.recommended ?? []).compactMap(\.articleId) : [])
                 Rows { ForEach(found.items, id: \.articleId) { x in row(s, x, best: best.contains(x.articleId ?? 0)) } }
                 if found.items.count < found.total { Button { Task { await find(more: true) } } label: { Text(more ? "正在加载" : "加载更多").frame(maxWidth: .infinity, minHeight: 34) }.buttonStyle(.glass).disabled(more) }
             }
@@ -663,7 +686,7 @@ struct SteerTopicView: View {
                     FlowTags {
                         if best { Tag("推荐", .accentColor) }
                         if x.removed == true { Tag("你移出过", .bad) }
-                        if x.fits == false { Tag("不符合当前方向") }
+                        if book != nil { if x.fits == true { Tag("接下来排这节", .accentColor) } } else if x.fits == false { Tag("不符合当前方向") }
                         ForEach((x.reasons ?? []).prefix(3), id: \.self) { Tag($0) }
                     }
                 }
@@ -681,6 +704,7 @@ struct SteerTopicView: View {
         let q = query
         if !next, !q.text.isEmpty { do { try await Task.sleep(for: .milliseconds(300)) } catch { return } }
         var p = ["topic": String(id)]
+        if let book { p["book"] = book }
         if let l = q.level { p["level"] = String(l) }
         if q.direction != 0 { p["direction"] = String(q.direction) }
         if !q.text.isEmpty { p["q"] = String(q.text.prefix(100)) }
@@ -695,6 +719,56 @@ struct SteerTopicView: View {
     }
     private func pin(_ x: SteerItem) async {
         if await model.pin(x.articleId ?? 0), let f = found { found = SteerFound(total: f.total - 1, items: f.items.filter { $0.articleId != x.articleId }) }
+    }
+}
+
+private extension View {
+    /// 换书前确认：别的书排好没推的会退回。
+    func swapping(_ b: BookSeries?, _ on: Binding<Bool>, _ s: Steer, _ go: @escaping () -> Void) -> some View {
+        confirmationDialog("改推“\(b?.theme ?? "")”？", isPresented: on, titleVisibility: .visible) { Button("推这本", action: go) } message: { Text(b?.swap(from: s.pushing?.theme, translate: b?.translate == true) ?? "") }
+    }
+}
+
+/// 书籍板块：选一本来推，系统按顺序排进每个推送日。
+private struct SteerShelf: View {
+    @Environment(AppModel.self) private var model
+    let steer: Steer, topic: Steer.Topic
+    @State private var asking = false
+    @State private var picked: BookSeries?
+
+    var body: some View {
+        Page(spacing: 18) {
+            Rows { Toggle(isOn: Binding(get: { topic.active }, set: { on in Task { await turn(on) } })) { HStack(spacing: 7) { Text("自动推送书籍").fontWeight(.semibold); Tip("关掉后系统不再自动排，已指定的不受影响。") } }.disabled(model.steerBusy) }
+            if topic.active, let w = steer.bookIdle { Notice(icon: "calendar.badge.exclamationmark", text: w) }
+            if let xs = steer.books, !xs.isEmpty {
+                VStack(alignment: .leading, spacing: 12) { SectionTitle("选一本来推"); RowList(data: xs) { row($0) } }
+            } else { ContentUnavailableView("还没有导入过书", systemImage: "books.vertical", description: Text("在“书籍”里上传电子书，选好章节导入后会出现在这里")) }
+        }
+        .swapping(picked, $asking, steer) { if let b = picked { Task { await model.push(b) } } }
+    }
+    private func row(_ b: BookSeries) -> some View {
+        HStack(spacing: 10) {
+            NavigationLink(value: Route.steerBook(b.key)) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(b.title).font(.body.weight(.semibold)).foregroundStyle(Color.primary)
+                    Text(b.flow).font(.footnote).foregroundStyle(Color.inkSoft)
+                    ProgressView(value: Double(min(b.published, b.total)), total: Double(max(1, b.total))).accessibilityHidden(true)
+                    if let n = b.upNext { Text(n).font(.footnote).foregroundStyle(Color.inkSoft).lineLimit(2) }
+                    FlowTags { if let m = b.mark { Tag(m.name, m.good ? .good : .inkSoft) }; Tag(b.theme) }
+                }
+                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.rowBeside)
+            if b.canPush {
+                Button { picked = b; asking = true } label: { Text("推这本").font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor).padding(.horizontal, 14).padding(.vertical, 9).background(Color.accentColor.opacity(0.13), in: .capsule).fixedSize() }
+                    .buttonStyle(.plain).disabled(model.steerBusy).accessibilityLabel("推这本：\(b.title)")
+            }
+        }
+    }
+    private func turn(_ on: Bool) async {
+        struct Body: Encodable { let active: Bool, allowCode: Bool, levelMin: Int, levelMax: Int, directions: [Int], evalDaily: Int?, version: String }
+        let t = topic
+        await model.steerWrite { try await model.api.write("PUT", "/learning-steer/topics/\(t.id)", Body(active: on, allowCode: t.allowCode, levelMin: t.levelMin, levelMax: t.levelMax, directions: t.directions, evalDaily: t.evaluation?.daily, version: t.version)); return on ? "已打开，按顺序自动排" : "已关闭，不再自动排" }
     }
 }
 

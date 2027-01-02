@@ -22,6 +22,7 @@ WRITES = [
     ("post", "/learning-steer/published/3/withdraw", {"reason": "译文意思反了"}, "steer_withdraw"),
     ("post", "/learning-steer/published/3/restore", None, "steer_restore"),
     ("put", "/learning-steer/week", {"week": {"1": {"1": 1, "5": 2}, "6": {}}, "version": "17"}, "steer_week"),
+    ("put", "/learning-steer/book", {"key": "a" * 32}, "steer_book_push"),
     ("put", "/learning-steer/days/2027-01-04", {"slots": {"1": 2}, "version": ""}, "steer_day"),
     ("put", "/learning-steer/days/2027-01-05", {"slots": {}, "version": ""}, "steer_day"),
     ("put", "/learning-steer/days/2027-01-06", {"slots": None, "version": "18"}, "steer_day"),
@@ -162,6 +163,22 @@ def test_errors(steer):
     assert steer.db.query(AuditLog).filter(AuditLog.action.like("learning_steer.%")).count() == 0  # 没有生效的不记
     steer.state["reply"] = {"status": "already_pinned"}
     assert steer.send("post", "/learning-steer/queue", {"article_id": 5}).json() == {"status": "ok", "dropped": 0}
+
+
+def test_push_book(steer):
+    key = "a" * 32
+    steer.state["reply"] = {"status": "ok", "returned": 3}
+    assert steer.send("put", "/learning-steer/book", {"key": key}).status_code == 200
+    assert steer.calls[-1]["op"] == "steer_book_push" and steer.calls[-1]["key"] == key
+    for status, code, said in (("not_found", 404, "书"), ("stale", 409, "推完或停用")):
+        steer.state["reply"] = {"status": status}
+        r = steer.send("put", "/learning-steer/book", {"key": key})
+        assert r.status_code == code and said in r.json()["detail"]
+    steer.state["reply"] = {"status": "ok", "total": 0, "items": []}
+    assert steer.send("get", f"/learning-steer/candidates?topic=7&book={key}").status_code == 200
+    assert steer.calls[-1] == {"op": "steer_candidates", "topic": 7, "book": key}
+    n = len(steer.calls)
+    assert steer.send("put", "/learning-steer/book", {"key": "x"}).status_code == 422 and steer.send("get", "/learning-steer/candidates?book=x").status_code == 422 and len(steer.calls) == n
 
 
 def test_candidates_and_bad_input(steer):

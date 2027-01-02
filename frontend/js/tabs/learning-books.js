@@ -1,10 +1,10 @@
 import { api } from '../api.js';
 import '../md-lite.js?v=20261229-1';
-import '../book-plan.js?v=20270102-1';
+import '../book-plan.js?v=20270102-2';
 
 // 书籍（仅管理员）：上传有授权的电子书 → 自动分节 → 预览、调整、勾选 → 导入后按顺序连载。
 // 书名、目录和正文来自外部文件，一律转义。
-const { esc, render } = window.MdLite, B = window.BookPlan, { STATE, LEVEL } = B;
+const { esc, render } = window.MdLite, B = window.BookPlan, { LEVEL } = B;
 const URL0 = '/learning-books';
 const st = { d: null, b: null, key: '', info: null, at: null, text: null, previewed: false, up: null, error: '', busy: false, seq: 0, tseq: 0, timer: 0, dirty: false, saving: null, run: null };
 const root = () => document.getElementById('learningBooksRoot'), $ = (id) => document.getElementById(id);
@@ -60,7 +60,7 @@ function listHtml() {
   const bad = B.trouble(st.d), up = st.up;
   return `<header class="bk-top"><div><h3>书籍</h3><p>上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题</p></div>
       <label class="bk-file ${up ? 'off' : ''}">${ic('upload')}${up ? esc(up) : '上传电子书'}<input type="file" id="bkFile" accept=".epub,application/epub+zip" ${up ? 'disabled' : ''}></label></header>
-    ${bad ? `<p class="bk-warn">${esc(bad)}</p>` : ''}<p class="bk-hint">目前支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。同时有几本时，学完一本再开始下一本。</p>
+    ${bad ? `<p class="bk-warn">${esc(bad)}</p>` : ''}<p class="bk-hint">目前支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。同时有几本时，推完一本自动接着推下一本，也可以随时换。</p>
     ${st.d.items.length ? `<ul class="bk-list">${st.d.items.map((x) => `<li><button type="button" id="bkB${x.key}" data-open="${x.key}" ${x.has_file ? '' : 'disabled'}><strong>《${esc(x.title)}》</strong><span>${esc(B.progress(x))}</span><small>${esc(B.origin(x))}</small></button>${tag(B.tag(x))}</li>`).join('')}</ul>` : '<div class="dly-none">还没有上传过书</div>'}`;
 }
 function bookHtml() {
@@ -68,8 +68,8 @@ function bookHtml() {
   if (!b) return `${back}<div class="dly-none">正在加载…</div>`;
   const s = b.state;
   const btn = (to, text, cls = 'secondary') => `<button type="button" class="${cls}" data-state="${to}">${text}</button>`;
-  return `${back}<header class="bk-top"><div><h3>《${esc(b.title)}》</h3><p>${esc(B.facts(b))}</p></div>
-      <div class="btns">${s ? tag(STATE[s]) : ''}${s === 'active' ? btn('paused', '暂停连载') : s ? btn('active', s === 'paused' ? '继续连载' : '恢复使用') : ''}${s && s !== 'stopped' ? btn('stopped', '停用') : ''}${B.used(b) ? '' : '<button type="button" class="secondary" data-del>删除</button>'}</div></header>
+  return `${back}<header class="bk-top"><div><h3>《${esc(b.title)}》</h3><p>${esc([B.facts(b), B.when(b)].filter(Boolean).join('。'))}</p></div>
+      <div class="btns">${s ? tag(B.status(b)) : ''}${s && B.canPush(b) ? '<button type="button" data-push>推这本</button>' : ''}${s === 'active' ? btn('paused', '暂停连载') : s ? btn('active', s === 'paused' ? '继续连载' : '恢复使用') : ''}${s && s !== 'stopped' ? btn('stopped', '停用') : ''}${B.used(b) ? '' : '<button type="button" class="secondary" data-del>删除</button>'}</div></header>
     ${b.notice ? `<p class="bk-warn">${esc(b.notice)}，推送情况暂时看不到</p>` : ''}${b.lost_images ? `<p class="bk-warn">有 ${Number(b.lost_images)} 张图片没能取出，预览时请留意</p>` : ''}
     ${infoHtml(b)}
     <div class="bk-two"><section class="bk-toc" aria-label="分节">${tocHtml(b)}</section><section class="bk-read" aria-label="预览" tabindex="-1">${readHtml(b)}</section></div>
@@ -182,7 +182,12 @@ async function onClick(e) {
     await setParts(B.cut(st.b, st.at, st.text.blocks, at), '已分开，可以给新的一节改名');
     if (st.b.parts.some((p) => p.start === at)) await openPart(at, true);
   } else if ('del' in d) { if (await window.OmniQADialog.confirm({ title: '删除这本书？', message: '上传的文件和分节会一起删除，不能恢复。', danger: true })) if (await act(() => send('DELETE', `${URL0}/${st.key}`), '已删除')) await go(); }
-  else if (d.state) {
+  else if ('push' in d) {
+    const books = st.d.items.filter((x) => x.progress).map((x) => x.progress), [title, message] = B.swap({ books }, st.b);
+    if (message && !(await window.OmniQADialog.confirm({ title, message, okText: '推这本' }))) return;
+    if (!(await flush())) return;
+    if (await act(() => send('PUT', '/learning-steer/book', { key: st.key }), `已改推“${st.b.theme}”，从还没推的那一节开始排`)) await refresh();
+  } else if (d.state) {
     const text = B.ASK[d.state];
     if (text[0] && !(await window.OmniQADialog.confirm({ title: text[0], message: text[1], danger: d.state === 'stopped' }))) return;
     if (!(await flush())) return;

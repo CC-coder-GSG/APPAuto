@@ -58,6 +58,23 @@ struct Steer: Codable, Equatable {
     var evalCap: Int?
     var evalReserve: Int?
     var gaps: [Gap]?
+    /// 书籍板块先按书分，再看一本书的各节。旧版 QA Learn 没有 books，照旧按文章列。
+    var books: [BookSeries]?
+    /// 在排的书加起来能推到哪天；为空表示还排不到头。
+    var booksUntil: String?
+    func isShelf(_ id: Int) -> Bool { id == 7 && books != nil }
+    var pushing: BookSeries? { books?.first { $0.now == true } }
+    /// 有书要推，却没有安排日子，或者推送总开关还关着。
+    var bookIdle: String? { pushing.flatMap { $0.nextDay == nil ? "“书籍”还没有推送日，在“每周安排”里加上以后，每到那天自动推下一节" : enabled == true ? nil : "每日推送还没有开启，章节会先按日期排好，开启后才推给大家" } }
+    func way(_ t: Topic) -> String {
+        guard isShelf(t.id) else { return t.way }
+        return !t.active ? "已暂停，系统不会自动排书籍" : books!.isEmpty ? "还没有导入过书" : pushing.map { "正在推“\($0.theme)”，按顺序自动排" } ?? "没有要推的书了"
+    }
+    /// 日历里某一天还没排到书时，说清楚会不会自动排。
+    func later(_ day: String) -> String { books?.contains { $0.state == .active && ($0.left ?? 0) > 0 } != true ? "书都推完了" : booksUntil.map { day <= $0 } ?? true ? "到时按顺序自动排" : "书到那天已经推完" }
+    /// 能不能给这个板块加篇数：书籍看有没有书，章节全排完了也算有。
+    func stocked(_ t: Topic) -> Bool { isShelf(t.id) ? books?.isEmpty == false : t.total > 0 }
+    func stock(_ t: Topic) -> String { isShelf(t.id) ? way(t) : "可选 \(t.fit) 篇" }
 
     struct Auto: Codable, Equatable {
         let score: Int?, marks: Int, setBy: String?, unseen: Int?

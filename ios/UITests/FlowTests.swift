@@ -470,7 +470,7 @@ import XCTest
         find(app.buttons["都看过了，导入后不用再复核"])
         shot("84-book-send")
         app.buttons["都看过了，导入后不用再复核"].tap()
-        find(text("连载中"), 60)
+        find(app.staticTexts.matching(NSPredicate(format: "label IN {'连载中', '正在推', '排在后面'}")).firstMatch, 60)
         shot("85-book-active")
         find(app.buttons["更多"]).tap()
         find(app.buttons["停用"]).tap()
@@ -481,6 +481,30 @@ import XCTest
     }
 
     /// 选文章出题 → 改一道、加一道、去掉一道 → 导入草稿
+    /// 书籍板块按书看，换一本推，再看这本书接下来的章节。测试库里至少要有两本没推完的书。
+    func testBookSeries() {
+        login("admin", "admin")
+        find(app.tabBars.buttons["管理"], 15).tap()
+        find(button("学习安排")).tap()
+        find(text("推送日历"))
+        reach(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '书籍' AND label CONTAINS '自动排'")).firstMatch)
+        find(text("选一本来推"))
+        XCTAssertTrue(app.switches["自动推送书籍"].exists)
+        shot("84-shelf")
+        let push = find(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '推这本：'")).firstMatch), name = String(push.label.dropFirst(4))
+        push.tap()
+        find(text("会退回"))
+        shot("85-shelf-ask")
+        app.buttons["推这本"].firstMatch.tap()
+        toast("已改推")
+        XCTAssertTrue(app.buttons["推这本：\(name)"].waitForNonExistence(timeout: 10), "正在推的不能再点")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '推这本：'")).firstMatch.exists)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS '正在推'", name)).firstMatch.tap()
+        find(text("接下来排这节"), 15)
+        find(text("节没排"))
+        shot("86-shelf-book")
+    }
+
     func testQuizMaker() {
         login("admin", "admin")
         find(app.tabBars.buttons["管理"], 15).tap()

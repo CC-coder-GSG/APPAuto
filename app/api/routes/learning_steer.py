@@ -60,6 +60,10 @@ class LevelPayload(BaseModel):
     level: int = Field(ge=1, le=5)
 
 
+class BookPayload(BaseModel):
+    key: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class WeekPayload(BaseModel):
     week: dict[Annotated[str, Field(pattern=r"^[1-7]$")], Slots]  # 周一是 1；没写的日子不推
     version: Version
@@ -133,11 +137,12 @@ def candidates(
     direction: Optional[int] = Query(default=None, ge=1, le=9999),
     q: str = Query(default="", max_length=100),
     fits: bool = False,
+    book: str = Query(default="", pattern=r"^([0-9a-f]{32})?$"),  # 只看某一本书，按书里的顺序
     offset: int = Query(default=0, ge=0, le=100000),
     _: User = Depends(admin),
     db: Session = Depends(get_db),
 ):
-    return LearningSteerService(db).candidates(topic=topic, level=level, direction=direction, q=q.strip(), fits=fits, offset=offset)
+    return LearningSteerService(db).candidates(topic=topic, level=level, direction=direction, q=q.strip(), fits=fits, book=book, offset=offset)
 
 
 @router.get("/articles/{article_id}")
@@ -174,6 +179,12 @@ def retry_similar(user: User = Depends(admin), db: Session = Depends(get_db)):
 @router.put("/topics/{topic_id}")
 def set_topic(payload: TopicPayload, topic_id: int = Path(ge=1, le=99), user: User = Depends(admin), db: Session = Depends(get_db)):
     return LearningSteerService(db).write("set", user, topic_id, topic=topic_id, **{k: v for k, v in payload.model_dump().items() if k != "eval_daily" or v is not None})
+
+
+@router.put("/book")
+def push_book(payload: BookPayload, user: User = Depends(admin), db: Session = Depends(get_db)):
+    """改推这一本：别的书已排上的退回，以后换回来时从那里接着推。"""
+    return LearningSteerService(db).write("book_push", user, payload.key, key=payload.key)
 
 
 @router.put("/week")

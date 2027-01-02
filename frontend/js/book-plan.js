@@ -20,11 +20,31 @@
       const p = x.progress;
       if (!p) return x.chosen ? `分成 ${x.parts} 节，选了 ${x.chosen} 节，还没有导入` : `分成 ${x.parts} 节，还没有选`;
       const left = x.has_file ? x.chosen - x.sent : 0;
-      return [`导入 ${p.total} 节，推送了 ${p.published} 节`, left > 0 && `还有 ${left} 节没导入`, p.review && `${p.review} 节待复核`, p.state === "active" && p.next && `下一节：${p.next}`].filter(Boolean).join("，");
+      return [`导入 ${p.total} 节，推送了 ${p.published} 节`, B.when(p), left > 0 && `还有 ${left} 节没导入`, p.review && `${p.review} 节待复核`, p.state === "active" && p.next && `下一节：${p.next}`].filter(Boolean).join("，");
     },
     /** 列表里的补充说明。 */
     origin: (x) => [x.progress?.theme && `主题“${x.progress.theme}”`, x.author, `${x.created_by} ${B.day(x.created_at)}上传`, !x.has_file && "本机没有这本书的文件"].filter(Boolean).join("，"),
-    tag: (x) => (x.progress ? STATE[x.progress.state] : ["草稿", ""]),
+    tag: (x) => (x.progress ? B.status(x.progress) : ["草稿", ""]),
+
+    // ── 连载 ── now、left 等字段只有新版 QA Learn 才给
+    status: (x) => (x.state === "stopped" ? STATE.stopped : x.left === 0 ? ["已推完", ""] : x.state === "paused" ? STATE.paused : x.now ? ["正在推", "ok"] : x.now === false ? ["排在后面", ""] : STATE.active),
+    /** 能不能改推这一本。 */
+    canPush: (x) => x.now === false && x.left > 0 && x.state !== "stopped",
+    /** 正在推的那本：下一节哪天推、预计哪天推完。 */
+    when: (x) => (!x.now || !x.next_day ? "" : `${B.day(x.next_day)}推下一节${x.ends ? `，预计${B.day(x.ends)}推完` : ""}`),
+    flow: (x) => [`推送了 ${x.published} / ${x.total} 节`, x.review && `${x.review} 节待复核`, B.when(x)].filter(Boolean).join("，"),
+    current: (d) => d?.books?.find((x) => x.now),
+    /** 有书要推，却没有安排日子，或者推送总开关还关着。 */
+    idle: (d) => (!B.current(d) ? "" : !B.current(d).next_day ? "“书籍”还没有推送日，在“每周安排”里加上以后，每到那天自动推下一节" : d.enabled ? "" : "每日推送还没有开启，章节会先按日期排好，开启后才推给大家"),
+    /** 板块里的一句话。 */
+    way: (d, active) => { const x = B.current(d); return !active ? "已暂停，系统不会自动排书籍" : !d.books.length ? "还没有导入过书" : x ? `正在推“${x.theme}”，按顺序自动排` : "没有要推的书了"; },
+    /** 日历里某一天的书籍还没排到时，说清楚会不会自动排。 */
+    later: (d, day) => (!d.books?.some((x) => x.state === "active" && x.left) ? "书都推完了" : !d.books_until || day <= d.books_until ? "到时按顺序自动排" : "书到那天已经推完"),
+    /** 换书前的确认：[标题, 说明]。 */
+    swap(d, x) {
+      const now = B.current(d);
+      return [`改推“${x.theme}”？`, [now && `“${now.theme}”排好还没推的会退回，以后换回来时从那里接着推。`, x.state === "paused" && "这本书会继续连载。", x.translate && "每节要先翻译、复核，才会推送。"].filter(Boolean).join("")];
+    },
     facts: (b) => [b.author, b.publisher, b.language === "zh" ? "中文" : b.translate ? "外文，译成中文" : "外文，不翻译", `${b.parts.length} 节`, b.images && `${b.images} 张图`].filter(Boolean).join("，"),
 
     // ── 书籍信息 ──

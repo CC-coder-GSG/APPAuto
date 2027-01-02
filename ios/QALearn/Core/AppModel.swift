@@ -4,7 +4,7 @@ enum AppTab: Hashable { case today, learn, exam, review, search }
 
 enum Route: Hashable {
     case daily(Int), archive, content(Int), result(Int), stats(Int), review(Int), health
-    case steer, steerDay(String), steerWeek, steerSimilar, steerTopic(Int), steerRead(Int), steerPushed, quizSets, quizSet(String), books, book(String), bookPart(String, Int), plan, sheet(quiz: Int, id: Int)
+    case steer, steerDay(String), steerWeek, steerSimilar, steerTopic(Int), steerBook(String), steerRead(Int), steerPushed, quizSets, quizSet(String), books, book(String), bookPart(String, Int), plan, sheet(quiz: Int, id: Int)
     case oldTopics, oldTopic(Int), oldGrade(Int), oldRank(Int)
 
     /// 这些页面底部有自己的操作条，不显示导航栏。
@@ -225,6 +225,10 @@ enum Route: Hashable {
     }
     @discardableResult func pin(_ article: Int) async -> Bool {
         await steerWrite { try await api.write("POST", "/learning-steer/queue", ["article_id": article]); return "已排入。英文的会先翻译，通过后推送" }
+    }
+    /// 改推这一本书；别的书排好没推的会退回。
+    @discardableResult func push(_ b: BookSeries) async -> Bool {
+        await steerWrite { try await api.write("PUT", "/learning-steer/book", ["key": b.key]); return "已改推“\(b.theme)”，从还没推的那一节开始排" }
     }
     @discardableResult func dropFromQueue(_ issue: Int) async -> Bool {
         await steerWrite { try await api.write("DELETE", "/learning-steer/queue/\(issue)"); return "已移出，需要时可以重新指定" }

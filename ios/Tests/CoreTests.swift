@@ -223,6 +223,20 @@ import XCTest
         XCTAssertNotNil(try d.decode(BookShelf.self, from: Data(#"{"configured":false,"supported":false,"topics":[],"items":[]}"#.utf8)).trouble)
     }
 
+    func testBookSeries() throws {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+        var s = try d.decode(Steer.self, from: Data(#"""
+        {"configured":true,"supported":true,"enabled":false,"topics":[{"id":7,"name":"书籍","active":true,"total":0,"fit":0,"level_min":1,"level_max":5,"allow_code":true,"directions":[],"version":"","levels":[],"options":[]}],"books_until":"2027-05-01","books":[{"key":"a","title":"编码","author":"P","theme":"编码","language":"zh","level":2,"ai":true,"translate":false,"state":"active","total":62,"published":3,"waiting":50,"review":0,"left":59,"now":true,"next":"第 4 节","next_day":"2027-01-06","ends":"2027-04-07","last_day":null,"created_at":"x"},{"key":"b","title":"T","author":null,"theme":"测试驱动","translate":true,"state":"paused","total":18,"published":0,"waiting":18,"review":1,"left":18,"now":false,"next":"一","next_day":null,"ends":null},{"key":"c","title":"C","author":null,"theme":"完","translate":false,"state":"active","total":2,"published":2,"waiting":0,"review":0,"left":0,"now":false,"next":null,"next_day":null,"ends":null}]}
+        """#.utf8))
+        let b = try XCTUnwrap(s.books), t = try XCTUnwrap(s.topic(7))
+        XCTAssertEqual(b.compactMap { $0.mark?.name }, ["正在推", "已暂停", "已推完"]); XCTAssertEqual(b.map(\.canPush), [false, true, false])
+        XCTAssertEqual(b[0].flow, "推送了 3 / 62 节，1月6日推下一节，预计4月7日推完"); XCTAssertEqual(b[1].flow, "推送了 0 / 18 节，1 节待复核"); XCTAssertNil(b[2].upNext)
+        XCTAssertEqual(b[1].swap(from: s.pushing?.theme, translate: true), "“编码”排好还没推的会退回，以后换回来时从那里接着推。这本书会继续连载。每节要先翻译、复核，才会推送。")
+        XCTAssertEqual(s.way(t), "正在推“编码”，按顺序自动排"); XCTAssertTrue(s.stocked(t), "章节全排完了也能加篇数"); XCTAssertEqual(s.later("2027-05-01"), "到时按顺序自动排"); XCTAssertEqual(s.later("2027-05-02"), "书到那天已经推完")
+        XCTAssertTrue(s.bookIdle?.hasPrefix("每日推送还没有开启") == true); s.enabled = true; XCTAssertNil(s.bookIdle)
+        s.books = nil; XCTAssertFalse(s.isShelf(7), "旧版 QA Learn 照旧按文章列"); XCTAssertFalse(s.stocked(t))
+    }
+
     func testQuizPicks() throws {
         let q = { (id: Int, kind: String, options: [String], answers: [String]) in QuizMaker.Question(id: id, kind: kind, prompt: "p\(id)", options: options, answers: answers, explanation: nil, evidence: nil) }
         let all = [q(1, "single_choice", ["甲", "乙"], ["乙"]), q(2, "fill_blank", [], ["FIX"]), q(3, "single_choice", ["甲", "乙"], ["甲"])]

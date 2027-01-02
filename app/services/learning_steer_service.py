@@ -36,6 +36,8 @@ SPECIFIC = {
     ("withdraw", "stale"): (409, "这篇已经撤下了，请刷新"),
     ("restore", "stale"): (409, "这篇已经恢复了，请刷新"),
     ("quiz_new", "not_found"): (409, "选的文章里有的刚被撤下，请重新选择"),
+    ("book_push", "not_found"): (404, "这本书还没有导入，请刷新后再看"),
+    ("book_push", "stale"): (409, "这本书已经推完或停用了，请刷新后再看"),
     ("similar_decide", "not_found"): (404, "这一组已经不在了，可能原文有更新，请刷新后再看"),
 }
 

@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import '../md-lite.js?v=20261229-1';
 import '../push-plan.js?v=20261231-3';
 import '../similar-pairs.js?v=20261231-2';
+import '../book-plan.js?v=20270102-2';
 
 // 学习安排（仅管理员）：先读再选，排好接下来推哪些、每个板块往哪个方向推。
 // 标题、简介和正文来自外部文章与模型，一律转义或经 MdLite 渲染。
@@ -9,7 +10,7 @@ const { esc, render } = window.MdLite;
 const LEVEL = ['', '入门', '初级', '中级', '高级', '专家'], ALL = [1, 2, 3, 4, 5];
 const STAGE = { ready: ['可发布', 'ok'], review: ['待复核', 'hot'], checking: ['自动检查中', ''], translating: ['翻译中', ''], queued: ['待翻译', ''], new: ['未翻译', ''], blocked: ['检查未通过', 'bad'], original: ['中文原文', ''] };
 const SCORES = [70, 75, 80, 85, 90, 95], MARKS = [0, 1, 2, 3, 5, 10];
-const blank = () => ({ level: '', direction: '', q: '', fits: false, items: null, total: 0, error: '' });
+const blank = () => ({ book: '', level: '', direction: '', q: '', fits: false, items: null, total: 0, error: '' });
 const st = { d: null, error: '', busy: false, topic: 0, edit: false, draft: null, ver: '', f: blank(), seq: 0, fseq: 0, timer: 0, r: null, rseq: 0, mode: '', auto: null, day: '', dayDraft: null, week: null, s: { view: 'pending', d: null, error: '', seq: 0, show: 4 }, rule: null, sent: { d: null, seq: 0, show: 6 } };
 const root = () => document.getElementById('learningSteerRoot');
 const json = async (url, opt) => (await api(url, opt)).json();
@@ -95,7 +96,7 @@ function gapsHtml(d) {
   return `<ul class="str-gaps">${d.gaps.map((g) => { const [t, c, why] = P.gap(g), wait = g.reviewing && c === 'bad'; return `<li><b>${esc(topic(g.topic_id)?.name)}</b><span>${P.name(g.day)}，${Number(g.want)} 篇</span>${tag(t, c)}<span class="why">${esc(why)}</span>${wait ? '<button type="button" class="dly-link" data-review>去复核</button>' : c === 'bad' && !g.working ? `<button type="button" class="dly-link" data-goto="${g.topic_id}">去选文章</button>` : ''}</li>`; }).join('')}</ul>`;
 }
 // ── 推送日历、某一天的安排、每周安排 ───────────────────────
-const P = window.PushPlan, planned = (x) => P.list(x.slots, st.d.topics);
+const P = window.PushPlan, B = window.BookPlan, planned = (x) => P.list(x.slots, st.d.topics);
 const dayOf = (day) => st.d.calendar.find((x) => x.day === day);
 const stepper = (k, t, n, sum, more) => `<span class="str-step"><button type="button" data-${k}="${t.id}" data-n="${n - 1}" ${n ? '' : 'disabled'} aria-label="${esc(t.name)}减一篇">−</button><output aria-label="${esc(t.name)}">${n}</output><button type="button" data-${k}="${t.id}" data-n="${n + 1}" ${n < P.MAX && sum < P.DAY_MAX && (more || n) ? '' : 'disabled'} aria-label="${esc(t.name)}加一篇">+</button></span>`;
 function calendarHtml(d) {
@@ -111,7 +112,7 @@ function dayHtml(x) {
   return `<div class="str-day"><header><h4>${P.name(x.day)}</h4><p>${esc(P.why(x))}${x.own && x.set_by ? `，${esc(x.set_by)} 设定` : ''}${done ? `。已经推了 ${done} 篇，减少篇数不会撤回` : ''}</p></header>
     ${skip.length && !dirty ? `<p class="str-warn">到推送时间还没准备好，已跳过：${skip.map((t) => `${esc(t.name)} ${t.lack} 篇`).join('、')}。准备好以后可以补推 <button type="button" class="dly-link" data-day-again>现在补推</button></p>` : ''}
     ${moved ? '<p class="str-warn" role="alert">你修改期间，别人改过这一天 <button type="button" class="dly-link" data-day-reset>载入最新安排</button></p>' : ''}
-    <ul>${d.topics.map((t) => { const n = Number(slots[t.id]) || 0, have = d.queue.filter((q) => q.day === x.day && q.topic_id === t.id).length + (Number(x.done[t.id]) || 0); return `<li class="${n ? 'on' : ''}"><span>${esc(t.name)}<small>${!t.total ? '还没有文章' : x.closed?.[t.id] && !dirty ? `推了 ${Number(x.closed[t.id].sent)} 篇` : n && !dirty ? (have >= n ? '文章已排好' : `已排 ${have} 篇，还差 ${n - have} 篇`) : `可选 ${Number(t.fit)} 篇`}</small></span>${stepper('slot', t, n, sum, t.total)}</li>`; }).join('')}</ul>
+    <ul>${d.topics.map((t) => { const n = Number(slots[t.id]) || 0, have = d.queue.filter((q) => q.day === x.day && q.topic_id === t.id).length + (Number(x.done[t.id]) || 0); return `<li class="${n ? 'on' : ''}"><span>${esc(t.name)}<small>${!stocked(t) ? '还没有文章' : x.closed?.[t.id] && !dirty ? `推了 ${Number(x.closed[t.id].sent)} 篇` : n && !dirty ? (have >= n ? '文章已排好' : shelf(t.id) ? B.later(d, x.day) : `已排 ${have} 篇，还差 ${n - have} 篇`) : shelf(t.id) ? esc(B.way(d, t.active)) : `可选 ${Number(t.fit)} 篇`}</small></span>${stepper('slot', t, n, sum, t.total)}</li>`; }).join('')}</ul>
     <footer><p>${sum ? `共 ${sum} 篇${sum >= P.DAY_MAX ? '，一天最多 10 篇' : ''}` : '这天不推送'}</p>${dirty ? `<button type="button" class="secondary" data-day-reset>取消</button><button type="button" id="strDaySave" data-day-save ${moved ? 'disabled' : ''}>保存这一天</button>` : `${x.own ? '<button type="button" class="secondary" data-day-week>恢复每周安排</button>' : ''}${sum ? '<button type="button" class="secondary" data-day-off>这天不推</button>' : ''}`}</footer></div>`;
 }
 function weekHtml(d) {
@@ -121,7 +122,7 @@ function weekHtml(d) {
   const moved = e.ver !== d.week_version, over = days.some((k) => P.total(e.week[k]) > P.DAY_MAX);
   return `${head}<form class="str-form" id="strWeekForm">${moved ? '<p class="str-warn" role="alert">你填写期间，别人改过每周安排 <button type="button" class="dly-link" data-week-reload>载入最新安排</button></p>' : ''}
     <div class="str-week"><table><thead><tr><th scope="col">板块</th>${days.map((k) => `<th scope="col">周${P.WEEK[k - 1]}</th>`).join('')}</tr></thead>
-      <tbody>${d.topics.map((t) => `<tr><th scope="row">${esc(t.name)}${t.total ? '' : '<small>还没有文章</small>'}</th>${days.map((k) => { const n = Number(e.week[k]?.[t.id]) || 0; return `<td><select data-week-day="${k}" data-week-topic="${t.id}" id="strW${k}_${t.id}" class="${n ? 'on' : ''}" ${t.total || n ? '' : 'disabled'} aria-label="周${P.WEEK[k - 1]}${esc(t.name)}">${[0, 1, 2, 3, 4, 5].map((i) => `<option value="${i}" ${i === n ? 'selected' : ''}>${i || '不推'}${i ? ' 篇' : ''}</option>`).join('')}</select></td>`; }).join('')}</tr>`).join('')}</tbody>
+      <tbody>${d.topics.map((t) => `<tr><th scope="row">${esc(t.name)}${stocked(t) ? '' : '<small>还没有文章</small>'}</th>${days.map((k) => { const n = Number(e.week[k]?.[t.id]) || 0; return `<td><select data-week-day="${k}" data-week-topic="${t.id}" id="strW${k}_${t.id}" class="${n ? 'on' : ''}" ${stocked(t) || n ? '' : 'disabled'} aria-label="周${P.WEEK[k - 1]}${esc(t.name)}">${[0, 1, 2, 3, 4, 5].map((i) => `<option value="${i}" ${i === n ? 'selected' : ''}>${i || '不推'}${i ? ' 篇' : ''}</option>`).join('')}</select></td>`; }).join('')}</tr>`).join('')}</tbody>
       <tfoot><tr><th scope="row">合计</th>${days.map((k) => { const n = P.total(e.week[k]); return `<td class="${n > P.DAY_MAX ? 'bad' : ''}">${n ? `${n} 篇` : '休息'}</td>`; }).join('')}</tr></tfoot></table></div>
     <footer><p>${over ? '一天最多推 10 篇，请减少后再保存' : '单独安排过的日子不受影响。改动后系统会按新的数量备稿、翻译'}</p><button type="button" class="secondary" data-week="drop">取消</button><button type="submit" ${moved || over ? 'disabled' : ''}>保存每周安排</button></footer></form>`;
 }
@@ -237,8 +238,29 @@ function wayText(t) {
   return [t.level_min === 1 && t.level_max === 5 ? '难度不限' : t.level_min === t.level_max ? `只推${lv(t.level_min)}` : `${lv(t.level_min)}到${lv(t.level_max)}`, only.length ? `只推${only.join('、')}` : '方向不限', t.allow_code ? '' : '不要需要懂代码的'].filter(Boolean).join('，');
 }
 const evalText = (t) => { const e = t.evaluation; return !t.active ? '已暂停，不评估新文章' : !e.daily ? '没有安排评估，不会有新文章' : `今天评估 ${Number(e.used)} / ${Number(e.daily)} 篇，${e.waiting ? `还有 ${Number(e.waiting)} 篇没评估过` : '没有等待评估的'}${t.fit >= Number(st.d.eval_reserve) && e.waiting ? `。可选文章已够 ${Number(st.d.eval_reserve)} 篇，只评新发表的` : ''}`; };
-const railHtml = (t) => `<button type="button" id="strT${t.id}" class="${t.total ? '' : 'none'}" data-topic="${t.id}" aria-current="${t.id === st.topic}"><b>${esc(t.name)}</b><small>${!t.active ? '已暂停' : t.total ? `${t.fit} 篇符合方向` : '还没有文章'}</small></button>`;
+const railHtml = (t) => `<button type="button" id="strT${t.id}" class="${t.total ? '' : 'none'}" data-topic="${t.id}" aria-current="${t.id === st.topic}"><b>${esc(t.name)}</b><small>${!t.active ? '已暂停' : shelf(t.id) ? `${st.d.books.length} 本书` : t.total ? `${t.fit} 篇符合方向` : '还没有文章'}</small></button>`;
+/** 书籍板块先按书分，再看一本书的各节。旧版 QA Learn 没有 books，照旧按文章列。 */
+const shelf = (id) => id === B.HOME && Array.isArray(st.d?.books), bookOf = (key) => st.d?.books?.find((b) => b.key === key);
+/** 能不能给这个板块加篇数：书籍看有没有书，章节全排完了也算有。 */
+const stocked = (t) => (shelf(t.id) ? st.d.books.length > 0 : t.total > 0);
+function booksHtml(t) {
+  const d = st.d, f = st.f, one = bookOf(f.book), idle = t.active ? B.idle(d) : '';
+  const push = (b) => (B.canPush(b) ? `<button type="button" class="${one ? '' : 'secondary'}" data-book-push="${b.key}" aria-label="推这本：${esc(b.title)}">推这本</button>` : '');
+  const facts2 = (b) => [`主题“${b.theme}”`, b.author, b.language === 'zh' ? '' : b.translate ? '译成中文' : '看原文'].filter(Boolean).map((s) => `<span>${esc(s)}</span>`).join('');
+  const flow = (b) => `<div class="str-flow"><progress max="${Number(b.total) || 1}" value="${Number(b.published)}" aria-label="推送进度"></progress><span>${esc(B.flow(b))}</span></div>`;
+  const head = `<header class="str-head"><div><h4>${esc(t.name)}</h4><p>${esc(B.way(d, t.active))}</p></div><button type="button" class="secondary" id="strEdit" data-edit aria-expanded="${st.edit}">${ic('edit')}${st.edit ? '收起' : '设置'}</button></header>${st.edit ? formHtml(t) : ''}${idle ? `<p class="str-warn">${esc(idle)}</p>` : ''}`;
+  if (!d.books.length) return `${head}<div class="str-nothing">${ic('book')}<b>还没有导入过书</b><span>在“书籍”里上传电子书，选好章节导入后会出现在这里</span><button type="button" class="secondary" data-to-books>去上传</button></div>`;
+  if (!one) return `${head}<ul class="str-list str-books">${d.books.map((b) => `<li class="${b.now ? 'best' : ''}"><div class="who"><button type="button" class="str-title" id="strK${b.key}" data-book="${b.key}">《${esc(b.title)}》</button><div class="str-facts">${facts2(b)}</div>${flow(b)}${b.left && b.next ? `<p>下一节：${esc(b.next)}</p>` : ''}</div><div class="act">${tag(...B.status(b))}${push(b)}<button type="button" class="secondary" data-book="${b.key}" aria-label="看章节：${esc(b.title)}">看章节</button></div></li>`).join('')}</ul>`;
+  return `${head}<div class="str-one"><button type="button" class="secondary" id="strShelf" data-book="">全部书籍</button><div><b>《${esc(one.title)}》</b>${tag(...B.status(one))}${flow(one)}</div>${push(one)}</div>
+    <div class="str-filter"><label class="q">${ic('search')}<input type="search" id="strQ" placeholder="搜索章节" aria-label="搜索章节" maxlength="100" value="${esc(f.q)}"></label></div><div id="strList" aria-live="polite"></div>`;
+}
+async function pushBook(key) {
+  const b = bookOf(key), [title, message] = B.swap(st.d, b);
+  if (message && !(await window.OmniQADialog.confirm({ title, message, okText: '推这本' }))) return;
+  if (await act(() => send('PUT', '/learning-steer/book', { key }), () => `已改推“${b.theme}”，从还没推的那一节开始排`)) document.getElementById(st.f.book ? 'strShelf' : `strK${key}`)?.focus();
+}
 function topicHtml(t) {
+  if (shelf(t.id)) return booksHtml(t);
   const f = st.f, max = Math.max(1, ...t.levels.map((l) => l.left)), opt = (v, text, cur) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(text)}</option>`;
   const head = `<header class="str-head"><div><h4>${esc(t.name)}</h4><p>${esc(wayText(t))}${t.steered_by ? `<small>${esc(t.steered_by)} 设定</small>` : ''}</p>${t.evaluation ? `<p class="ev">${evalText(t)}</p>` : ''}</div><button type="button" class="secondary" id="strEdit" data-edit aria-expanded="${st.edit}">${ic('edit')}${st.edit ? '收起' : '调整方向'}</button></header>${st.edit ? formHtml(t) : ''}`;
   if (!t.total) return `${head}<div class="str-nothing">${ic('book')}<b>这个板块还没有通过评估的文章</b><span>方向可以先定好，采集到合适的文章后会出现在这里</span></div>`;
@@ -254,6 +276,9 @@ function formHtml(t0) {
   const sel = (k, v, text) => `<select name="${k}" aria-label="${text}">${ALL.map((i) => `<option value="${i}" ${i === v ? 'selected' : ''}>${lv(i)}</option>`).join('')}</select>`;
   const sw = (k, on, text, hint) => `<label class="str-switch"><input type="checkbox" name="${k}" ${on ? 'checked' : ''}><i aria-hidden="true"></i><span>${text}<small>${hint}</small></span></label>`;
   const moved = String(t0.version) !== st.ver;
+  // 书籍不看难度和方向，只有推不推；其余设置原样带回
+  if (shelf(t0.id)) return `<form class="str-form">${moved ? '<p class="str-warn" role="alert">你填写期间，别人改过这里的设置 <button type="button" class="dly-link" data-reload>载入最新设置</button></p>' : ''}${sw('active', t.active, '自动推送书籍', '关掉后系统不再自动排，已指定的不受影响')}${['level_min', 'level_max', 'eval_daily'].map((k) => `<input type="hidden" name="${k}" value="${Number(t0[k] ?? t0.evaluation?.daily)}">`).join('')}${t0.allow_code ? '<input type="hidden" name="allow_code" value="1">' : ''}
+    <footer><p></p><button type="button" class="secondary" data-edit>取消</button><button type="submit" ${moved ? 'disabled' : ''}>保存</button></footer></form>`;
   return `<form class="str-form">${moved ? `<p class="str-warn" role="alert">你填写期间，这个板块的方向已被改为“${esc(wayText(t0))}”。为免覆盖，请载入最新设置后再改 <button type="button" class="dly-link" data-reload>载入最新设置</button></p>` : ''}<div class="two">${sw('active', t.active, '推送这个板块', '关掉后系统不再自动选')}${sw('allow_code', t.allow_code, '可以推需要懂代码的', '关掉后只推不用写代码的')}</div>
     <div class="range"><span>难度从</span>${sel('level_min', t.level_min, '最低难度')}<span>到</span>${sel('level_max', t.level_max, '最高难度')}</div>
     ${t0.evaluation ? `<div class="range"><label for="strEval">每天评估</label><input type="number" id="strEval" name="eval_daily" min="0" max="${evalMax(t0)}" step="1" required value="${esc(t.eval_daily ?? t0.evaluation.daily)}"><span>篇新文章。每天总共 ${Number(st.d.eval_cap)} 篇，其他板块已分去 ${Number(st.d.eval_cap) - evalMax(t0)} 篇</span></div>` : ''}
@@ -264,8 +289,8 @@ function formHtml(t0) {
 // ── 候选列表 ───────────────────────────────────
 async function find(keep, more) {
   const f = st.f, seq = ++st.fseq;
-  if (!st.topic || (topic(st.topic) && !topic(st.topic).total)) return;
-  const q = new URLSearchParams({ topic: st.topic, ...(f.level ? { level: f.level } : {}), ...(f.direction ? { direction: f.direction } : {}), ...(f.q ? { q: f.q } : {}), ...(f.fits ? { fits: 'true' } : {}), ...(more ? { offset: f.items.length } : {}) });
+  if (!st.topic || (shelf(st.topic) ? !f.book : topic(st.topic) && !topic(st.topic).total)) return;
+  const q = new URLSearchParams({ topic: st.topic, ...(f.book ? { book: f.book } : {}), ...(f.level ? { level: f.level } : {}), ...(f.direction ? { direction: f.direction } : {}), ...(f.q ? { q: f.q } : {}), ...(f.fits ? { fits: 'true' } : {}), ...(more ? { offset: f.items.length } : {}) });
   if (!keep && !more) { f.items = null; listFind(); }
   try { const d = await json(`/learning-steer/candidates?${q}`); if (seq !== st.fseq || st.f !== f) return; f.items = more ? f.items.concat(d.items) : d.items; f.total = d.total; f.error = ''; }
   catch (e) { if (seq !== st.fseq || st.f !== f) return; f.error = e.message; }
@@ -276,11 +301,11 @@ function listFind() {
   if (!el) return;
   if (f.error) { el.innerHTML = `<div class="dly-none">${esc(f.error)}</div>`; return; }
   if (!f.items) { el.innerHTML = '<div class="str-skel" aria-label="正在加载">' + '<i></i>'.repeat(3) + '</div>'; return; }
-  const top = new Set((topic(st.topic)?.recommended || []).map((x) => x.article_id));
-  el.innerHTML = f.items.length ? `<p class="str-count">共 ${f.total} 篇，按推荐程度排列</p><ul class="str-list">${f.items.map((x) => itemHtml(x, top.has(x.article_id))).join('')}</ul>${f.items.length < f.total ? '<button type="button" class="secondary str-more" data-more>加载更多</button>' : ''}` : '<div class="dly-none">没有符合条件的文章</div>';
+  const top = new Set(f.book ? [] : (topic(st.topic)?.recommended || []).map((x) => x.article_id));
+  el.innerHTML = f.items.length ? `<p class="str-count">${f.book ? `还有 ${f.total} 节没排，按书里的顺序自动接着排。想提前推某一节，点“推这篇”` : `共 ${f.total} 篇，按推荐程度排列`}</p><ul class="str-list">${f.items.map((x) => itemHtml(x, top.has(x.article_id))).join('')}</ul>${f.items.length < f.total ? '<button type="button" class="secondary str-more" data-more>加载更多</button>' : ''}` : `<div class="dly-none">${f.book ? (f.q ? '没有找到这样的章节' : '剩下的章节都排好了') : '没有符合条件的文章'}</div>`;
 }
 const itemHtml = (x, best) => `<li class="${best ? 'best' : ''}"><div class="who">${title(x)}<div class="str-facts">${meter(x.level)}${facts(x)}</div>${x.summary ? `<p>${esc(x.summary)}</p>` : ''}
-  <div class="str-why">${best ? tag('推荐', 'hot') : ''}${x.removed ? tag('你移出过', 'bad') : ''}${x.fits ? '' : tag('不符合当前方向')}<span>${x.reasons.map(esc).join('，')}</span></div></div>
+  <div class="str-why">${best ? tag('推荐', 'hot') : ''}${x.removed ? tag('你移出过', 'bad') : ''}${st.f.book ? (x.fits ? tag('接下来排这节', 'hot') : '') : x.fits ? '' : tag('不符合当前方向')}<span>${x.reasons.map(esc).join('，')}</span></div></div>
   <div class="act"><button type="button" class="secondary" data-read="${x.article_id}" aria-label="${x.stage && x.stage !== 'new' ? '看全文' : '看原文'}：${esc(label(x))}">${ic('book')}${x.stage && x.stage !== 'new' ? '看全文' : '看原文'}</button><button type="button" class="${best ? '' : 'secondary'}" data-pin="${x.article_id}" aria-label="推这篇：${esc(label(x))}">推这篇</button></div></li>`;
 
 // ── 阅读面板 ───────────────────────────────────
@@ -364,6 +389,9 @@ function onClick(e) {
   if (d.read) { const id = Number(d.read), two = b.closest('.str-pair'), list = b.closest('.str-sent') ? st.sent.d.items.slice(0, st.sent.show).map((x) => x.article_id) : two ? [...two.querySelectorAll('[data-read]')].map((x) => Number(x.dataset.read)) : (b.closest('.str-queue') ? q : st.f.items || []).map((x) => x.article_id); openReader(id, list.includes(id) ? list : [id], b); }
   else if ('review' in d) goReview();
   else if ('unseen' in d) goReview(0, 'auto');
+  else if ('toBooks' in d) window.OmniQALearningHub?.show('books');
+  else if (d.bookPush) pushBook(d.bookPush);
+  else if ('book' in d) { const was = st.f.book; st.f = { ...blank(), book: d.book }; redraw(d.book ? '#strShelf' : `#strK${was}`); find(); }
   else if ('auto' in d) { st.auto = st.auto ? null : autoDraft(); draw(); }
   else if ('autoReload' in d) { st.auto = autoDraft(); draw(); document.getElementById('strAuto').focus(); }
   else if (d.day) {
