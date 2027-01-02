@@ -271,6 +271,8 @@ class AppModel(private val context: Context) {
         } finally { steerBusy = false }
     }.await()
     suspend fun pin(article: Int) = steerWrite { api.write("POST", "/learning-steer/queue", Wire.body("article_id" to article)); "已排入。英文的会先翻译，通过后推送" }
+    /** 每日推送（push）、AI 出题（quiz）的总开关。 */
+    suspend fun turn(name: String, on: Boolean) = steerWrite { api.write("PUT", "/learning-steer/switch", Wire.body("name" to name, "on" to on)); (if (name == "push") "每日推送" else "AI 出题") + if (on) "已打开" else "已关闭" }
     /** 改推这一本书；别的书排好没推的会退回。 */
     suspend fun push(b: BookSeries) = steerWrite { api.write("PUT", "/learning-steer/book", Wire.body("key" to b.key)); "已改推“${b.theme}”，从还没推的那一节开始排" }
     suspend fun dropFromQueue(issue: Int) = steerWrite { api.write("DELETE", "/learning-steer/queue/$issue"); "已移出，需要时可以重新指定" }

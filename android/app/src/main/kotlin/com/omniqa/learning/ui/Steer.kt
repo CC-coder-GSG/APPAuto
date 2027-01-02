@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +53,7 @@ import com.omniqa.learning.core.AppModel
 import com.omniqa.learning.core.DAY_MAX
 import com.omniqa.learning.core.Level5
 import com.omniqa.learning.core.Plan
+import com.omniqa.learning.core.Power
 import com.omniqa.learning.core.PushDay
 import com.omniqa.learning.core.Route
 import com.omniqa.learning.core.SimilarPage
@@ -103,6 +106,17 @@ fun Steer.facts(x: SteerItem, withTopic: Boolean = false) = listOfNotNull(Level5
 @Composable fun LineRow(title: String, note: String = "", i: Int, n: Int, trailing: @Composable () -> Unit = {}, click: (() -> Unit)?) = ListRow(i, n, click = click) { RowText(title, note, modifier = Modifier.weight(1f)); trailing(); if (click != null) Chevron() }
 @Composable private fun Soft(t: String) = Text(t, style = Type.sub, color = palette.soft)
 
+/** 总开关：先说清后果，确认了才拨。 */
+@Composable fun PowerRow(title: String, name: String, on: Boolean, power: (Boolean) -> Power, done: suspend () -> Unit = {}) {
+    val model = LocalModel.current
+    var asking by remember { mutableStateOf(false) }
+    ProvideTextStyle(LocalTextStyle.current.semi()) { SwitchRow(title, on, enabled = !model.steerBusy) { asking = true } }
+    if (asking) {
+        val p = power(!on)
+        Ask(p.title, p.text, if (on) "关闭" else "打开", { asking = false }) { model.scope.launch { if (model.turn(name, !on)) done() } }
+    }
+}
+
 // MARK: 首页
 
 @Composable fun SteerPage() {
@@ -127,6 +141,7 @@ fun Steer.facts(x: SteerItem, withTopic: Boolean = false) = listOfNotNull(Level5
                 val x = s.similar
                 val g = s.grading
                 Rows(
+                    if (s.late != null) { i, n -> ListRow(i, n) { PowerRow("每日推送", "push", s.enabled == true, s::power) } } else null,
                     if (a != null && s.week != null) { i, n -> LineRow("每周安排", PushDay.text(s.week) + "，节假日不推", i, n) { model.push(Route.Week) } } else null,
                     if (a != null) { i, n -> LineRow("自动通过", a.now, i, n) { auto = true } } else null,
                     if ((a?.unseen ?: 0) > 0) { i, n -> LineRow("${a?.unseen} 篇自动通过的还没人看过", "", i, n) { reviews("auto") } } else null,

@@ -346,6 +346,17 @@ class FlowTest {
     }
 
     /** 书籍板块按书看，换一本推，再看这本书接下来的章节。测试库里至少要有两本没推完的书。 */
+    /** 每日推送、AI 出题的总开关：打开再关上。 */
+    @Test fun switches() {
+        login("admin", "admin")
+        tap("管理", 20.0); tap("学习安排"); see("推送日历")
+        fun flip() = press(show("开关") { d.findObject(By.checkable(true)) })
+        flip(); see("自动选文、翻译"); tap("打开"); see("每日推送已打开", 20.0); calm()
+        flip(); see("不补推"); tap("关闭"); see("每日推送已关闭", 20.0); calm()
+        reach("AI 出题"); see("AI 出题还没有开启"); flip(); see("计费"); tap("打开"); see("AI 出题已打开", 20.0); calm()
+        flip(); tap("关闭"); see("AI 出题已关闭", 20.0)
+    }
+
     @Test fun bookSeries() {
         login("admin", "admin")
         tap("管理", 20.0); tap("学习安排"); see("推送日历"); topic("书籍"); see("选一本来推"); see("自动推送书籍")

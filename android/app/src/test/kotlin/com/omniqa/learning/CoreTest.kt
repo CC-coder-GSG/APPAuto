@@ -188,6 +188,17 @@ class CoreTest {
         assertNotNull(read<BookShelf>("""{"configured":false,"supported":false,"topics":[],"items":[]}""").trouble)
     }
 
+    @Test fun power() {
+        fun steer(x: String) = read<Steer>("""{"configured":true,"supported":true,"enabled":false,"publish_at":"09:00",$x"calendar":[{"day":"2027-01-04","slots":{"1":1,"7":2},"own":false,"version":"","work":false,"done":{}}]}""")
+        assertTrue(steer(""""late":true,""").power(true).text.startsWith("今天安排的 3 篇几分钟内就会推给大家。"))
+        assertTrue(steer(""""late":false,""").power(true).text.startsWith("今天 09:00 开始推，那天安排了 3 篇。"))
+        val s = steer(""); assertNull("旧版 QA Learn 没有开关", s.late); assertTrue(s.power(false).text.contains("不补推"))
+        assertTrue(s.copy(calendar = emptyList()).power(true).text.startsWith("最近五周都没有推送日"))
+        val q = read<QuizMaker>("""{"supported":true,"enabled":false,"daily":20,"used":0,"waiting":0,"items":[]}""")
+        assertTrue(q.power(true).text.endsWith("每天最多 20 次。打开本身不会出题。")); assertEquals("不能再出新题。已经出好的题不受影响。", q.power(false).text)
+        assertTrue(q.copy(waiting = 2).power(true).text.contains("2 篇会马上开始")); assertTrue(q.copy(waiting = 2).power(false).text.contains("2 篇先停下"))
+    }
+
     @Test fun bookSeries() {
         val s = read<Steer>("""{"configured":true,"supported":true,"enabled":false,"topics":[{"id":7,"name":"书籍","active":true,"total":0,"fit":0,"level_min":1,"level_max":5,"allow_code":true,"directions":[],"version":"","levels":[],"options":[]}],"books_until":"2027-05-01","books":[{"key":"a","title":"编码","author":"P","theme":"编码","language":"zh","level":2,"ai":true,"translate":false,"state":"active","total":62,"published":3,"waiting":50,"review":0,"left":59,"now":true,"next":"第 4 节","next_day":"2027-01-06","ends":"2027-04-07","last_day":null,"created_at":"x"},{"key":"b","title":"T","author":null,"theme":"测试驱动","translate":true,"state":"paused","total":18,"published":0,"waiting":18,"review":1,"left":18,"now":false,"next":"一","next_day":null,"ends":null},{"key":"c","title":"C","author":null,"theme":"完","translate":false,"state":"active","total":2,"published":2,"waiting":0,"review":0,"left":0,"now":false,"next":null,"next_day":null,"ends":null}]}""")
         val b = s.books!!

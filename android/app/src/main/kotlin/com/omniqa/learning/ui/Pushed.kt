@@ -87,6 +87,7 @@ import kotlinx.coroutines.launch
         state(x)
         if (m == null) return@Page
         val bad = m.trouble
+        if (m.waiting != null) block("power", 8.dp) { Group { PowerRow("AI 出题", "quiz", m.enabled == true, m::power) { x.again() } } }
         block("used", 8.dp) { if (bad != null) Notice(Glyph.Warn, bad + if (m.paused == null) "" else "。处理好以后，在没出成的那份里点“重新出题”继续") else Text("今天已调用 AI ${m.used ?: 0} / ${m.daily ?: 0} 次", Modifier.padding(horizontal = 4.dp), style = Type.foot, color = palette.soft) }
         val xs = m.items.orEmpty()
         if (xs.isNotEmpty()) rows(xs, "set", { it.id }, 14.dp, { model.push(Route.QuizSet(it.id)) }) { b -> Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) { RowText(b.title, b.progress); b.state.let { Tag(it.first, it.second.color) } }; Chevron() }

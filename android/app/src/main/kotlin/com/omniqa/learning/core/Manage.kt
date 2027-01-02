@@ -39,6 +39,9 @@ object PushDay {
     }
 }
 
+/** 拨总开关前要说清楚的后果。 */
+data class Power(val title: String, val text: String)
+
 @Serializable data class Steer(
     val configured: Boolean = false, val supported: Boolean = false, val enabled: Boolean? = null, val publishAt: String? = null, val perDay: Int? = null, val version: String? = null, val auto: Auto? = null,
     val week: Map<String, Slots>? = null, val weekVersion: String? = null, val weekSetBy: String? = null, val calendar: List<Day>? = null, val queue: List<SteerItem>? = null, val topics: List<Topic>? = null,
@@ -47,7 +50,16 @@ object PushDay {
     val evalCap: Int? = null, val evalReserve: Int? = null, val gaps: List<Gap>? = null,
     /** 书籍板块先按书分，再看一本书的各节；旧版 QA Learn 没有，照旧按文章列。booksUntil 是在排的书能推到哪天，为空表示还排不到头。 */
     val books: List<BookSeries>? = null, val booksUntil: String? = null,
+    /** 今天的推送时间已经过了；旧版 QA Learn 没有，也就不能在 App 里开关。 */
+    val late: Boolean? = null,
 ) {
+    fun power(on: Boolean): Power {
+        if (!on) return Power("关闭每日推送？", "到了推送日也不会推给大家，以后打开也不补推关着的这些天。推送过的不受影响，排好的留着。")
+        val x = nextDay
+        val today = x != null && x.day == calendar?.firstOrNull()?.day
+        val first = if (x == null) "最近五周都没有推送日，要先在“每周安排”里加上。" else if (today && late == true) "今天安排的 ${x.left()} 篇几分钟内就会推给大家。" else "${if (today) "今天" else PushDay.name(x.day)} ${publishAt.orEmpty()} 开始推，那天安排了 ${x.left()} 篇。"
+        return Power("打开每日推送？", first + "没有指定文章的板块，系统会自动选文、翻译。")
+    }
     fun isShelf(id: Int) = id == 7 && books != null
     val pushing get() = books?.firstOrNull { it.now == true }
     /** 有书要推，却没有安排日子，或者推送总开关还关着。 */
@@ -203,7 +215,14 @@ enum class Tone { Plain, Hot, Good, Bad }
 
 @Serializable data class QuizMaker(
     val supported: Boolean = false, val enabled: Boolean? = null, val paused: String? = null, val daily: Int? = null, val used: Int? = null, val total: Int? = null, val items: List<Batch>? = null,
+    /** 排着队还没发给 AI 的篇数；旧版 QA Learn 没有，也就不能在 App 里开关。 */
+    val waiting: Int? = null,
 ) {
+    fun power(on: Boolean): Power {
+        val n = waiting ?: 0
+        return if (on) Power("打开 AI 出题？", "每次出题会把选中文章的正文发给 DeepSeek 并计费，每天最多 ${daily ?: 0} 次。" + if (n > 0) "之前排着队的 $n 篇会马上开始出题。" else "打开本身不会出题。")
+        else Power("关闭 AI 出题？", "不能再出新题。" + (if (n > 0) "排着队的 $n 篇先停下，重新打开后继续。" else "") + "已经出好的题不受影响。")
+    }
     /** 现在不能出题的原因。 */
     val trouble get() = if (!supported) "QA Learn 还没有升级到支持 AI 出题的版本" else if (enabled != true) "AI 出题还没有开启" else paused?.let { "已暂停：$it" }
     val room get() = max(0, (daily ?: 0) - (used ?: 0))
