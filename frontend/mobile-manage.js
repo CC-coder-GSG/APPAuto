@@ -29,6 +29,11 @@ window.MobileManage = function (M) {
   const STAGE = { ready: ["可发布", "ok"], review: ["待复核", "hot"], checking: ["自动检查中", ""], translating: ["翻译中", ""], queued: ["待翻译", ""], new: ["未翻译", ""], blocked: ["检查未通过", "bad"], original: ["中文原文", ""] };
   const st = { d: null, topic: 0, f: null, ids: [], from: "", way: null, auto: null, sim: null };
   const topicOf = (id) => st.d?.topics.find((t) => t.id === id);
+  /** 书籍板块先按书分，再看一本书的各节。旧版 QA Learn 没有 books，照旧按文章列。 */
+  const B = window.BookPlan, shelf = (id) => id === B.HOME && Array.isArray(st.d?.books);
+  /** 书籍看有没有书，章节全排完了也能加篇数。 */
+  const stocked = (t) => (shelf(t.id) ? st.d.books.length > 0 : t.total > 0);
+  const canPick = (t) => (shelf(t.id) ? esc(B.way(st.d, t.active)) : t.total ? `可选 ${Number(t.fit)} 篇` : "还没有文章");
   const dirOf = (tid, id) => topicOf(tid)?.options.find((o) => o.id === id)?.name;
   const label = (x) => x.title_zh || x.title;
   const dots = (n) => `<span class="lv" aria-hidden="true">${ALL.map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</span>`;
@@ -57,7 +62,7 @@ window.MobileManage = function (M) {
     return `<div class="cal"><div class="w" aria-hidden="true">${[...P.WEEK].map((w) => `<span>${w}</span>`).join("")}</div><div class="g">${"<i></i>".repeat(P.weekday(d.calendar[0].day) - 1)}${d.calendar.map(cell).join("")}</div></div>`;
   }
   /** 一个板块一行，右边加减篇数。 */
-  const slotRow = (t, n, sum, hint) => `<div class="row"><span class="m"><span class="h">${esc(t.name)}</span><span class="s">${hint}</span></span><span class="step"><button data-act="slot" data-id="${t.id}" data-d="-1" ${n ? "" : "disabled"} aria-label="${esc(t.name)}减一篇">−</button><b aria-live="polite">${n}</b><button data-act="slot" data-id="${t.id}" data-d="1" ${n < P.MAX && sum < P.DAY_MAX && (t.total || n) ? "" : "disabled"} aria-label="${esc(t.name)}加一篇">+</button></span></div>`;
+  const slotRow = (t, n, sum, hint) => `<div class="row"><span class="m"><span class="h">${esc(t.name)}</span><span class="s">${hint}</span></span><span class="step"><button data-act="slot" data-id="${t.id}" data-d="-1" ${n ? "" : "disabled"} aria-label="${esc(t.name)}减一篇">−</button><b aria-live="polite">${n}</b><button data-act="slot" data-id="${t.id}" data-d="1" ${n < P.MAX && sum < P.DAY_MAX && (stocked(t) || n) ? "" : "disabled"} aria-label="${esc(t.name)}加一篇">+</button></span></div>`;
   const queueHtml = (d) => (!d.calendar ? `<div class="list">${d.queue.map(queueRow).join("")}</div>` : P.groups(d.queue, d.calendar, d.topics).map((g) => `<div class="day"><b>${g.day ? P.name(g.day) : "还没有排到日子"}</b><span>${g.day ? `${g.count} 篇，约 ${g.sum} 分钟${g.lack ? `，还差 ${g.lack} 篇` : ""}` : "板块最近没有安排"}</span></div><div class="list">${g.topics.map((t) => `<div class="kind">${esc(topicOf(t.id)?.name)}</div>${t.items.map(queueRow).join("")}`).join("")}</div>`).join(""));
   const autoNow = (a) => (a.score === null ? "未开启，每篇都等你复核" : `评分 ${num(a.score)} 以上，自动检查${a.marks ? `最多标出 ${num(a.marks)} 处` : "一处都没有标出"}`);
   function wayText(t) {
@@ -83,7 +88,7 @@ window.MobileManage = function (M) {
         <div class="sec"><h2>接下来推送</h2><span>${d.queue.length} 篇</span></div>
         ${d.queue.length ? queueHtml(d) : empty("还没有排任何文章", "从下面的板块里选一篇")}
         <div class="sec"><h2>挑选文章</h2></div>
-        <div class="list">${d.topics.map((t) => `<a class="row" href="#/steer/topic/${t.id}"><span class="m"><span class="h">${esc(t.name)}</span><span class="s">${esc(wayText(t))}</span></span><span class="val">${!t.active ? "已暂停" : t.total ? `${t.fit} 篇` : "暂无"}</span>${ic("next")}</a>`).join("")}</div>`);
+        <div class="list">${d.topics.map((t) => `<a class="row" href="#/steer/topic/${t.id}"><span class="m"><span class="h">${esc(t.name)}</span><span class="s">${esc(shelf(t.id) ? B.way(d, t.active) : wayText(t))}</span></span><span class="val">${!t.active ? "已暂停" : shelf(t.id) ? `${d.books.length} 本` : t.total ? `${t.fit} 篇` : "暂无"}</span>${ic("next")}</a>`).join("")}</div>`);
     }
     const again = async () => { await loadSteer(); if (ctx.live()) paint(); };
     page({
@@ -121,7 +126,7 @@ window.MobileManage = function (M) {
       ctx.draw(`${navbar(P.name(day), "/steer")}<p class="hint" style="margin:4px 0 14px">${esc(P.why(x))}${x.own && x.set_by ? `，${esc(x.set_by)} 设定` : ""}${done ? `。已经推了 ${done} 篇${tip("减少篇数不会撤回已经推送的文章。")}` : ""}</p>
         ${skip.length ? `<div class="notice">${ic("flag")}<div>到推送时间还没准备好，已跳过：${skip.map((t) => `${esc(t.name)} ${t.lack} 篇`).join("、")}</div><button class="btn quiet" data-act="late">现在补推</button></div>` : ""}
         ${moved ? '<p class="err" role="alert">你修改期间，别人改过这一天</p><button class="btn quiet wide" data-act="reset" style="margin:8px 0 14px">载入最新安排</button>' : ""}
-        <div class="list">${d.topics.map((t) => { const n = Number(slots[t.id]) || 0, have = mine.filter((q) => q.topic_id === t.id).length + (Number(x.done[t.id]) || 0); return slotRow(t, n, sum, !t.total ? "还没有文章" : x.closed?.[t.id] && !dirty ? `推了 ${Number(x.closed[t.id].sent)} 篇` : n && !dirty ? (have >= n ? "文章已排好" : `已排 ${have} 篇，还差 ${n - have} 篇`) : `可选 ${Number(t.fit)} 篇`); }).join("")}</div>
+        <div class="list">${d.topics.map((t) => { const n = Number(slots[t.id]) || 0, have = mine.filter((q) => q.topic_id === t.id).length + (Number(x.done[t.id]) || 0); return slotRow(t, n, sum, !stocked(t) ? "还没有文章" : x.closed?.[t.id] && !dirty ? `推了 ${Number(x.closed[t.id].sent)} 篇` : n && !dirty ? (have >= n ? "文章已排好" : shelf(t.id) ? B.later(d, x.day) : `已排 ${have} 篇，还差 ${n - have} 篇`) : canPick(t)); }).join("")}</div>
         <p class="hint" style="margin:10px 4px 0">${sum ? `这天共 ${sum} 篇${sum >= P.DAY_MAX ? "，最多 10 篇" : ""}` : "这天不推送"}</p>
         ${dirty ? `<div class="btns"><button class="btn quiet" data-act="reset">取消</button><button class="btn" data-act="save" ${moved ? "disabled" : ""}>保存</button></div>` : `<div class="btns">${x.own ? '<button class="btn quiet" data-act="week">恢复每周安排</button>' : ""}${sum ? '<button class="btn quiet" data-act="off">这天不推</button>' : ""}</div>`}
         ${mine.length ? `<div class="sec"><h2>这天的文章</h2><span>${mine.length} 篇</span></div><div class="list">${mine.map((q) => `<a class="row" href="#/steer/read/${q.article_id}"><span class="m"><span class="h">${esc(label(q))}</span><span class="s">${facts(q, [topicOf(q.topic_id)?.name])}</span></span>${ic("next")}</a>`).join("")}</div>` : ""}`);
@@ -152,7 +157,7 @@ window.MobileManage = function (M) {
         ${moved ? '<p class="err" role="alert">你填写期间，别人改过每周安排</p><button class="btn quiet wide" data-act="reset" style="margin:8px 0 14px">载入最新安排</button>' : ""}
         <div class="wk" role="group" aria-label="星期">${[1, 2, 3, 4, 5, 6, 7].map((i) => { const n = P.total(e.week[i]); return `<button data-act="wd" data-k="${i}" aria-pressed="${i === k}" aria-label="周${P.WEEK[i - 1]}，${n ? `${n} 篇` : "不推"}"><span>${P.WEEK[i - 1]}</span><b>${n || "休"}</b></button>`; }).join("")}</div>
         <div class="sec"><h2>周${P.WEEK[k - 1]}</h2><span>${sum ? `共 ${sum} 篇${sum >= P.DAY_MAX ? "，最多 10 篇" : ""}` : "不推送"}</span></div>
-        <div class="list">${d.topics.map((t) => slotRow(t, Number(slots[t.id]) || 0, sum, t.total ? `可选 ${Number(t.fit)} 篇` : "还没有文章")).join("")}</div>
+        <div class="list">${d.topics.map((t) => slotRow(t, Number(slots[t.id]) || 0, sum, canPick(t))).join("")}</div>
         ${sum ? '<button class="btn quiet wide" data-act="copy" style="margin-top:12px">周一到周五都这样推</button>' : ""}
         <div class="btns"><button class="btn quiet" data-act="reset" ${dirty ? "" : "disabled"}>取消修改</button><button class="btn" data-act="save" ${dirty && !moved ? "" : "disabled"}>保存</button></div>`);
     };
@@ -283,24 +288,33 @@ window.MobileManage = function (M) {
     if (!(await need(ctx, "", "/steer"))) return;
     if (!topicOf(id)) return go("/steer", true);
     st.from = "";
-    if (st.topic !== id) { st.topic = id; st.f = blank(); }
+    const key = ctx.args[1] || "";
+    if (shelf(id) && !key) return steerBooks(ctx, id);
+    if (st.topic !== (key ? `${id}/book/${key}` : id)) { st.topic = key ? `${id}/book/${key}` : id; st.f = blank(); }
     const f = st.f; let seq = 0, timer = 0;
-    const row = (x, best) => `<div class="row two"><a href="#/steer/read/${x.article_id}"><span class="m"><span class="h">${esc(label(x))}</span><span class="s">${dots(x.level)}${facts(x)}</span>${x.summary ? `<span class="d">${esc(x.summary)}</span>` : ""}<span class="tags">${best ? '<span class="tag hot">推荐</span>' : ""}${x.removed ? '<span class="tag bad">你移出过</span>' : ""}${x.fits ? "" : '<span class="tag">不符合当前方向</span>'}${(x.reasons || []).slice(0, 3).map((r) => `<span class="tag">${esc(r)}</span>`).join("")}</span></span></a><button class="go ${best ? "" : "quiet"}" data-act="pin" data-id="${x.article_id}" aria-label="推这篇：${esc(label(x))}">推这篇</button></div>`;
+    const only = key && st.d.books?.find((x) => x.key === key);
+    if (key && !only) return go(`/steer/topic/${id}`, true);
+    const row = (x, best) => `<div class="row two"><a href="#/steer/read/${x.article_id}"><span class="m"><span class="h">${esc(label(x))}</span><span class="s">${dots(x.level)}${facts(x)}</span>${x.summary ? `<span class="d">${esc(x.summary)}</span>` : ""}<span class="tags">${best ? '<span class="tag hot">推荐</span>' : ""}${x.removed ? '<span class="tag bad">你移出过</span>' : ""}${key ? (x.fits ? '<span class="tag hot">接下来排这节</span>' : "") : x.fits ? "" : '<span class="tag">不符合当前方向</span>'}${(x.reasons || []).slice(0, 3).map((r) => `<span class="tag">${esc(r)}</span>`).join("")}</span></span></a><button class="go ${best ? "" : "quiet"}" data-act="pin" data-id="${x.article_id}" aria-label="推这篇：${esc(label(x))}">推这篇</button></div>`;
     const listHtml = () => {
       if (f.error) return `<div class="empty"><strong>没有加载成功</strong><p>${esc(f.error)}</p></div>`;
       if (!f.items) return skeleton;
-      const top = new Set((topicOf(id).recommended || []).map((x) => x.article_id));
-      return f.items.length ? `<p class="hint" style="margin:0 0 10px">共 ${f.total} 篇，按推荐程度排列</p><div class="list">${f.items.map((x) => row(x, top.has(x.article_id))).join("")}</div>${f.items.length < f.total ? '<button class="btn quiet wide" data-act="more" style="margin-top:14px">加载更多</button>' : ""}` : empty("没有符合条件的文章");
+      const top = new Set(key ? [] : (topicOf(id).recommended || []).map((x) => x.article_id));
+      return f.items.length ? `<p class="hint" style="margin:0 0 10px">${key ? `还有 ${f.total} 节没排，按书里的顺序自动接着排` : `共 ${f.total} 篇，按推荐程度排列`}</p><div class="list">${f.items.map((x) => row(x, top.has(x.article_id))).join("")}</div>${f.items.length < f.total ? '<button class="btn quiet wide" data-act="more" style="margin-top:14px">加载更多</button>' : ""}` : empty(key ? (f.q ? "没有找到这样的章节" : "剩下的章节都排好了") : "没有符合条件的文章");
     };
     const showList = () => { const el = $("#found"); if (ctx.live() && el) el.innerHTML = listHtml(); };
     async function find(more) {
-      if (!topicOf(id).total) return;
-      const my = ++seq, q = new URLSearchParams({ topic: id, ...(f.level ? { level: f.level } : {}), ...(f.direction ? { direction: f.direction } : {}), ...(f.q ? { q: f.q } : {}), ...(f.fits ? { fits: "true" } : {}), ...(more ? { offset: f.items.length } : {}) });
+      if (!key && !topicOf(id).total) return;
+      const my = ++seq, q = new URLSearchParams({ topic: id, ...(key ? { book: key } : {}), ...(f.level ? { level: f.level } : {}), ...(f.direction ? { direction: f.direction } : {}), ...(f.q ? { q: f.q } : {}), ...(f.fits ? { fits: "true" } : {}), ...(more ? { offset: f.items.length } : {}) });
       try { const d = await getJson(`/learning-steer/candidates?${q}`); if (my !== seq) return; f.items = more ? f.items.concat(d.items) : d.items; f.total = d.total; f.error = ""; } catch (e) { if (my !== seq || e.auth) return; if (more) toast(e.message); else f.error = e.message; }
       showList();
     }
     function paint() {
       const t = topicOf(id);
+      if (key) {
+        const b = st.d.books.find((x) => x.key === key) || only;
+        return ctx.draw(`${navbar("", `/steer/topic/${id}`)}<article class="art"><h1>${esc(b.title)}</h1><p class="by">${esc(B.flow(b))}</p><span class="tags">${tagOf(B.status(b))}</span></article>${B.canPush(b) ? `<button class="btn wide" data-act="push" data-id="${key}" style="margin:14px 0 4px">推这本</button>` : ""}
+          <label class="search" style="margin-top:14px">${ic("search")}<input id="sq" type="search" maxlength="100" placeholder="搜索章节" aria-label="搜索章节" value="${esc(f.q)}"></label><div id="found" aria-live="polite">${listHtml()}</div>`);
+      }
       const ev = t.evaluation;
       ctx.draw(`${navbar(t.name, "/steer")}<div class="list"><a class="row" href="#/steer/topic/${id}/way"><span class="lead">${ic("steer")}</span><span class="m"><span class="h">调整方向</span><span class="s">${esc(wayText(t))}${t.steered_by ? `，${esc(t.steered_by)} 设定` : ""}</span></span>${ic("next")}</a>${ev ? `<div class="row"><span class="m"><span class="h">今天评估新文章</span><span class="s">${ev.waiting ? `还有 ${num(ev.waiting)} 篇没评估过` : "没有等待评估的"}</span></span><span class="val">${num(ev.used)} / ${num(ev.daily)}</span></div>` : ""}</div>
         ${t.total ? `<div class="levels" role="group" aria-label="按难度筛选">${t.levels.map((l) => `<button data-act="level" data-v="${l.level}" aria-pressed="${String(l.level) === f.level}" ${l.left || String(l.level) === f.level ? "" : "disabled"}><span>${LV(l.level)}</span><b>${l.left}</b><small>${l.published ? `已推 ${l.published}` : l.level === t.next_level ? "接下来" : ""}</small></button>`).join("")}</div>
@@ -312,6 +326,7 @@ window.MobileManage = function (M) {
       on: {
         level: (b) => { f.level = f.level === b.dataset.v ? "" : b.dataset.v; $$("[data-act=level]").forEach((x) => x.setAttribute("aria-pressed", x.dataset.v === f.level)); find(); },
         flip: (b) => { f.fits = !f.fits; b.setAttribute("aria-checked", f.fits); find(); },
+        push: async (b) => { if (await pushBook(b, key) && ctx.live()) { paint(); await find(); } },
         more: (b) => { b.disabled = true; find(true).finally(() => { if (b.isConnected) b.disabled = false; }); },
         pin: async (b) => { const a = Number(b.dataset.id); if (await steerWrite(b, () => post("/learning-steer/queue", { article_id: a }), () => "已排入。英文的会先翻译，通过后推送")) { f.items = f.items.filter((x) => x.article_id !== a); f.total--; } showList(); },
       },
@@ -320,6 +335,30 @@ window.MobileManage = function (M) {
     });
     paint();
     if (!f.items) await find(); // 读完返回时保留原来翻到的位置
+  }
+  /** 改推一本书；别的书排好没推的会退回。 */
+  async function pushBook(b, key, d = st.d) {
+    const x = d.books.find((y) => y.key === key), [title, text] = B.swap(d, x);
+    if (text && !(await ask({ title, text, ok: "推这本" }))) return false;
+    return steerWrite(b, () => send("PUT", "/learning-steer/book", { key }), () => `已改推“${x.theme}”，从还没推的那一节开始排`);
+  }
+  async function steerBooks(ctx, id) {
+    st.topic = id; st.ids = [];
+    function paint() {
+      const d = st.d, t = topicOf(id), idle = t.active ? B.idle(d) : "";
+      const row = (b) => `<div class="row two${B.canPush(b) ? "" : " solo"}"><a href="#/steer/topic/${id}/book/${b.key}"><span class="m"><span class="h">${esc(b.title)}</span><span class="s">${esc(B.flow(b))}</span><span class="bar" aria-hidden="true"><i style="width:${Math.round((Number(b.published) / (Number(b.total) || 1)) * 100)}%"></i></span>${b.left && b.next ? `<span class="s">下一节：${esc(b.next)}</span>` : ""}<span class="tags">${tagOf(B.status(b))}<span class="tag">${esc(b.theme)}</span></span></span></a>${B.canPush(b) ? `<button class="go quiet" data-act="push" data-id="${b.key}" aria-label="推这本：${esc(b.title)}">推这本</button>` : ""}</div>`;
+      ctx.draw(`${navbar(t.name, "/steer", "", "每到推送日，按顺序自动推下一节，推完一本接着推下一本。换了书，原来那本以后可以从停下的地方接着推。")}
+        <div class="list">${flip("active", t.active, "自动推送书籍", "关掉后系统不再自动排，已指定的不受影响。")}</div>${idle ? `<div class="notice" style="margin-top:14px">${ic("flag")}<div>${esc(idle)}</div>${B.current(d).next_day ? "" : '<a class="btn quiet" href="#/steer/week">去安排</a>'}</div>` : ""}
+        ${d.books.length ? `<div class="sec"><h2>选一本来推</h2></div><div class="list">${d.books.map(row).join("")}</div>` : empty("还没有导入过书", "在“书籍”里上传电子书，选好章节导入后会出现在这里")}`);
+    }
+    page({
+      sync: async () => { await loadSteer(); if (ctx.live()) paint(); },
+      on: {
+        push: async (b) => { await pushBook(b, b.dataset.id); if (ctx.live()) paint(); },
+        flip: async (b) => { const t = topicOf(id); await steerWrite(b, () => send("PUT", `/learning-steer/topics/${id}`, { active: !t.active, allow_code: t.allow_code, level_min: t.level_min, level_max: t.level_max, directions: t.directions, ...(t.evaluation ? { eval_daily: t.evaluation.daily } : {}), version: String(t.version) }), () => (t.active ? "已关闭，不再自动排" : "已打开，按顺序自动排")); if (ctx.live()) paint(); },
+      },
+    });
+    paint();
   }
   async function steerWay(ctx) {
     const id = Number(ctx.args[0]), parent = `/steer/topic/${id}`;
@@ -518,7 +557,7 @@ window.MobileManage = function (M) {
     await load();
   }
   // ── 书籍 ──
-  const B = window.BookPlan, BOOKS = "/learning-books", bk = { d: null, b: null, f: null, up: null, run: null, dirty: false, timer: 0, saving: null, paint: null };
+  const BOOKS = "/learning-books", bk = { d: null, b: null, f: null, up: null, run: null, dirty: false, timer: 0, saving: null, paint: null };
   const bookWarn = (t) => `<div class="notice">${ic("flag")}<div>${esc(t)}</div></div>`;
   /** 换成服务器上的最新内容。正在填的书籍信息不覆盖。 */
   function takeBook(b) { if (bk.b?.key !== b.key || !bk.f || !B.edited(bk.b, bk.f)) bk.f = B.info(b); bk.b = b; bk.dirty = false; }
@@ -557,7 +596,7 @@ window.MobileManage = function (M) {
   async function books(ctx) {
     const paint = () => {
       const d = bk.d, bad = d && B.trouble(d), up = bk.up, given = shell.sharedFile?.() || ""; // 安卓外壳 1.5.0 起能接收微信等应用交来的文件
-      ctx.draw(`${navbar("书籍", "/steer", d && !up ? `<button data-act="pickBook" aria-label="上传电子书">${ic("plus")}</button>` : "", "上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题。同时有几本时，学完一本再开始下一本。\n\n支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。")}<input type="file" id="book" hidden accept=".epub,application/epub+zip">
+      ctx.draw(`${navbar("书籍", "/steer", d && !up ? `<button data-act="pickBook" aria-label="上传电子书">${ic("plus")}</button>` : "", "上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题。同时有几本时，推完一本自动接着推下一本，也可以随时换。\n\n支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。")}<input type="file" id="book" hidden accept=".epub,application/epub+zip">
         ${given && !up ? `<div class="list"><div class="row"><span class="m"><span class="h">${esc(given)}</span><span class="s">从其他应用收到，还没有上传</span></span></div></div><div class="btns" style="margin-bottom:20px"><button class="btn quiet" data-act="dropBook">不上传</button><button class="btn" data-act="pickGiven">上传</button></div>` : ""}${up ? `<div class="up" style="--p:${up.p}"><span>${esc(up.name)}</span><i></i><b role="status">${up.p < 1 ? `正在上传 ${Math.round(up.p * 100)}%` : "正在拆分章节，大书要等一会儿"}</b></div>` : ""}
         ${!d ? skeleton : `${bad ? bookWarn(bad) : ""}${d.items.length ? `<div class="list">${d.items.map((x) => { const t = `<span class="m"><span class="h">${esc(x.title)}</span><span class="s">${esc(B.progress(x))}</span><span class="s">${esc(B.origin(x))}</span><span class="tags">${tagOf(B.tag(x))}</span></span>`; return x.has_file ? `<a class="row" href="#/steer/books/${esc(x.key)}">${t}${ic("next")}</a>` : `<div class="row">${t}</div>`; }).join("")}</div>` : empty("还没有上传过书", "点右上角，从手机里选一本 EPUB 电子书")}`}`);
     };
@@ -600,7 +639,7 @@ window.MobileManage = function (M) {
     function paint() {
       const b = bk.b, foot = bar(b), none = B.noDay(bk.d);
       app.className = `no-tabs${foot ? " has-actions" : ""}`;
-      ctx.draw(`${navbar("", "/steer/books", b.state || !B.used(b) ? `<button data-act="tools" aria-label="更多操作">${ic("more")}</button>` : "")}<article class="art"><h1>${esc(b.title)}</h1><p class="by">${esc(B.facts(b))}</p>${b.state ? `<span class="tags">${tagOf(B.STATE[b.state])}</span>` : ""}</article>
+      ctx.draw(`${navbar("", "/steer/books", b.state || !B.used(b) ? `<button data-act="tools" aria-label="更多操作">${ic("more")}</button>` : "")}<article class="art"><h1>${esc(b.title)}</h1><p class="by">${esc(B.facts(b))}</p>${b.state ? `<p class="by">${esc(B.when(b))}</p><span class="tags">${tagOf(B.status(b))}</span>` : ""}</article>
         ${b.notice ? bookWarn(`${b.notice}，推送情况暂时看不到`) : ""}${b.lost_images ? bookWarn(`有 ${num(b.lost_images)} 张图片没能取出，预览时请留意`) : ""}${none ? bookWarn(none) : ""}
         <div class="list" style="margin-top:16px"><a class="row" href="#/steer/books/${key}/info"><span class="m"><span class="h">书籍信息、主题和授权</span><span class="s">${b.rights ? esc([`书籍 · ${b.theme}`, B.LEVEL[b.level], b.ai ? "可以用 AI 出题" : "不交给 AI"].filter(Boolean).join("，")) : "还没有填写，填好才能导入"}</span></span>${b.rights ? "" : tagOf(["请先填写", "hot"])}${ic("next")}</a></div>
         ${B.chapters(b).map((c) => `<div class="sec"><h2>${esc(c.name || "开头")}</h2>${c.free.length ? `<button data-act="all" data-id="${c.parts[0].start}">${c.all ? "全不选" : "全选"}</button>` : ""}</div><div class="list">${c.parts.map(row).join("")}</div>`).join("")}${foot}`);
@@ -625,8 +664,9 @@ window.MobileManage = function (M) {
       import: importAll,
       tools: async () => {
         if (bk.run) return toast("正在导入，请稍等");
-        const s = bk.b.state, k = await menu(bk.b.title, [s === "active" && ["paused", "暂停连载", "还没推送的章节先不推"], s && s !== "active" && ["active", s === "paused" ? "继续连载" : "恢复使用"], s && s !== "stopped" && ["stopped", "停用", "已经推送的章节，组员也看不到", "bad"], !B.used(bk.b) && ["del", "删除这本书", "上传的文件和分节一起删除", "bad"]]);
+        const s = bk.b.state, k = await menu(bk.b.title, [s && B.canPush(bk.b) && ["push", "推这本", "按顺序排进接下来的推送日"], s === "active" && ["paused", "暂停连载", "还没推送的章节先不推"], s && s !== "active" && ["active", s === "paused" ? "继续连载" : "恢复使用"], s && s !== "stopped" && ["stopped", "停用", "已经推送的章节，组员也看不到", "bad"], !B.used(bk.b) && ["del", "删除这本书", "上传的文件和分节一起删除", "bad"]]);
         if (k === "del") { if (await ask({ title: "删除这本书？", text: "上传的文件和分节会一起删除，不能恢复。", ok: "删除", danger: true })) await run(null, async () => { clearTimeout(bk.timer); bk.dirty = false; await send("DELETE", url); bk.b = null; toast("已删除"); if (ctx.live()) go("/steer/books", true); }); return; }
+        if (k === "push") { if (await flushBook() && await pushBook(null, key, { books: bk.d.items.filter((x) => x.progress).map((x) => ({ ...x.progress, key: x.key, translate: x.key === key && bk.b.translate })) })) { await loadBook(key).catch(() => {}); bk.paint?.(); } return; }
         const [title, text, said] = B.ASK[k] || [];
         if (!said || (title && !(await ask({ title, text, ok: k === "stopped" ? "停用" : "暂停", danger: k === "stopped" })))) return;
         if (await bookWrite(null, () => send("PUT", `${url}/state`, { state: k }), said)) { await loadBook(key).catch(() => {}); bk.paint?.(); }
@@ -1191,7 +1231,7 @@ window.MobileManage = function (M) {
       },
     },
     routes: [
-      [/^\/steer$/, steer], [/^\/steer\/auto$/, steerAuto], [/^\/steer\/similar$/, steerSimilar], [/^\/steer\/similar\/rule$/, steerRule], [/^\/steer\/week$/, steerWeek], [/^\/steer\/day\/(\d{4}-\d{2}-\d{2})$/, steerDay], [/^\/steer\/plan$/, steerPlan], [/^\/steer\/sent$/, steerSent], [/^\/steer\/sent\/(\d+)$/, steerOff], [/^\/steer\/books$/, books], [/^\/steer\/books\/([0-9a-f]{32})$/, bookPage], [/^\/steer\/books\/([0-9a-f]{32})\/info$/, bookInfo], [/^\/steer\/books\/([0-9a-f]{32})\/part\/(\d+)$/, bookPart], [/^\/steer\/quiz$/, quizSets], [/^\/steer\/quiz\/new$/, quizNew], [/^\/steer\/quiz\/([0-9a-f-]{36})$/, quizSet], [/^\/steer\/topic\/(\d+)$/, steerTopic], [/^\/steer\/topic\/(\d+)\/way$/, steerWay], [/^\/steer\/read\/(\d+)$/, steerRead],
+      [/^\/steer$/, steer], [/^\/steer\/auto$/, steerAuto], [/^\/steer\/similar$/, steerSimilar], [/^\/steer\/similar\/rule$/, steerRule], [/^\/steer\/week$/, steerWeek], [/^\/steer\/day\/(\d{4}-\d{2}-\d{2})$/, steerDay], [/^\/steer\/plan$/, steerPlan], [/^\/steer\/sent$/, steerSent], [/^\/steer\/sent\/(\d+)$/, steerOff], [/^\/steer\/books$/, books], [/^\/steer\/books\/([0-9a-f]{32})$/, bookPage], [/^\/steer\/books\/([0-9a-f]{32})\/info$/, bookInfo], [/^\/steer\/books\/([0-9a-f]{32})\/part\/(\d+)$/, bookPart], [/^\/steer\/quiz$/, quizSets], [/^\/steer\/quiz\/new$/, quizNew], [/^\/steer\/quiz\/([0-9a-f-]{36})$/, quizSet], [/^\/steer\/topic\/(\d+)$/, steerTopic], [/^\/steer\/topic\/(\d+)\/book\/([0-9a-f]{32})$/, steerTopic], [/^\/steer\/topic\/(\d+)\/way$/, steerWay], [/^\/steer\/read\/(\d+)$/, steerRead],
       [/^\/learn\/new\/(course|material)$/, contentForm], [/^\/learn\/(\d+)\/edit$/, contentForm],
       [/^\/quiz\/(new|\d+)\/edit(?:\/for\/(\d+))?$/, (c) => editList(c, "quiz", num1(c.args[0]), num1(c.args[1]))], [/^\/quiz\/(new|\d+)\/edit\/(\d+)$/, (c) => editQuestion(c, "quiz", num1(c.args[0]), num1(c.args[1]))], [/^\/quiz\/(\d+)\/preview$/, preview],
       [/^\/stats\/(\d+)$/, quizAdmin], [/^\/stats\/(\d+)\/sub\/(\d+)$/, gradeSub],

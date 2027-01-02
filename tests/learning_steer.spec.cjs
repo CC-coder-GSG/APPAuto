@@ -18,6 +18,8 @@ const plan = () => {
   const calendar = Array.from({ length: 35 }, (_, i) => { const t = new Date(Date.UTC(2027, 0, 1 + i)), rest = i < 3, work = i === 30; return { day: t.toISOString().slice(0, 10), slots: rest ? {} : week[t.getUTCDay()] || {}, own: false, version: '', set_by: null, name: rest ? '元旦' : work ? '春节调休上班' : null, work, done: {} }; });
   return { ...base, version: '', days: [], per_day: 2, auto: { score: null, marks: 0, set_by: null, pending: [], unseen: 0 }, week, week_version: '17', week_set_by: null, calendar, topics: [base.topics[0], { ...T, id: 3, name: '接口' + EVIL, total: 0, fit: 0 }, { ...T, id: 4, name: '移动端' }, { ...T, id: 5, name: '测量与 RTK' }], queue: [q(31, 1, '2027-01-04', 4), q(32, 1, '2027-01-05', 5), q(33, 4, '2027-01-04', 5), q(34, 5, null, 3)] };
 };
+/** 一本书连载到哪。 */
+const series = (c, over = {}) => ({ key: c.repeat(32), title: '书' + c + EVIL, author: '甲' + EVIL, theme: '主题' + c + EVIL, language: 'zh', translate: false, state: 'active', total: 10, published: 2, review: 0, left: 8, now: false, next: '第三节' + EVIL, next_day: null, ends: null, ...over });
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true }), errors = [];
   async function open(state, width = 1280) {
@@ -202,6 +204,20 @@ const plan = () => {
       const s = { d: data(), read: (id) => ({ ...art(id), gate: null, sections: [], body: '正文', truncated: false, original: false, author: '', issue: null }) }, { page } = await open(s);
       await page.click('#strList .act [data-read="5"]'); await page.waitForSelector('#strReader .body'); await page.click('[data-step="1"]'); await page.waitForSelector('#strReader .body'); await page.keyboard.press('Escape'); assert.ok(await page.evaluate(() => document.activeElement.matches('.act [data-read="5"]')));
       await page.click('[data-level-filter="2"]'); s.d = data(); s.d.topics[0].levels[1].left = 0; await page.evaluate(() => window.OmniQALearningSteerTab.activate()); await page.click('[data-level-filter="2"]'); assert.equal(await page.getAttribute('[data-level-filter="2"]', 'aria-pressed'), 'false');
+    },
+    async '书籍：先按书分，换书要确认，再看这本书的章节'() {
+      const d = plan(), shelf = (now) => [series('a'), series('b', { state: 'paused', translate: true }), series('c', { left: 0, published: 10 })].map((b) => ({ ...b, now: b.key[0] === now, next_day: b.key[0] === now ? '2027-01-04' : null, ends: b.key[0] === now ? '2027-02-01' : null })).sort((x, y) => y.now - x.now);
+      d.topics.push({ ...d.topics[1], id: 7, name: '书籍' }); d.books = shelf('a'); d.books_until = '2027-01-11'; d.week[1][7] = 1; [3, 10, 17].forEach((i) => { d.calendar[i].slots = { ...d.calendar[i].slots, 7: 1 }; });
+      const s = { d, found: (u) => ({ total: 1, items: [art(u.searchParams.get('book') ? 70 : 5, { topic_id: 7, fits: true, reasons: [] })] }), write: (m, u, b) => { if (u.pathname.endsWith('/book')) s.d.books = shelf(b.key[0]); } }, { page, calls, writes } = await open(s), text = async (q) => (await page.innerText(q)).replace(/\s+/g, ' ');
+      await page.evaluate(() => { window.asked = []; window.OmniQADialog = { confirm: async (x) => { window.asked.push(x); return window.yes; } }; });
+      assert.ok((await text('#strT7')).includes('3 本书')); await page.click('#strT7'); await page.waitForSelector('.str-books'); await clean(page); let t = await text('.str-main');
+      for (const x of ['推送了 2 / 10 节，1月4日推下一节，预计2月1日推完', '正在推', '已暂停', '已推完']) assert.ok(t.includes(x), x + t); assert.equal(await page.locator('[data-book-push]').count(), 1, '推完的和正在推的不能再点');
+      await page.click('[data-book-push]'); await page.waitForFunction(() => window.asked.length === 1); const q = await page.evaluate(() => window.asked[0]); assert.ok(q.title.includes('主题b') && /主题a.*会退回.*继续连载.*先翻译、复核/.test(q.message)); assert.equal(writes().length, 0, '没确认不提交');
+      await page.evaluate(() => { window.yes = true; }); await page.click('[data-book-push]'); await page.waitForFunction(() => document.querySelector('.str-books .best')?.innerText.includes('书b')); assert.deepEqual(writes()[0], ['PUT', '/learning-steer/book', { key: 'b'.repeat(32) }]);
+      await page.click('.str-books .best .str-title'); await page.waitForSelector('#strList li'); assert.ok(calls.at(-1)[1].includes('book=' + 'b'.repeat(32))); t = await text('.str-main'); assert.ok(t.includes('接下来排这节') && t.includes('还有 1 节没排')); assert.equal(await page.locator('#strLevels, [data-level-filter]').count(), 0); await clean(page);
+      await page.click('#strShelf'); await page.waitForSelector('.str-books'); for (const [day, x] of [['2027-01-04', '到时按顺序自动排'], ['2027-01-11', '到时按顺序自动排'], ['2027-01-18', '书到那天已经推完']]) { await page.click(`[data-day="${day}"]`); assert.ok((await text('.str-day')).includes(x), day + await text('.str-day')); }
+      await page.click('#strEdit'); await page.uncheck('.str-form [name=active]'); await page.click('.str-form [type=submit]'); await page.waitForFunction(() => window.said.length === 2); const w = writes().at(-1); assert.equal(w[1], '/learning-steer/topics/7'); assert.deepEqual([w[2].active, w[2].level_min, w[2].level_max, w[2].allow_code], [false, 1, 5, true], '其余设置原样带回');
+      delete s.d.books; await page.evaluate(() => window.OmniQALearningSteerTab.activate()); await page.waitForSelector('.str-books', { state: 'detached' }); assert.equal(await page.locator('[data-book-push]').count(), 0, '旧版 QA Learn 照旧按文章列');
     },
     async '窄屏不横向溢出'() { const { page } = await open({ d: data() }, 390); await page.click('#strEdit'); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); },
   };

@@ -183,6 +183,10 @@ def test_overview_without_upgrade_and_with_remote_only_book(books):
     books.state["reply"] = lambda q: {"status": "ok", "items": [far, {**far, "key": "e" * 32, "total": 0}], "topics": [{"id": 7, "name": "书籍连载", "weekly": 0}]}
     d = books.send("get", "/learning-books").json()
     assert d["supported"] and [(x["key"], x["has_file"]) for x in d["items"]] == [(b["key"], True), ("f" * 32, False)] and d["items"][1]["created_by"] == "boss"
+    assert d["items"][1]["progress"]["left"] is None  # 旧版 QA Learn 没有连载进度
+    far |= {"left": 2, "now": True, "next_day": "2027-01-05", "ends": "2027-01-06"}
+    p = books.send("get", "/learning-books").json()["items"][1]["progress"]
+    assert (p["left"], p["now"], p["next_day"], p["ends"]) == (2, True, "2027-01-05", "2027-01-06")
 
 
 def test_edit_parts(books):

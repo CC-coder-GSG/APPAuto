@@ -31,6 +31,8 @@ from app.services.content_review_service import _reviewer_name, is_configured
 from app.services.daily_article_service import clear_cache
 from app.services.epub_reader import IMAGE_HOST, BookError, minutes, read_epub, size_of
 
+# 连载到哪一步：还剩几节、是不是正在推、下一节哪天推、预计哪天推完
+SERIES = ("left", "now", "next_day", "ends")
 logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2] / "uploads" / "learning-books"
@@ -203,7 +205,7 @@ class LearningBookService:
             items.append({
                 **{k: base.get(k) for k in ("key", "title", "author", "language", "created_by", "created_at")}, "has_file": x is not None,
                 "parts": len(base["parts"]), "chosen": sum(1 for p in base["parts"] if p["on"]), "sent": sum(1 for p in base["parts"] if p.get("sent")),
-                "progress": {k: r.get(k) for k in ("state", "total", "published", "waiting", "review", "next", "last_day", "theme")} if r else None,
+                "progress": {k: r.get(k) for k in ("state", "total", "published", "waiting", "review", "next", "last_day", "theme", *SERIES)} if r else None,
             })
         items.sort(key=lambda x: str(x["created_at"]), reverse=True)
         return {"configured": True, "supported": supported, "topics": topics, "items": items}
@@ -229,7 +231,7 @@ class LearningBookService:
             "minutes": max(1, round(minutes(total[p["end"]] - total[p["start"]], zh))), "stage": (stage.get(p["start"]) or {}).get("stage"), "day": (stage.get(p["start"]) or {}).get("day"),
         } for p in book["parts"]]
         return {**{k: book.get(k) for k in ("key", "version", "title", "author", "publisher", "language", "rights", "theme", "level", "ai", "translate", "file_name", "images", "lost_images", "created_by", "created_at")},
-                "parts": parts, "state": (remote or {}).get("state"), "notice": notice}
+                "parts": parts, "state": (remote or {}).get("state"), "notice": notice, **{k: (remote or {}).get(k) for k in SERIES}}
 
     def text(self, key: str, start: int, end: int) -> dict:
         blocks = _blocks(key)

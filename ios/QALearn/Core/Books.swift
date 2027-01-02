@@ -2,6 +2,31 @@ import Foundation
 
 // 书籍：上传有授权的电子书，拆成小节，挑好后导入，按顺序推送。规则和文字与网页端的 book-plan.js 一致。
 
+/// 一本书连载到哪。left、now、nextDay、ends 只有新版 QA Learn 才给；有推送日时才有日期。
+protocol Serial { var stage: BookState? { get }; var left: Int? { get }; var now: Bool? { get }; var nextDay: String? { get }; var ends: String? { get } }
+extension Serial {
+    var mark: (name: String, good: Bool)? {
+        guard let s = stage else { return nil }
+        return s == .stopped ? (s.name, false) : left == 0 ? ("已推完", false) : s == .paused ? (s.name, false) : now == true ? ("正在推", true) : now == false ? ("排在后面", false) : (s.name, true)
+    }
+    /// 能不能改推这一本。
+    var canPush: Bool { now == false && (left ?? 0) > 0 && stage != .stopped }
+    /// 正在推的那本：下一节哪天推、预计哪天推完。
+    var when: String? { now == true ? nextDay.flatMap(Book.day).map { "\($0)推下一节" + (ends.flatMap(Book.day).map { "，预计\($0)推完" } ?? "") } : nil }
+    /// 换书前说清楚后果；没有要说的返回空。
+    func swap(from now: String?, translate: Bool) -> String {
+        [now.map { "“\($0)”排好还没推的会退回，以后换回来时从那里接着推。" }, stage == .paused ? "这本书会继续连载。" : nil, translate ? "每节要先翻译、复核，才会推送。" : nil].compactMap(\.self).joined()
+    }
+}
+/// “学习安排”里的一本书。
+struct BookSeries: Codable, Equatable, Identifiable, Serial {
+    let key: String, title: String, author: String?, theme: String, translate: Bool?, state: BookState, total: Int, published: Int, review: Int?, left: Int?, now: Bool?, next: String?, nextDay: String?, ends: String?
+    var id: String { key }
+    var stage: BookState? { state }
+    var flow: String { ["推送了 \(published) / \(total) 节", (review ?? 0) > 0 ? "\(review!) 节待复核" : nil, when].compactMap(\.self).joined(separator: "，") }
+    var upNext: String? { (left ?? 0) > 0 ? next?.nilIfBlank.map { "下一节：\($0)" } : nil }
+}
+
 struct BookShelf: Codable {
     let configured: Bool, supported: Bool
     let topics: [Topic], items: [Item]
@@ -16,12 +41,16 @@ struct BookShelf: Codable {
         let key: String, title: String, author: String?, createdBy: String?, createdAt: String?, hasFile: Bool
         let parts: Int, chosen: Int, sent: Int, progress: Progress?
         var id: String { key }
-        struct Progress: Codable { let state: BookState, total: Int, published: Int, review: Int?, next: String?, theme: String? }
+        struct Progress: Codable, Serial {
+            let state: BookState, total: Int, published: Int, review: Int?, next: String?, theme: String?
+            var left: Int? = nil, now: Bool? = nil, nextDay: String? = nil, ends: String? = nil
+            var stage: BookState? { state }
+        }
 
         var said: String {
             guard let p = progress else { return chosen > 0 ? "分成 \(parts) 节，选了 \(chosen) 节，还没有导入" : "分成 \(parts) 节，还没有选" }
             let left = hasFile ? chosen - sent : 0, next = p.state == .active ? p.next?.nilIfBlank : nil
-            return ["导入 \(p.total) 节，推送了 \(p.published) 节", left > 0 ? "还有 \(left) 节没导入" : nil, (p.review ?? 0) > 0 ? "\(p.review!) 节待复核" : nil, next.map { "下一节：\($0)" }].compactMap(\.self).joined(separator: "，")
+            return ["导入 \(p.total) 节，推送了 \(p.published) 节", p.when, left > 0 ? "还有 \(left) 节没导入" : nil, (p.review ?? 0) > 0 ? "\(p.review!) 节待复核" : nil, next.map { "下一节：\($0)" }].compactMap(\.self).joined(separator: "，")
         }
         var origin: String {
             [progress?.theme?.nilIfBlank.map { "主题“\($0)”" }, author?.nilIfBlank, "\(createdBy ?? "") \(createdAt.flatMap(Book.day) ?? "")上传", hasFile ? nil : "本机没有这本书的文件"].compactMap(\.self).joined(separator: "，")
@@ -34,11 +63,13 @@ enum BookState: String, Codable {
     var name: String { switch self { case .active: "连载中"; case .paused: "已暂停"; case .stopped: "已停用" } }
 }
 
-struct Book: Codable, Identifiable {
+struct Book: Codable, Identifiable, Serial {
     let key: String
     var version: Int
     let title: String, author: String?, publisher: String?, language: String, rights: String?, theme: String?, level: Int?, ai: Bool?, translate: Bool?
     let images: Int?, lostImages: Int?, state: BookState?, notice: String?
+    var left: Int? = nil, now: Bool? = nil, nextDay: String? = nil, ends: String? = nil
+    var stage: BookState? { state }
     var parts: [Part]
     var id: String { key }
 
@@ -235,6 +266,12 @@ struct BookInfo: Encodable, Equatable {
     func set(_ state: BookState) async {
         if await write([.active: "已继续", .paused: "已暂停", .stopped: "已停用"][state]!, { b in try await api.write("PUT", "\(Self.path)/\(b.key)/state", ["state": state.rawValue]) }) { await reload() }
     }
+    /// 改推这一本。
+    func push() async {
+        if await write("已改推“\(book?.theme ?? "")”，从还没推的那一节开始排", { b in try await api.write("PUT", "/learning-steer/book", ["key": b.key]) }), let key = book?.key { try? await open(key) }
+    }
+    /// 现在正在推的另一本。
+    var pushing: String? { shelf?.items.first { $0.progress?.now == true && $0.key != book?.key }?.progress?.theme }
     func drop() async -> Bool {
         timer?.cancel(); dirty = false
         guard await write("已删除", { b in try await api.write("DELETE", "\(Self.path)/\(b.key)") }) else { return false }

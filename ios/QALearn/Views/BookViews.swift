@@ -34,7 +34,7 @@ struct BooksView: View {
                 if s.items.isEmpty { ContentUnavailableView("还没有上传过书", systemImage: "books.vertical", description: Text("点右上角，从“文件”里选一本 EPUB 电子书；也可以在微信、企业微信里用本应用打开")).card() } else {
                     RowList(data: s.items) { x in
                         let row = HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 8) { RowText(title: x.title, note: x.origin, detail: x.said); Tag(x.progress?.state.name ?? "草稿", x.progress?.state == .active ? .good : .inkSoft) }
+                            VStack(alignment: .leading, spacing: 8) { RowText(title: x.title, note: x.origin, detail: x.said); Tag(x.progress?.mark?.name ?? "草稿", x.progress?.mark?.good == true ? .good : .inkSoft) }
                             if x.hasFile { Chevron() }
                         }
                         if x.hasFile { NavigationLink(value: Route.book(x.key)) { row }.buttonStyle(.row) } else { row }
@@ -44,7 +44,7 @@ struct BooksView: View {
                 ContentUnavailableView { Label("没有加载出来", systemImage: "exclamationmark.triangle") } description: { Text(error) } actions: { Button("重试") { Task { await load() } } }
             } else { ProgressView().frame(maxWidth: .infinity).padding(40) }
         }
-        .titled("书籍", "上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题。同时有几本时，学完一本再开始下一本。\n\n支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。")
+        .titled("书籍", "上传有授权的电子书，按章节拆成十分钟左右的文章，按顺序推送给大家学习，也可以出题。同时有几本时，推完一本自动接着推下一本，也可以随时换。\n\n支持没有加密的 EPUB，不超过 100 MB。请只上传允许分发给团队的书，组员登录后才能看。")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("上传电子书", systemImage: "plus", action: pick).disabled(desk.sending != nil || desk.shelf == nil) } }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.epub]) { r in
             switch r { case .success(let u): Task { await upload(u) }; case .failure(let e): model.toast = e.localizedDescription }
@@ -73,7 +73,7 @@ struct BookView: View {
     @State private var error: String?
     @State private var filling = false
     @State private var asking: Ask?
-    private enum Ask { case send, pause, stop, drop }
+    private enum Ask { case send, push, pause, stop, drop }
     private var desk: BookDesk { model.books }
 
     var body: some View {
@@ -95,7 +95,8 @@ struct BookView: View {
             LazyVStack(alignment: .leading, spacing: 16) {
                 Text(b.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
                 Text(b.facts).font(.subheadline).foregroundStyle(Color.inkSoft)
-                if let s = b.state { Tag(s.name, s == .active ? .good : .inkSoft) }
+                if let w = b.when { Text(w).font(.subheadline).foregroundStyle(Color.inkSoft) }
+                if let m = b.mark { Tag(m.name, m.good ? .good : .inkSoft) }
                 if let n = b.notice { Notice(icon: "exclamationmark.circle", text: "\(n)，推送情况暂时看不到") }
                 if let n = b.lostImages, n > 0 { Notice(icon: "photo", text: "有 \(n) 张图片没能取出，预览时请留意") }
                 if let t = desk.shelf?.noDay { Notice(icon: "calendar", text: t) }
@@ -126,6 +127,7 @@ struct BookView: View {
             case .send:
                 Button("导入，每节推送前再复核") { Task { await desk.send(previewed: false) } }
                 Button("都看过了，导入后不用再复核") { Task { await desk.send(previewed: true) } }
+            case .push: Button("推这本") { Task { await desk.push() } }
             case .pause: Button("暂停") { Task { await desk.set(.paused) } }
             case .stop: Button("停用", role: .destructive) { Task { await desk.set(.stopped) } }
             case .drop: Button("删除", role: .destructive) { Task { if await desk.drop() { dismiss() } } }
@@ -133,13 +135,14 @@ struct BookView: View {
         } message: { a in
             switch a {
             case .send: Text("导入后这些章节的分法和标题不能再改。" + (b.translate == true ? "正文会交给 AI 翻译和分级，每节翻译后要复核。" : "选“不用再复核”的，轮到时直接推送。"))
+            case .push: Text(b.swap(from: desk.pushing, translate: b.translate == true))
             case .pause: Text("还没推送的章节先不推，已经推送的不受影响。")
             case .stop: Text("已经推送的章节，组员也会马上看不到。以后可以恢复。")
             case .drop: Text("上传的文件和分节会一起删除，不能恢复。")
             }
         }
     }
-    private var title: String { switch asking { case .send: "导入 \(desk.book?.todo.count ?? 0) 节？"; case .pause: "暂停连载？"; case .stop: "停用这本书？"; case .drop: "删除这本书？"; case nil: "" } }
+    private var title: String { switch asking { case .send: "导入 \(desk.book?.todo.count ?? 0) 节？"; case .push: "改推“\(desk.book?.theme ?? "")”？"; case .pause: "暂停连载？"; case .stop: "停用这本书？"; case .drop: "删除这本书？"; case nil: "" } }
 
     private func row(_ p: Book.Part) -> some View {
         HStack(spacing: 12) {
@@ -161,6 +164,7 @@ struct BookView: View {
     }
     private func tools(_ b: Book) -> some View {
         Menu("更多", systemImage: "ellipsis") {
+            if b.canPush { Button("推这本", systemImage: "arrow.up.to.line") { asking = .push } }
             if b.state == .active { Button("暂停连载", systemImage: "pause") { asking = .pause } }
             if let s = b.state, s != .active { Button(s == .paused ? "继续连载" : "恢复使用", systemImage: "play") { Task { await desk.set(.active) } } }
             if let s = b.state, s != .stopped { Button("停用", systemImage: "eye.slash", role: .destructive) { asking = .stop } }
